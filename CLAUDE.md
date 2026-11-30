@@ -53,7 +53,8 @@ failing checks. History: ONDAR.md's milestone sections and `git log --first-pare
 ~/Developer/Onda/
 ├── CLAUDE.md · ONDAR.md · README.md · docs/BUILD_PLAN.md
 ├── .claude/rules/          area rules: audio, ipc, macos-panel, map, rust, stations, typescript
-├── scripts/                stall-server.py, check-tokens.sh, fetch-natural-earth.sh, fixture-slice.py
+├── scripts/                stall-server.py, check-tokens.sh, fetch-natural-earth.sh, fetch-cldr.sh,
+│                           fixture-slice.py
 ├── panel.html              the one page; its transparent root is load-bearing
 ├── src/                    renderer only
 │   ├── api.ts              THE Rust boundary
@@ -62,8 +63,10 @@ failing checks. History: ONDAR.md's milestone sections and `git log --first-pare
 │   ├── styles/tokens.css   THE only file with colour or size literals (light + dark together)
 │   └── measure.ts          dev-only harness, inert unless loaded as `panel.html?measure=…`
 └── src-tauri/
-    ├── src/                Tauri shell only, no domain logic: lib.rs (events), panel.rs, tray.rs,
-    │                       map.rs (view session), commands/, updater.rs, log_sink.rs,
+    ├── src/                Tauri shell only, no domain logic: main.rs, lib.rs (events), panel.rs,
+    │                       tray.rs, map.rs (view session), commands/, error.rs, media.rs (media
+    │                       keys, Now Playing), now_playing.rs (the station playing), sync.rs
+    │                       (the one lock site), updater.rs, log_sink.rs, log_rate_limit.rs,
     │                       measure.rs (debug builds only)
     ├── resources/map/      world.ondarmap, committed; rebuilt only for a rule change
     ├── Info.plist · tauri.conf.json · tauri.dev.conf.json · capabilities/

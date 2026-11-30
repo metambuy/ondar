@@ -20,10 +20,15 @@ paths:
   built" and the defect B review: `stream.rs::build_client`, `bounded_storage()`'s const,
   `ReqwestTransport::new`, `lib.rs`'s `.build(context)`). Describe a new one the same way or
   handle the error. Tests, examples and the build tool may panic and print (crate-root
-  `cfg_attr(test, allow(…))`, a per-file `#![allow]`). Four source-scan tests refuse what clippy
-  cannot: `hls/` the six panic shapes (`unreachable!` included), `adts.rs` those and indexing,
-  the `ondar-map` crate those, indexing and `.clamp(`, and `ondar-audio/src/lib.rs` the callback
-  chain's log call sites (audio.md 15).
+  `cfg_attr(test, allow(…))`, a per-file `#![allow]`). Six source-scan tests refuse what clippy
+  cannot: `hls_code_outside_tests_has_no_panic_shape` (`hls/`, the six panic shapes,
+  `unreachable!` included), `t_b3_9_the_front_end_has_no_panic_shape_outside_tests` (`adts.rs`,
+  those and indexing), `format.rs::no_panic_shape` (the `ondar-map` crate: those, indexing and
+  `.clamp(`), `the_callback_chain_has_no_log_call_site` (`ondar-audio/src/lib.rs`, the callback
+  chain's log call sites, audio.md 15), `the_engine_never_clears_a_player` (`lib.rs` too:
+  `.clear()` in `engine.rs`, F1) and `media_never_conjures_a_main_thread_marker` (the shell's
+  `media.rs`, `MainThreadMarker::new_unchecked`). Two more in `panel.rs` scan `tokens.css`, not
+  Rust.
 - **The release profile is `panic = "abort"`:** a panic anywhere ends the app.
 - **One shell error type**, `OndarError` (`thiserror`), serialised `{ code, message }` with a stable
   `code`. Engine failure reasons are `types::ErrorCode`, carried in `PlaybackState::Error`.

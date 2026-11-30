@@ -2,7 +2,7 @@
 
 macOS menu bar radio player. Tauri v2 + Rust core. See `ONDAR.md` for the project document.
 
-## Status: M1 to M4 done (`m4c-done`); 0.1.0 released to testers
+## Status: M1 to M4 done (`m4c-done`); M5e1 done; beta item 1 A done; 0.1.4 released 2026-11-27
 
 M1 (scaffold + audio engine), M2 (tray + NSPanel popover, merged 2026-09-21 at `m2d-done`), M3
 (stations, `defect-b-done`) and M4 (the drawn map, `m4c-done`) are done. 0.1.0, signed and
@@ -59,9 +59,16 @@ src/bindings/            TypeScript types generated from Rust by ts-rs (checked 
 src-tauri/src/           Tauri shell: commands, event forwarding, tray and the NSPanel popover
                          (placement geometry and the D3 round trip, unit-tested). No domain logic.
 src-tauri/crates/ondar-audio/
-  engine.rs              Engine thread (device, Player, tokio) + per-session decode thread
+  lib.rs                 The crate's door; two source scans over the engine (no log in the
+                         callback chain, no Player::clear)
+  engine.rs              Engine thread (Player, tokio) + per-session decode thread
+  output.rs              The output owner: the device pinned by UID, the default watched,
+                         every transition through the pure decide_output
+  build.rs               The decoder build's clock, stamped by the decode thread for the engine
+  sync.rs                The one place a Mutex is locked
   stream.rs              HTTP open via stream-download; ICY headers
   icy.rs                 In-band ICY metadata stripping
+  adts.rs                ADTS front end: realigns and normalises Icecast AAC before the decoder
   ring.rs                rtrb ring buffer → rodio Source (never blocks the audio callback)
   eq.rs                  10-band biquad peaking EQ as a rodio Source adapter; its
                          output is soft-clipped, so it cannot exceed ±1.0
@@ -238,7 +245,7 @@ ONDAR.md ("Reconnect ownership and stream timeouts"); summary:
 - Shoutcast v1 servers that answer `ICY 200 OK` instead of `HTTP/1.x` are rejected by hyper
   and surface as `error [http]`. radio-browser's `url_resolved` is usually the Icecast/HTTP
   endpoint, so this is rare; measure at M3.
-- Pause holds the buffered audio; a long pause is likely to end in a server timeout, which
-  the reconnect path handles. "Rejoin live on resume" is M5 polish.
+- Pause holds the buffered audio for 30 s; then the output closes, the session ends and Resume
+  replays the station live (M5e1, 0.1.3).
 - Sample-rate/channel changes mid-stream (rare on radio) are handled by the EQ adapter but
   not by the ring buffer; the stream restarts via the reconnect path if the decoder ends.

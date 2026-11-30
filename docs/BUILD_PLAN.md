@@ -94,7 +94,8 @@ tray path, measured".
 **Goal:** the app knows about every country and its stations, offline-tolerant, and you can
 reach them from the popover.
 
-- [x] `stations::client` — `reqwest`, SRV discovery of `_api._tcp.radio-browser.info` with
+- [x] `stations::client` — `reqwest`, SRV discovery of `_api._tcp.radio-browser.info` (SRV
+      replaced in 0.1.2) with
       the measured fallbacks (`de1`, `all.api` — there is one server, Step 0 2026-09-21),
       `User-Agent: Ondar/<version>`, connect 10 s + a stall bound + a per-request total sized
       from the byte count, **3 attempts on the same host with backoff** and one SRV re-resolve

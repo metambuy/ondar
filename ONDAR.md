@@ -1,6 +1,6 @@
 # Ondar — project document
 
-*Last updated: 2026-11-27, later ("Beta item 1 A: the output owner": "Release 0.1.4", 0.1.4 released and merged, spike 5, the 9b table, the first build's 403, the Audio Pro's faces named right; "Release steps", lessons 4 and 5). Previously 2026-11-27 ("Beta item 1 A: the output owner": F7, the F6 review's triage, 0.1.4 and the order after it; "Release steps", lesson 3). Previously 2026-11-23, latest ("Beta item 1 A: the output owner": F6, the code review of merge A and the generation invariant). Previously 2026-11-23 ("Beta item 1 A: the output owner": D5, the fresh wait is the jack's alone, after the AirPlay controls; the Audio Pro's two faces). Previously 2026-11-19 ("Beta item 1 A: the output owner" after "M5e1: media keys and Now Playing": F9, decisions D1–D4, the Step 0 of 2026-11-11/19, the owner's design, the stack row). Previously 2026-11-09 ("Release 0.1.3" after "M5e1: media keys and Now Playing": 0.1.3 released and merged, spike 5, the 9b table, G as read, G-a and G-b, RUSTSEC-2026-0459 and `fab9b9b`; two lessons for the release steps). Previously 2026-11-06 ("M5e1: media keys and Now Playing" after "0.1.2: decisions": decisions 1–7 and A1–A4, Part 0's sleep assertion and the output close, the buy-before-build row, the by-hand checks, G read from the unified log and G1–G3, the Xrun table). Previously 2026-11-03 ("Release 0.1.2" after "0.1.2: decisions": 0.1.2 released and merged, spike 5, test A on the dev and release builds, the known gap, the underrun instrument checked in the log file, the two OCR triages; the dSYM zip and its private Drive copy in "0.1.1: release symbols"). Previously 2026-10-30 (0.1.2 scoped and decided on branch `v0.1.2`: "0.1.2: decisions" after "Release 0.1.1", with the buy-before-build entries; the SRV verdict re-decided in "Buy before build"). Previously 2026-10-27, latest ("Release 0.1.1" after "0.1.1: release symbols": 0.1.1 released and merged, spike 5, the installed size explained (0.1.0's 10 880 KiB was a pre-release build; the shipped 0.1.0 was 11 960); the window-vibrancy 0.8.1 corners closed; F1 and F2 status; the dSYM path `ondar-<version>.dSYM`). Previously 2026-10-27 (0.1.1: 7d's stall count runs only while playing, in "0.1.1: F1's instruments"; the release build fixed and linted in CI, see "Repo tooling"; Error states logged at WARN and "0.1.1: release symbols", after "0.1.1: F1's instruments"). Previously 2026-10-26, latest (0.1.1 on branch `v0.1.1`: "0.1.1: F1's instruments" after "Release 0.1.0"; "B5 explained" in M4c Step 0; "The 750 cap explained" in M3a). Previously 2026-10-26, later (the Audio row's chain, the Log file row's filter, the advisory rule in "Repo tooling"; `1bc53ec` the lockfile answer). Previously 2026-10-26 (the drift audit of 2026-10-26: cargo deny's CI binary, the CI order, symbols cited for line numbers, the stack table's Shell row and a new Updater row, `window-vibrancy` dated, Product shape's pan/zoom bullet, 0.1.1 not started). Previously 2026-10-19 (M5 re-cut into five phases, 0.1.1 scoped — see "M5 re-cut (2026-10-19)"; the tray animate-vs-redesign item closed). Previously 2026-10-17/19 (the lints: pedantic at deny, the toolchain pinned, cargo deny in CI — see "Repo tooling"). Previously 2026-10-16, later (the buy-before-build rule and the audit's verdicts — see "Buy before build"). Previously 2026-10-16 (M6-lite merged to `main`, `cb6610f`; exit pending testers — see "Milestones"). Previously 2026-10-14, latest (M6-lite: **0.1.0 released**, tag `v0.1.0`, on CrabNebula Cloud — see "Release 0.1.0"). Previously 2026-10-14, later (tauri 2.12.3, the updater — see "Updater"). Previously 2026-10-14 (spike 1 accepted and the `.app` stapled, spike 2 complete; the log file plain and info-level — see "Signing and notarisation", "Log file").
+*Last updated: 2026-11-30 (the drift audit of 2026-11-30: fifteen fixes across ONDAR.md, CLAUDE.md, README.md, BUILD_PLAN, audio.md and rust.md; "Milestones" gains 0.1.4 and beta item 1 A; "Release steps", lesson 6; the API etiquette names `getaddrinfo`). Previously 2026-11-27, later ("Beta item 1 A: the output owner": "Release 0.1.4", 0.1.4 released and merged, spike 5, the 9b table, the first build's 403, the Audio Pro's faces named right; "Release steps", lessons 4 and 5). Previously 2026-11-27 ("Beta item 1 A: the output owner": F7, the F6 review's triage, 0.1.4 and the order after it; "Release steps", lesson 3). Previously 2026-11-23, latest ("Beta item 1 A: the output owner": F6, the code review of merge A and the generation invariant). Previously 2026-11-23 ("Beta item 1 A: the output owner": D5, the fresh wait is the jack's alone, after the AirPlay controls; the Audio Pro's two faces). Previously 2026-11-19 ("Beta item 1 A: the output owner" after "M5e1: media keys and Now Playing": F9, decisions D1–D4, the Step 0 of 2026-11-11/19, the owner's design, the stack row). Previously 2026-11-09 ("Release 0.1.3" after "M5e1: media keys and Now Playing": 0.1.3 released and merged, spike 5, the 9b table, G as read, G-a and G-b, RUSTSEC-2026-0459 and `fab9b9b`; two lessons for the release steps). Previously 2026-11-06 ("M5e1: media keys and Now Playing" after "0.1.2: decisions": decisions 1–7 and A1–A4, Part 0's sleep assertion and the output close, the buy-before-build row, the by-hand checks, G read from the unified log and G1–G3, the Xrun table). Previously 2026-11-03 ("Release 0.1.2" after "0.1.2: decisions": 0.1.2 released and merged, spike 5, test A on the dev and release builds, the known gap, the underrun instrument checked in the log file, the two OCR triages; the dSYM zip and its private Drive copy in "0.1.1: release symbols"). Previously 2026-10-30 (0.1.2 scoped and decided on branch `v0.1.2`: "0.1.2: decisions" after "Release 0.1.1", with the buy-before-build entries; the SRV verdict re-decided in "Buy before build"). Previously 2026-10-27, latest ("Release 0.1.1" after "0.1.1: release symbols": 0.1.1 released and merged, spike 5, the installed size explained (0.1.0's 10 880 KiB was a pre-release build; the shipped 0.1.0 was 11 960); the window-vibrancy 0.8.1 corners closed; F1 and F2 status; the dSYM path `ondar-<version>.dSYM`). Previously 2026-10-27 (0.1.1: 7d's stall count runs only while playing, in "0.1.1: F1's instruments"; the release build fixed and linted in CI, see "Repo tooling"; Error states logged at WARN and "0.1.1: release symbols", after "0.1.1: F1's instruments"). Previously 2026-10-26, latest (0.1.1 on branch `v0.1.1`: "0.1.1: F1's instruments" after "Release 0.1.0"; "B5 explained" in M4c Step 0; "The 750 cap explained" in M3a). Previously 2026-10-26, later (the Audio row's chain, the Log file row's filter, the advisory rule in "Repo tooling"; `1bc53ec` the lockfile answer). Previously 2026-10-26 (the drift audit of 2026-10-26: cargo deny's CI binary, the CI order, symbols cited for line numbers, the stack table's Shell row and a new Updater row, `window-vibrancy` dated, Product shape's pan/zoom bullet, 0.1.1 not started). Previously 2026-10-19 (M5 re-cut into five phases, 0.1.1 scoped — see "M5 re-cut (2026-10-19)"; the tray animate-vs-redesign item closed). Previously 2026-10-17/19 (the lints: pedantic at deny, the toolchain pinned, cargo deny in CI — see "Repo tooling"). Previously 2026-10-16, later (the buy-before-build rule and the audit's verdicts — see "Buy before build"). Previously 2026-10-16 (M6-lite merged to `main`, `cb6610f`; exit pending testers — see "Milestones"). Previously 2026-10-14, latest (M6-lite: **0.1.0 released**, tag `v0.1.0`, on CrabNebula Cloud — see "Release 0.1.0"). Previously 2026-10-14, later (tauri 2.12.3, the updater — see "Updater"). Previously 2026-10-14 (spike 1 accepted and the `.app` stapled, spike 2 complete; the log file plain and info-level — see "Signing and notarisation", "Log file").
 Previously 2026-10-13 (M6-lite Step 0: signing recorded, notarisation submitted and pending Apple, the release log path observed — see "M6-lite before M5", "Signing and notarisation").
 Previously 2026-10-12, latest (the plan change: M6-lite before M5 — see "M6-lite before M5"; Product shape's dot click and the six-rung ladder; instrument instance twenty).
 Previously 2026-10-12, later (M4c merged `d431568`, `m4c-done`; M4 complete). Previously 2026-10-12 (M4c built and measured: the decisions as built, the acceptance figures,
@@ -132,12 +132,12 @@ tester notices the playing state — see "M5 re-cut (2026-10-19)".
 | Shell | **Tauri v2** (2.12.3 since 2026-10-14; 2.11.5 before — see "Updater") | The point of the exercise. `macos-private-api` (needed for transparency/vibrancy) and `tray-icon` **enabled at M2a** (2026-09-15, `36d50b8`), with `"macOSPrivateApi": true` in `tauri.conf.json` — tauri-build requires the key to match the feature. |
 | Core language | **Rust** (edition 2024; MSRV 1.91 in `Cargo.toml`, matching `stream-download` 0.24.4's own declared requirement) | All logic: networking, cache, audio, DSP, tray, window |
 | UI | **Vite + React 18 + TypeScript** | Thin view layer only; keeps map work tractable |
-| Popover window | **`tauri-nspanel`** (git dep, branch `v2.1`, **pinned to a commit rev**) | Not on crates.io; no releases. `v2.1` API = `PanelBuilder` + `tauri_panel!` macro. Do not use the older `v2` branch (`to_panel()` API). Pinned `rev = c9ec213…` since M2a; see "Verified versions". |
+| Popover window | **`tauri-nspanel`** (git dep, **pinned to a commit `rev`**, no `branch` key) | Not on crates.io; no releases. `v2.1` API = `PanelBuilder` + `tauri_panel!` macro. Do not use the older `v2` branch (`to_panel()` API). Pinned `rev = c9ec213…` since M2a; see "Verified versions". |
 | Popover positioning | **Tauri `TrayIconEvent::Click { rect }`** — decided 2026-09-12, `tauri-plugin-positioner` **not needed** | `rect.position` is already the top-left corner in top-left-origin physical pixels, matching Tauri's own convention: no flip, no conversion. Since M2a the centred position is clamped into the work area (`NSScreen.visibleFrame`) of the display under the icon. See "M2a: the tray path, measured". |
 | Vibrancy | **Tauri's own `set_effects`** + `PanelBuilder::transparent(true)` *and* `with_window(\|w\| w.transparent(true))` | `window-vibrancy` is **not** a direct dependency: Tauri wraps it. Applying to the real `OndarPanel` **measured by view tree on 2026-09-15; confirmed by eye 2026-09-16 over a bright, busy backdrop (Martín).** The spike's measurement was on a window already converted back to a `TaoWindow` — see "The spike measured a reverted `TaoWindow`". |
 | Map rendering | **Inline SVG in the webview, drawing exactly the paths Rust sends** | Projection (spherical LAEA, authalic radius), framing, insets, level choice, clipping, station gathering and hit-testing all run in Rust (`ondar-map`); the webview is a renderer. Leaflet and the tile pyramid are gone (2026-09-24/30). |
 | Map data | **Natural Earth 10m admin 0 + admin 1, tag v5.1.2, pinned by SHA-256**, built at build time into one bundled resource (a global scale ladder of six rungs, 1.5/3/6/12/24/48 km/pt (48 since M4c, neighbours only), each unit once per level, simplified to a measured ≤ 0.25 pt) | Public domain, offline, no API key. Credited in About anyway. Station coordinates are radio-browser's `geo` only (decision M2, 2026-09-30); no city set in M4. |
-| Audio | **Rust**: `stream-download` (`on_progress` → `Arrivals`, the arrival clock) → `ClockedReader` (the decoder's first-byte stamp) → `IcyReader` → [`AdtsReader`, HTTP `audio/aac*` and `audio/x-aac*` only] → `rodio 0.22` `Decoder` (Symphonia inside) → **`rtrb` ring buffer** → per-session converter to the sink's rate and channels (rodio's `UniformSourceIterator`; defect A, 2026-09-24) → EQ `Source` adapter → `Player` → `MixerDeviceSink` (**the output pinned by UID**, cpal 0.18.2's `HalOutput` unit through `device_by_id` + `from_device`; our own follow through a 100 ms watcher thread and the pure `decide_output`; beta item 1 A, 2026-11-19) | Real EQ, ICY metadata, no CORS, survives webview reload. rodio 0.22 terms: *Sink→Player*, *OutputStream→MixerDeviceSink*. Symphonia is rodio's default decoder, not a separate stage. **Decoding happens on its own thread** and blocks on a stalled read, so buffering supervision lives on the engine thread (100 ms poll of shared `RingStats`, not the decode loop). Stall recovery is layered: `stream-download` re-requests after `retry_timeout` (default 5 s — set explicitly, do not rely on the default) of no new data; the `reqwest` `read_timeout` (20 s) is a backstop for a reconnect that connects and then hangs; the session-level `Backoff` covers failed connects. **`read_timeout` must stay > `retry_timeout`** — see "Reconnect ownership and stream timeouts". Resume hysteresis is measured as of 2026-09-11: the dwell is latched on entry to `Buffering` (it was previously being cancelled mid-wait), and an engine-level watchdog bounds `Buffering` with no decode progress. HLS (ADTS-AAC media playlists, M3c) enters as its own source, `HlsSource`, the stream `stream-download` reads. `.claude/rules/audio.md` carries the authoritative chain. |
+| Audio | **Rust**: `stream-download` (`on_progress` → `Arrivals`, the arrival clock) → `ClockedReader` (the decoder's first-byte stamp) → `IcyReader` → [`AdtsReader`, HTTP `audio/aac*` and `audio/x-aac*` only] → `rodio 0.23.0` `Decoder` (Symphonia inside) → **`rtrb` ring buffer** → per-session converter to the sink's rate and channels (rodio's `UniformSourceIterator`; defect A, 2026-09-24) → EQ `Source` adapter → `Player` → `MixerDeviceSink` (**the output pinned by UID**, cpal 0.18.2's `HalOutput` unit through `device_by_id` + `from_device`; our own follow through a 100 ms watcher thread and the pure `decide_output`; beta item 1 A, 2026-11-19) | Real EQ, ICY metadata, no CORS, survives webview reload. rodio 0.23.0 terms: *Sink→Player*, *OutputStream→MixerDeviceSink*. Symphonia is rodio's default decoder, not a separate stage. **Decoding happens on its own thread** and blocks on a stalled read, so buffering supervision lives on the engine thread (100 ms poll of shared `RingStats`, not the decode loop). Stall recovery is layered: `stream-download` re-requests after `retry_timeout` (default 5 s — set explicitly, do not rely on the default) of no new data; the `reqwest` `read_timeout` (20 s) is a backstop for a reconnect that connects and then hangs; the session-level `Backoff` covers failed connects. **`read_timeout` must stay > `retry_timeout`** — see "Reconnect ownership and stream timeouts". Resume hysteresis is measured as of 2026-09-11: the dwell is latched on entry to `Buffering` (it was previously being cancelled mid-wait), and an engine-level watchdog bounds `Buffering` with no decode progress. HLS (ADTS-AAC media playlists, M3c) enters as its own source, `HlsSource`, the stream `stream-download` reads. `.claude/rules/audio.md` carries the authoritative chain. |
 | Equalizer | **Rust**, `biquad` peaking filters as a `rodio::Source` adapter | Genuine DSP; unit-testable without audio hardware |
 | Spectrum | **Rust**, `rustfft`, pushed to UI as events | UI never touches audio |
 | Station API | **Rust** `reqwest` client for radio-browser.info; **`dns-lookup`** 4.0.2 for discovery (`getaddrinfo` + `getnameinfo` of `all.api.radio-browser.info`, through macOS) | radio-browser's primary documented method; std has only the forward half. Replaced `hickory-resolver` in 0.1.2, which queried DNS servers itself (F3); see "0.1.2: decisions", 6 |
@@ -203,7 +203,8 @@ before actually adding):
   in `spawn_blocking` under a 5 s timeout. Its `libc`, `socket2` and `cfg-if` were already in the
   tree. Replaced `hickory-resolver` 0.26.3 (0.1.2, removed from the tree).
 - `tauri-specta` 2.0.0-rc.25 (not adopted)
-- `rusqlite` **0.40.2** (2026-08-08; `bundled`), in the tree since M3a (2026-09-22): `Connection`,
+- `rusqlite` **0.41.1** (`libsqlite3-sys` 0.39.1, SQLite 3.54.1; bumped from 0.40.2 on
+  2026-11-09, `fab9b9b`; `bundled`), in the tree since M3a (2026-09-22): `Connection`,
   `transaction()`, `pragma_query_value`/`pragma_update` for `user_version`, `OptionalExtension`.
 
 **`tauri-nspanel` — pinned by the M2 spike (2026-09-12), in the tree since M2a (2026-09-15, `36d50b8` on branch `m2`):**
@@ -549,11 +550,13 @@ TABLE 2 — what it bounds (EQ engaged, shaper on the EQ output)
   downstream clamps: `Player::append` adds only `.amplify()` as a value transform (rodio
   `amplify.rs:63-65`, a pure multiply), and `biquad` 0.6's `DirectForm2Transposed` step
   (`lib.rs:175-181`) is a pure IIR multiply-accumulate. Ondar opens the sink without
-  `.with_sample_format()` (`engine.rs`, `DeviceSinkBuilder::open_default_sink()`), which does
-  **not** mean rodio defaults to `f32`: `from_device` calls `.with_supported_config()` (rodio `stream.rs:339-352`), taking whatever
+  `.with_sample_format()` (`output.rs`: `DeviceSinkBuilder::from_device` on the device pinned by
+  UID, `BufferSize::Default`, `open_stream()`), which does
+  **not** mean rodio defaults to `f32`: `from_device` calls `.with_supported_config()` (rodio 0.23.0 `stream.rs:205`, the setter at
+  `:339-352`), taking whatever
   format CoreAudio reports. macOS's HAL is natively float32 so this is `f32` in practice, but
   that is a runtime fact, not a guarantee in Ondar's or rodio's source. If a device did report
-  `I16`, the cast (rodio `stream.rs:531`) is the last step before the device callback, still
+  `I16`, the cast (rodio 0.23.0 `stream.rs:528`) is the last step before the device callback, still
   downstream of `.amplify()`. Ondar's own code does no int cast either way. Two observations
   that still hold: the `Vol` slider is applied *after* the EQ and `set_volume` clamps to
   `0.0..=1.0` (`Session::set_volume`), so bounding the EQ output bounds the whole chain to the
@@ -2067,7 +2070,7 @@ and 5, six findings: e4-1, e4-2, e4-4, e5-1 fixed in one commit, test first for 
 **Release 0.1.3 (2026-11-09).** Tag `v0.1.3` (annotated, `b3b912c`; its message is only "Ondar
 0.1.3", left as it is) = `5bcb6a4` (`chore(release): 0.1.3`), built, checked and drafted on `m5e1`
 2026-11-06, published 2026-11-09. Merged to `main` with `--no-ff` (`a3b9bce`, tag `m5e1-done`). The
-merge tree is `v0.1.3`'s plus `fab9b9b` (rusqlite 0.41, below): `git diff v0.1.3 main` shows only
+merge tree is `v0.1.3`'s plus `fab9b9b` (rusqlite 0.41, below): `git diff v0.1.3 a3b9bce` shows only
 `src-tauri/Cargo.lock` and `crates/ondar-stations/Cargo.toml`. Records:
 `_handover/v0.1.3/{build.log,dmg-notarize.log,checks.out,cn-release.log,feed-check.out,release-0.1.3/}`.
 The steps were 0.1.2's, with the built `.app` run from the bundle folder for the checks (spike 5
@@ -2155,6 +2158,9 @@ needed 0.1.2 still installed).
    Account → Agreements. The notary service answers `HTTP status code: 403. A required agreement is
    missing or has expired.` to every submission until the Account Holder accepts it; 0.1.4's first
    build failed there after the compile and the signing, and only Martín could clear it.
+6. **The "diff empty" sentence names the merge commit, never `main`** (drift audit, 2026-11-30):
+   `git diff v0.1.4 cdf4d34`, not `git diff v0.1.4 main`. `main` moves at the next docs commit
+   and the claim stops being true as written; 0.1.3's and 0.1.4's sentences were corrected.
 
 ### Beta item 1 A: the output owner (2026-11-11 to 2026-11-19)
 
@@ -2210,8 +2216,8 @@ during a Bluetooth connect: the poll belongs to its own thread.
 (`open(uid)`, `present`, `start_watch`/`stop_watch`, the `Host` supertrait for the lazy
 `current_default`), `DeviceOpener` by UID with cpal's callbacks mapped (`DeviceNotAvailable` →
 `DeviceGone`; `StreamInvalidated`, a nominal-rate change that cpal answers by pausing the stream, read
-in cpal 0.18.2 `host/coreaudio/macos/mod.rs:170-181`, `:224-228` → `Reopen`), the `DefaultWatcher`
-(100 ms, a pure `WatchState::observe`: the first poll seeds and reports nothing; `fresh` = absent from
+in cpal 0.18.2 `host/coreaudio/macos/mod.rs:170-181`, `:224-228` → `Reopen`), the `WatchHandle`
+(the thread `ondar-output-watch`, `WATCH_PERIOD` 100 ms, over the pure `WatchState::observe`: the first poll seeds and reports nothing; `fresh` = absent from
 the previous list or appeared within 3 s; run from the first open to the idle close, detached there,
 joined at shutdown), and **the owner's pure state machine** `decide_output` over `Closed { last }` /
 `Open { uid }` / `Releasing { then, last }` / `Waiting { uid, until, retry, last }` × the watcher's
@@ -2280,8 +2286,9 @@ in silence), and F4's fix of a4-1 was incomplete: the flags were the weak point.
   `Shared::open_generation` (0 while the owner is not `Open`): the attach arm
   (`Shared::write_attached`, decided under the session lock, as the owner's `SessionBuffering` is),
   `resume` and `decide_tick` (`TickInputs::unattached`; the watchdog still runs there).
-  `output_switching` and `reattach` are gone: the decode thread re-attaches when the two
-  generations differ. The order it rests on is the engine's: the generation zeroed before a
+  The `output_switching` and `reattach` **flags** are gone (the name `output_switching` survives
+  as a `TickInputs` field derived from the generation): the decode thread re-attaches when the
+  two generations differ. The order it rests on is the engine's: the generation zeroed before a
   release's actions; the lag bound's restart decided, then the generation and the slot published
   under the slot's lock, generation first; `output_pending` lowered after the event's actions, and
   `await_output` reading the slot again once it reads down. The watcher is seeded with the UID just
@@ -2320,7 +2327,7 @@ backlog with no further fix round. Its findings, as triaged (`_handover/v014-rel
 
 | # | Finding | Verdict |
 |---|---|---|
-| 1 | `resume()` read `on_open_output` and wrote the state outside the session lock: the attach's `Playing` landing in between was overwritten with `Buffering`, where the session stayed, playing (a path F6b added; checked by the chat at `engine.rs:1481-1494`) | **F7** |
+| 1 | `resume()` read `on_open_output` and wrote the state outside the session lock: the attach's `Playing` landing in between was overwritten with `Buffering`, where the session stayed, playing (a path F6b added; checked by the chat in `Engine::resume`'s `Paused` arm, `engine.rs:1481-1494` at `8ffc183`, before F7 moved it) | **F7** |
 | 4 | the attach arm read `paused` after `attach` had released the `Player`'s lock: a pause finishing in between was overwritten with `Playing`, the `Player` paused; reachable at every switch since F6b | **F7** |
 | 3 | Reconnecting → Pause → Resume writes `Playing` with no ring (pre-existing in 0.1.3) | **merge B**, which rewrites pause in the in-flight states |
 | 2 | after a release given up at its deadline, a Play opens before the old unit is gone (inferred; no hang observed) | **backlog**: the deadline's exit trades "stuck for ever" for "possibly 5 s silent, then the stall reopen" |
@@ -2350,7 +2357,7 @@ exist; the rule it names is `6cd6f39`'s. The F9 twin is marked FIXED 0.1.4 after
 
 **Release 0.1.4 (2026-11-27).** Tag `v0.1.4` = `040d986` (the bump, on `lost-device`), built,
 checked and released 2026-11-27, merged to `main` with `--no-ff` the same day (`cdf4d34`, tag
-`beta1a-done`); `git diff v0.1.4 main` empty. Records: `_handover/v0.1.4/{build.log,
+`beta1a-done`); `git diff v0.1.4 cdf4d34` empty. Records: `_handover/v0.1.4/{build.log,
 build-attempt-1-403.log, dmg-notarize.log, checks.out, checks-9b.txt, cn-release.log, feed-check.out,
 ondar.2026-11-27-checks-release.log, ondar.2026-11-27-spike5.log, release-0.1.4/}`; the report
 `last-report-2026-11-27.md`. The steps were 0.1.3's (the built `.app` run from the bundle folder for
@@ -4214,8 +4221,10 @@ half the stream buffer since `/code-review` finding 2 (2026-09-23; the M3b secti
 knee alone starves the decoder at 64 kbit/s, and the test fails without it.
 
 **The first term is pinned to a dependency's internal behaviour.** `ondar-audio` never
-constructs a `MediaSourceStream`; rodio 0.22.2 does it internally over symphonia-core 0.5.5 and
-chooses the 32768 B read size. It is not a property of decoding and not ours to set, so it
+constructs a `MediaSourceStream`; rodio 0.23.0 does it internally over symphonia-core 0.5.5 and
+chooses the 32768 B read size (read at 0.22.2; re-verified in 0.23.0's source 2026-11-30:
+`decoder/builder.rs:295` passes `Default::default()`, a 64 KiB ring whose read block grows to
+`MAX_BLOCK_LEN` 32 KiB, symphonia-core `io/media_source_stream.rs:74`). It is not a property of decoding and not ours to set, so it
 **must be re-verified on any rodio or symphonia bump**. A bump that raises it reintroduces the
 spontaneous underruns above, silently. `crates/ondar-audio/src/icy.rs` records the largest
 observed read (`MAX_OBSERVED_READ`) and `examples/stall_bench.rs` fails loudly when it exceeds
@@ -4529,8 +4538,9 @@ to path-scoped `.claude/rules/*.md`, loaded only when a matching file is read or
 ## API etiquette (non-negotiable)
 
 - Send a descriptive `User-Agent` (`Ondar/<version>`) on every radio-browser request.
-- Discover servers via the `_api._tcp.radio-browser.info` SRV record (`hickory-resolver`),
-  with hardcoded fallbacks; do not hammer a single host. **There is one host** (measured
+- Discover servers by `getaddrinfo` on `all.api.radio-browser.info` and a reverse lookup of each
+  address, through the system resolver (`dns-lookup` 4.0.2; `discover.rs`), with hardcoded
+  fallbacks; do not hammer a single host. **There is one host** (measured
   2026-09-21: the SRV record has a single target, `de1`; `de2` is the same address; the older
   mirror names no longer resolve), so retries are same-host with backoff, three attempts, and
   **the cache is the resilience story, not the retry loop**.
@@ -4553,7 +4563,8 @@ to path-scoped `.claude/rules/*.md`, loaded only when a matching file is read or
    bench retired) done 2026-09-17** on branch `m2c` — see "M2c: chrome and input, measured".
    **M2d (collapsed/expanded resize: two heights, the D1 cap, the page-commit round trip) done
    2026-09-21, merged `2a9bae9`, tagged `m2d-done`** — see "M2d: resize in place". **M2 complete.**
-3. **M3 — Station API + SQLite cache + country/station UI.** SRV discovery, `User-Agent`,
+3. **M3 — Station API + SQLite cache + country/station UI.** SRV discovery (SRV replaced in
+   0.1.2), `User-Agent`,
    click endpoint, cache TTLs, favourites/recents. **M3a merged 2026-09-23** (`92cfe3f`,
    `m3a-done`) — see "M3a: the station directory, built"; **M3b merged 2026-09-24** (`f7af9dc`,
    `m3b-done`); **defect A** (M1's sample-rate defect, found at M3b acceptance) **merged
@@ -4577,6 +4588,8 @@ to path-scoped `.claude/rules/*.md`, loaded only when a matching file is read or
    to `main` the same day (`60b60c8`) — see "Release 0.1.2".
    **0.1.3 released 2026-11-09** (Cloud release `01M6RPBDRWMJNBHNXA0QQ9HESJ`, tag `v0.1.3`), merged
    to `main` the same day (`a3b9bce`, tag `m5e1-done`); see "Release 0.1.3".
+   **0.1.4 released 2026-11-27** (Cloud release `01M8EJ63XDKTGHTAR6JQ74HDN7`, tag `v0.1.4`), merged
+   to `main` the same day (`cdf4d34`, tag `beta1a-done`); see "Release 0.1.4".
 5. **M5 — re-cut 2026-10-19 into five phases**, in order: M5a the list (cap + search), M5b one
    row per station, M5d audio UI (EQ, presets, spectrum), M5c the map at zoom, M5e system
    integration and states. Tray animation, onboarding and coordinate inference parked — see
@@ -4584,7 +4597,9 @@ to path-scoped `.claude/rules/*.md`, loaded only when a matching file is read or
    **M5e1** (media keys play/pause, Now Playing, the output close) pulled forward 2026-11-04, built
    on `m5e1` 2026-11-05/06, shipped as 0.1.3 and merged 2026-11-09 (`m5e1-done`); see "M5e1:
    media keys and Now Playing". **Beta cut 2026-11-06:**
-   strangers through a public link; M5d out (BUILD_PLAN, "Beta").
+   strangers through a public link; M5d out (BUILD_PLAN, "Beta"). **Beta item 1 A, the output
+   owner, done** (F9; `beta1a-done`, 0.1.4, 2026-11-27); the Beta re-ordered 2026-11-23:
+   **M5a next**, then B, the pause rules; see "Beta item 1 A: the output owner".
 6. **M6 — Signing, notarisation, DMG.**
 
 ## Principle: verify the instrument before trusting a surprising measurement

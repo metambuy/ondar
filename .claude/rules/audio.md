@@ -24,7 +24,8 @@ in ONDAR.md under the section named.
    by `no_player_clear_scan` (`ondar-audio/src/lib.rs`). **One output, owned by UID** (beta item 1,
    merge A, 2026-11-19; `output.rs`): opened **pinned** (`device_by_id` + `from_device`, cpal's
    `HalOutput` unit, never `from_default_device()`, whose own follow leaves the process silent on
-   the jack's codec: F9), the default watched by the owner's thread (`DefaultWatcher`, 100 ms, run
+   the jack's codec: F9), the default watched by the owner's thread (`WatchHandle`, the
+   thread `ondar-output-watch`, `WATCH_PERIOD` 100 ms, over the pure `WatchState::observe`, run
    from the first open to the idle close, seeded with the UID just opened so a default that moved
    during the open is its first report), every transition through the pure `decide_output`
    (`output::owner`, the sibling of rule 13). **A switch** = release the old output → its drop
