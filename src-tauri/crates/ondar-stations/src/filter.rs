@@ -1,7 +1,10 @@
 //! Filter, dedupe, sort, cap — the one place a station is dropped or ordered (G1: locally,
-//! never by the server's `limit`, which would cap before the filter).
+//! never by the server's `limit`, which would cap before the filter) — and `fold`, the one fold
+//! of a station's name (the dedupe key; the search's key in M5a).
 
 use std::collections::HashMap;
+
+use icu_normalizer::DecomposingNormalizerBorrowed;
 
 use crate::model::Station;
 
@@ -15,8 +18,9 @@ pub const CAP: usize = 750;
 /// - drop `!last_check_ok` (8.7 % of the census; belt and braces — the request already sends
 ///   `hidebroken=true`);
 /// - drop an empty `url` (210 of 25 236 — nothing to play);
-/// - dedupe on (case-folded trimmed name, url), keeping the higher-votes row (1–22 % per
-///   country; FR 832 rows, mostly the same stream under name variants);
+/// - dedupe on (folded name, url), keeping the higher-votes row (1–22 % per country; FR 832
+///   rows, mostly the same stream under name variants); the fold is [`fold`]: trimmed, NFD with
+///   the marks dropped, `’` and NBSP folded, lower-cased (M5a, 2026-12-02; it was trim + lower);
 /// - sort by votes desc, then **known bitrate before unknown** (a zero bitrate is unknown, not
 ///   broken — kept and sorted last, decided 2026-09-21), then click trend desc, then uuid for a
 ///   stable order;
@@ -47,10 +51,24 @@ pub fn rank(stations: Vec<Station>, cap: usize) -> Vec<Station> {
     out
 }
 
-/// The dedupe key's name half: trimmed, Unicode-lowercased. `Rádio` and `RÁDIO` fold together,
-/// which is what the census's duplicate pairs look like.
-fn fold(name: &str) -> String {
-    name.trim().to_lowercase()
+/// The one fold of a station's name: trimmed, canonically decomposed (NFD, `icu_normalizer`
+/// 2.3.0, already a dependency for `country_table::sort_key`), the combining marks U+0300 to
+/// U+036F dropped (where NFD puts every accent of a Latin letter), `’` (U+2019) folded to `'`,
+/// NBSP (U+00A0) to a space, then Unicode-lowercased. The dedupe key's name half here, the
+/// search's key in M5a: `Rádio`, `RÁDIO` and `radio` fold together, as do `l’électro` and
+/// `l'electro`, which is what the census's duplicate pairs and a typed query look like.
+pub(crate) fn fold(name: &str) -> String {
+    DecomposingNormalizerBorrowed::new_nfd()
+        .normalize(name.trim())
+        .chars()
+        .filter(|c| !('\u{0300}'..='\u{036F}').contains(c))
+        .map(|c| match c {
+            '\u{2019}' => '\'',
+            '\u{a0}' => ' ',
+            c => c,
+        })
+        .collect::<String>()
+        .to_lowercase()
 }
 
 #[cfg(test)]
@@ -172,6 +190,35 @@ mod tests {
         assert_eq!(out.len(), CAP);
         assert_eq!(out[0].votes, 899, "highest votes first, then cut");
         assert_eq!(out[CAP - 1].votes, 899 - (CAP as i64 - 1));
+    }
+
+    /// The one fold (the dedupe key here, the search's key in M5a): `Rádio` and `radio`,
+    /// `l’électro` and `l'electro`, an NBSP and a space are the same name. Fails if the
+    /// combining marks are kept (the unfixed fold answered `rádio comercial` on the left), if
+    /// `’` (U+2019) is not folded to `'`, or NBSP (U+00A0) to a space.
+    #[test]
+    fn fold_drops_accents_apostrophes_and_nbsp() {
+        assert_eq!(fold("Rádio Comercial"), fold("radio comercial"));
+        assert_eq!(
+            fold("FIP autour de l’électro"),
+            fold("fip autour de l'electro")
+        );
+        assert_eq!(fold("La Grosse Radio\u{a0}Métal"), "la grosse radio metal");
+    }
+
+    /// Two rows of one stream whose names differ by an accent rank to one row, the higher votes
+    /// kept. Fails if the dedupe key stops folding the marks (two rows) or keeps the first seen.
+    #[test]
+    fn dedupe_folds_accented_variants() {
+        let out = rank(
+            vec![
+                st("plain", "Radio X", "http://x", 3, Some(128), 0),
+                st("accented", "Rádio X", "http://x", 9, Some(128), 0),
+            ],
+            CAP,
+        );
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].uuid, "accented");
     }
 
     #[test]

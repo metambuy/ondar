@@ -20,6 +20,7 @@ paths:
   truncation guard; an empty countries answer is an error.
 - **The cache** (rusqlite, bundled): `user_version` migrations, idempotent; expired lists are kept
   with their age; a corrupt database is moved aside and recreated, and the app launches regardless.
-- **Ranking is Rust's:** drop broken and empty-url rows, dedupe, sort votes → known bitrate first →
-  clicktrend, cap 750. The page never fetches, filters or ranks.
+- **Ranking is Rust's:** drop broken and empty-url rows, dedupe on the folded name + url (the one
+  fold, `filter::fold`: trimmed, lower-cased, NFD with the marks dropped, `’` and NBSP folded),
+  sort votes → known bitrate first → clicktrend, cap 750. The page never fetches, filters or ranks.
 - With the measurement harness active the click is suppressed and the recent still recorded.
