@@ -79,10 +79,14 @@ function replyBytes(...parts: unknown[]): number {
   return parts.reduce<number>((n, p) => n + JSON.stringify(p).length, 0);
 }
 
-/** The harness's row count (`?measure=perf&n=`), or every row. */
+/** The harness's row count (`?measure=perf&n=`), or every row when `n` is absent: `Number(null)`
+ * is 0, which read as a cap of 0 rows until M5a (Step 0's first instrument measured an empty
+ * list). */
 function perfRows(): number | null {
   if (measureMode() !== "perf") return null;
-  const n = Number(measureParam("n"));
+  const raw = measureParam("n");
+  if (raw === null) return null;
+  const n = Number(raw);
   return Number.isFinite(n) && n >= 0 ? n : null;
 }
 
