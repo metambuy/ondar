@@ -21,6 +21,16 @@ paths:
   6's exception").
 - The panel's height, the map band's rect and the controls' rect come from Rust's `PanelLayout`;
   the page never measures or computes them.
+- **The station list is virtualised** (M5a, `@tanstack/react-virtual` 3.14.31, headless): only the
+  rows in the viewport plus an overscan exist; the markup, the `[data-measure]` hooks and the
+  keyboard reach stay ours (ArrowUp/Down, Home/End move focus; a focused row stays mounted). The
+  row pitch is the token `--list-row-pitch`; the `<ul>`'s row total and each row's index reach the
+  CSS as custom properties set through refs (`--list-total`, `--row-index`), the one way a
+  Rust- or data-given size enters a style (as `--panel-height` does): never an inline `style`.
+  No `measureElement`: the pitch is fixed. Under vitest, jsdom lays nothing out, so
+  `src/test-setup.ts` gives the list's viewport its measured size and sets the pitch on the root,
+  scoped to `[data-measure="list_viewport"]`: a stub that changes what another test measures is
+  an instrument fault.
 - `measure.ts` and the `?measure=` drivers are debug-only and must stay inert otherwise; the
   release binary's `strings` carries no `measure[`.
 - `vite.config.ts` builds the one entry, `panel.html`; its explicit input map is what ships it.

@@ -59,6 +59,11 @@
   --space-2: 8px;
   --space-3: 16px;
   --space-4: 24px;
+  /* The station list's row pitch: the body line height (16) plus `--space-2` (8), the gap the
+     list's rows had between them; measured as the pitch of every row at every fit run
+     (`reportList`: row_height 16, pitch 24 uniform; M3b, and 2026-11-30 at 7 169 rows). The
+     virtualised list (M5a) places its rows at it, so it is a token, not a flex gap. */
+  --list-row-pitch: 24px;
   /* DECISION: separators are one CSS px (= 1 pt), the thinnest line the webview draws crisply
      at 1x; the system's own separators read the same. */
   --hairline: 1px;

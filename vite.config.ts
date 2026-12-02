@@ -25,5 +25,8 @@ export default defineConfig({
   test: {
     environment: "jsdom",
     include: ["src/**/*.test.tsx"],
+    // The DOM stubs jsdom needs for the virtualised list (sizes it does not lay out), scoped to
+    // the list's viewport: `src/test-setup.ts`.
+    setupFiles: ["src/test-setup.ts"],
   },
 });

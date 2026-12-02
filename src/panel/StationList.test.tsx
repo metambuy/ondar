@@ -332,6 +332,83 @@ describe("StationList", () => {
       .map((b) => b.getAttribute("aria-label")!.slice("Play ".length));
   const chip = () => screen.queryByRole("button", { name: "Show all stations" });
 
+  // ---- M5a commit 3: the list is virtualised ----
+
+  const rendered = () => Array.from(document.querySelectorAll<HTMLElement>("li[data-index]"));
+  const focusedName = () => document.activeElement?.getAttribute("aria-label");
+  const key = (k: string) => {
+    const el = document.activeElement;
+    if (el !== null) fireEvent.keyDown(el, { key: k });
+  };
+
+  // V1. Only the rows in the viewport plus the overscan exist: the setup file gives the list's
+  //     viewport 196 px and the pitch 24, so the window is 9 rows and the overscan 8 each side.
+  //     Fails on the plain list (7 169 `li`), on a virtualiser without a window (`overscan`
+  //     wide open), and if the window is empty (the lower bound: a 0-size viewport renders none).
+  it("V1. 7 169 rows render at most the window plus overscan", async () => {
+    render(list(country("US")));
+    const names = Array.from({ length: 7169 }, (_, i) => `S${i}`);
+    await resolve(requests()[0], listed("US", names));
+    expect(rowNames().length).toBeGreaterThanOrEqual(9);
+    expect(rowNames().length).toBeLessThanOrEqual(9 + 16);
+    expect(rowNames()[0]).toBe("S0");
+    expect(rendered()[0].getAttribute("aria-setsize")).toBe("7169");
+  });
+
+  // V2. VoiceOver is told the position and the total of every rendered row (`aria-setsize`,
+  //     `aria-posinset` on the `listitem`), so a row reads "12 of 7 169" though only the window
+  //     exists. Fails if either attribute is missing or off by one.
+  it("V2. rows carry aria-setsize and aria-posinset", async () => {
+    render(list(country("PT")));
+    await resolve(requests()[0], listed("PT", ["A", "B", "C"]));
+    expect(rendered().map((li) => [li.getAttribute("aria-posinset"), li.getAttribute("aria-setsize")])).toEqual([
+      ["1", "3"],
+      ["2", "3"],
+      ["3", "3"],
+    ]);
+  });
+
+  // V3. The keyboard reaches every row: ArrowDown moves focus to the next row, which exists
+  //     though it is far outside the window; Home and End to the first and last; ArrowUp back.
+  //     Fails if the arrows do nothing (Tab reaches only the rendered rows), or if the target row
+  //     is not in the DOM when focus is moved to it.
+  it("V3. ArrowDown moves focus to the next row and brings an off-window row into the DOM", async () => {
+    render(list(country("US")));
+    const names = Array.from({ length: 100 }, (_, i) => `S${i}`);
+    await resolve(requests()[0], listed("US", names));
+    act(() => screen.getByRole("button", { name: "Play S0" }).focus());
+    for (let i = 0; i < 40; i++) act(() => key("ArrowDown"));
+    expect(focusedName()).toBe("Play S40");
+    expect(document.querySelector('li[data-index="40"]')).not.toBeNull();
+    act(() => key("End"));
+    expect(focusedName()).toBe("Play S99");
+    act(() => key("ArrowUp"));
+    expect(focusedName()).toBe("Play S98");
+    act(() => key("Home"));
+    expect(focusedName()).toBe("Play S0");
+    act(() => key("ArrowUp"));
+    expect(focusedName()).toBe("Play S0");
+  });
+
+  // V4. A focused row stays mounted when the list scrolls it out of the window (brief 2026-12-02,
+  //     amendment a): removed, it would drop focus to the body. The viewport is scrolled 500 rows
+  //     down (jsdom keeps the `scrollTop` it is given; the virtualiser reads it on `scroll`).
+  //     Fails if the range is the window alone: row 3 unmounts and `activeElement` is the body.
+  it("V4. a focused row stays mounted when scrolled out of the window", async () => {
+    render(list(country("US")));
+    const names = Array.from({ length: 7169 }, (_, i) => `S${i}`);
+    await resolve(requests()[0], listed("US", names));
+    act(() => screen.getByRole("button", { name: "Play S3" }).focus());
+    const viewport = document.querySelector<HTMLElement>('[data-measure="list_viewport"]')!;
+    viewport.scrollTop = 500 * 24;
+    act(() => {
+      fireEvent.scroll(viewport);
+    });
+    expect(rowNames()).toContain("S500");
+    expect(focusedName()).toBe("Play S3");
+    expect(rendered().filter((li) => li.getAttribute("data-index") === "3")).toHaveLength(1);
+  });
+
   // 13. A filter shows its stations only, in the list's order — not the hit's: `map_hit` answers
   //     list order, but the page must not depend on it. Fails if the filter is ignored, or if the
   //     rows follow the filter's order.

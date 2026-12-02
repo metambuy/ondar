@@ -157,18 +157,33 @@
   white-space: nowrap;
 }
 
-/* The station list: the scrolling band. One row per `<li>`, one gap between rows, so the row
-   pitch is the row's line height plus `--space-2`. */
+/* The station list, virtualised (M5a commit 3). `.list` is the scrolling band, the viewport the
+   harness reports as `list_viewport`. `.listRows` is the `<ul>`, as tall as every row at the
+   pitch: `--list-total` is the row count, set by `StationList` through a ref as `Panel` sets
+   `--panel-height`. Only the rows in the window plus an overscan exist; each `.listRow` is placed
+   at its index times the pitch (`--row-index`, set the same way). The pitch, `--list-row-pitch`,
+   is the row's line height plus the rhythm's gap, the flex gap this list had before: measured
+   uniform at every fit run (row 16, pitch 24). The CSS does the arithmetic; no inline style. */
 .list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+
+.listRows {
   margin: 0;
   padding: 0;
   list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  position: relative;
+  height: calc(var(--list-total, 0) * var(--list-row-pitch));
+}
+
+.listRow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  transform: translateY(calc(var(--row-index, 0) * var(--list-row-pitch)));
 }
 
 /* A station row is a button (keyboard reachable, labelled) drawn as a line of text, not as a

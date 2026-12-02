@@ -31,7 +31,24 @@
 // clears it. The filter is `Panel`'s view state, not this component's, and is never touched by a
 // reload: a `landed` re-request is filtered again by uuid, and a station gone from the new list
 // drops out. Rust ranked the rows; the page only hides the ones not under the dot.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+//
+// **The list is virtualised** (M5a commit 3, for the lifted cap: 7 169 US rows mounted in 373 ms
+// plain, Step 0). `@tanstack/react-virtual` is headless: it answers which rows are in the window
+// (the viewport's rows plus `OVERSCAN` each side) and the markup stays ours. `.list` is the
+// scrolling viewport; the `<ul>` is as tall as every row at the pitch and each rendered `<li>` is
+// placed at its index times the pitch. The pitch is the token `--list-row-pitch` (`tokens.css`),
+// read once from the root; the `<ul>`'s row total and each row's index go to the CSS as custom
+// properties set through refs (`--list-total`, `--row-index`), exactly as `Panel` sets
+// `--panel-height`: no inline `style` object (`check-tokens.sh`), the CSS does the arithmetic.
+// No `measureElement`: the pitch is fixed (measured uniform at every fit run), and a dynamic
+// measurement would cost a layout pass per row. VoiceOver is told each row's position and the
+// total (`aria-setsize`, `aria-posinset`), since only the window exists. The keyboard reaches
+// every row: ArrowUp/ArrowDown move focus to the neighbour, Home/End to the first and last, each
+// scrolled into the window first; and a focused row stays mounted when a scroll takes it out of
+// the window (`rangeExtractor` adds it), or focus would fall to the body.
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
+import type { Range } from "@tanstack/react-virtual";
 import { audio, onRecentsUpdated, onState, onStationsUpdated, stations } from "../api";
 import type { MapHit, PlaybackState, Station } from "../api";
 import {
@@ -96,6 +113,33 @@ const SCROLL_START_MS = 10_000;
 const SCROLL_DURATION_MS = 6_000;
 const SCROLL_HAND_DURATION_MS = 12_000;
 
+/** Rows rendered beyond the viewport on each side: a scroll of up to 8 rows paints without a
+ * render. Plan 2026-11-30; the mutation `10_000` fails `V1`. */
+const OVERSCAN = 8;
+
+/** The row pitch, `--list-row-pitch` as the root computes it (`tokens.css`; the test setup sets
+ * the same property, since the stylesheet is not loaded under vitest). The token does not change
+ * at run time, so it is read once per mount. */
+function rowPitch(): number {
+  return Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--list-row-pitch"));
+}
+
+/** The row the key moves focus to, or `null` for a key that is not ours. */
+function keyTarget(key: string, index: number, count: number): number | null {
+  switch (key) {
+    case "ArrowDown":
+      return index + 1 < count ? index + 1 : null;
+    case "ArrowUp":
+      return index > 0 ? index - 1 : null;
+    case "Home":
+      return 0;
+    case "End":
+      return count - 1;
+    default:
+      return null;
+  }
+}
+
 function meta(s: Station): string {
   const bitrate = s.bitrate_kbps === null ? "" : ` ${s.bitrate_kbps}k`;
   return `${s.codec}${bitrate}${s.hls ? " hls" : ""}${s.video ? " video" : ""}`;
@@ -115,8 +159,13 @@ function StationList({
   const [playback, setPlayback] = useState<PlaybackState["kind"]>("idle");
   const key = sourceKey(source);
   const sourceRef = useRef(source);
-  const listRef = useRef<HTMLUListElement>(null);
+  const listRef = useRef<HTMLDivElement>(null);
   const autoPlayed = useRef(false);
+  // The row holding focus (its index in `items`), kept in the rendered range whatever the scroll;
+  // and the row a key asked focus to move to, focused once its render is committed.
+  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
+  const pendingFocus = useRef<number | null>(null);
+  const [pitch] = useState(rowPitch);
   // The harness's mount marks (`?measure=perf&m=mount`): request → reply → commit → paint.
   const marks = useRef<Partial<MountMarks>>({});
 
@@ -221,6 +270,45 @@ function StationList({
   const all = shown === null ? [] : rows === null ? shown.items : shown.items.slice(0, rows);
   const items = filterSet === null ? all : all.filter((s) => filterSet.has(s.uuid));
 
+  // The window plus the focused row (brief 2026-12-02, amendment a): a row that holds focus and
+  // scrolls out of the window is not removed, or focus would fall to the body.
+  const rangeExtractor = useCallback(
+    (range: Range) => {
+      const indexes = defaultRangeExtractor(range);
+      if (focusedIndex !== null && focusedIndex < range.count && !indexes.includes(focusedIndex)) {
+        indexes.push(focusedIndex);
+        indexes.sort((a, b) => a - b);
+      }
+      return indexes;
+    },
+    [focusedIndex],
+  );
+  // The React Compiler's lint warns that this hook's functions cannot be auto-memoised; this
+  // project does not run the compiler, and nothing memoises on them (the rows render plain, by
+  // measurement: the `React.memo` note at the foot of this file).
+  // eslint-disable-next-line react-hooks/incompatible-library
+  const virtualizer = useVirtualizer({
+    count: items.length,
+    getScrollElement: () => listRef.current,
+    estimateSize: () => pitch,
+    overscan: OVERSCAN,
+    rangeExtractor,
+  });
+
+  // A key moved focus: the target is in the range (`focusedIndex`) and scrolled into the window;
+  // once this render is committed, its button takes focus.
+  const moveFocus = (index: number) => {
+    setFocusedIndex(index);
+    pendingFocus.current = index;
+    virtualizer.scrollToIndex(index, { align: "auto" });
+  };
+  useEffect(() => {
+    const index = pendingFocus.current;
+    if (index === null) return;
+    pendingFocus.current = null;
+    listRef.current?.querySelector<HTMLButtonElement>(`li[data-index="${index}"] button`)?.focus();
+  });
+
   // The harness's mount marks: the commit that rendered the rows (layout done, not painted)
   // and the first frame after it — a hidden webview runs no rAF, so this needs the panel shown.
   useLayoutEffect(() => {
@@ -294,37 +382,57 @@ function StationList({
           </button>
         </div>
       )}
-      <ul ref={listRef} className={styles.list} data-measure="list_viewport">
-        {shown && (shown.items.length === 0 || (filterSet !== null && items.length === 0)) && (
-          <li className={styles.muted}>
-            {source.kind === "country"
-              ? `No stations for ${source.cc} after filtering.`
-              : "No favourites or recents yet — ☆ on the transport adds the playing station."}
-          </li>
-        )}
-        {items.map((s) => (
-          <li key={s.uuid}>
-            <button
-              type="button"
-              className={styles.station}
-              aria-label={`Play ${s.name}`}
-              onClick={() => {
-                const audible = playback !== "idle" && playback !== "error";
-                if (s.uuid === playingUuid && audible) {
-                  if (playback === "paused") void audio.resume();
-                  return;
-                }
-                void audio.play(s);
-              }}
-            >
-              <span className={styles.stationName}>
-                {shown?.starred.has(s.uuid) ? `★ ${s.name}` : s.name}
-              </span>
-              <span className={`${styles.muted} ${styles.nowrap}`}>{meta(s)}</span>
-            </button>
-          </li>
-        ))}
-      </ul>
+      <div ref={listRef} className={styles.list} data-measure="list_viewport">
+        <ul className={styles.listRows} ref={(el) => el?.style.setProperty("--list-total", String(items.length))}>
+          {shown && (shown.items.length === 0 || (filterSet !== null && items.length === 0)) && (
+            <li className={styles.muted}>
+              {source.kind === "country"
+                ? `No stations for ${source.cc} after filtering.`
+                : "No favourites or recents yet — ☆ on the transport adds the playing station."}
+            </li>
+          )}
+          {virtualizer.getVirtualItems().map((row) => {
+            const s = items[row.index];
+            return (
+              <li
+                key={s.uuid}
+                className={styles.listRow}
+                data-index={row.index}
+                aria-setsize={items.length}
+                aria-posinset={row.index + 1}
+                ref={(el) => el?.style.setProperty("--row-index", String(row.index))}
+              >
+                <button
+                  type="button"
+                  className={styles.station}
+                  aria-label={`Play ${s.name}`}
+                  onFocus={() => setFocusedIndex(row.index)}
+                  onBlur={() => setFocusedIndex((f) => (f === row.index ? null : f))}
+                  onKeyDown={(e) => {
+                    const target = keyTarget(e.key, row.index, items.length);
+                    if (target === null) return;
+                    e.preventDefault();
+                    moveFocus(target);
+                  }}
+                  onClick={() => {
+                    const audible = playback !== "idle" && playback !== "error";
+                    if (s.uuid === playingUuid && audible) {
+                      if (playback === "paused") void audio.resume();
+                      return;
+                    }
+                    void audio.play(s);
+                  }}
+                >
+                  <span className={styles.stationName}>
+                    {shown?.starred.has(s.uuid) ? `★ ${s.name}` : s.name}
+                  </span>
+                  <span className={`${styles.muted} ${styles.nowrap}`}>{meta(s)}</span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
     </section>
   );
 }

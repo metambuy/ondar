@@ -16,6 +16,7 @@
     "gen:bindings": "cd src-tauri && cargo test --workspace"
   },
   "dependencies": {
+    "@tanstack/react-virtual": "3.14.31",
     "@tauri-apps/api": "^2.12.3",
     "react": "^18.3.1",
     "react-dom": "^18.3.1"
