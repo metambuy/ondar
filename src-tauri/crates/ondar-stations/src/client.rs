@@ -315,7 +315,7 @@ impl Client {
         let body = self
             .fetch_with_retries(&search_path(query), TOTAL_SMALL)
             .await?;
-        Ok(filter::rank(normalise::stations(&body)?, usize::MAX))
+        Ok(filter::rank(normalise::stations(&body)?))
     }
 
     /// The host to use; resolved on first use and again when `refresh` is set (before attempt

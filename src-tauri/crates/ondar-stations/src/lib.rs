@@ -6,7 +6,8 @@
 //! What the M3 Step 0 census (2026-09-21, `_handover/m3-step0-report.md`) established and
 //! this crate is built on: one API server; `bycountrycodeexact` truncates silently at 1000
 //! without an explicit `limit`; `hidebroken=true` *is* the `lastcheckok == 1` filter; a zero
-//! bitrate is "unknown", not "broken" (kept, sorted last); the per-country cap is 750.
+//! bitrate is "unknown", not "broken" (kept, sorted last); no per-country cap since M5a (it was
+//! 750 from M3 to 0.1.4).
 // Tests assert by panicking and print what they measured; the lib build still checks every
 // non-test line against the workspace table (src-tauri/Cargo.toml).
 #![cfg_attr(

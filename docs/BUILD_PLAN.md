@@ -308,7 +308,8 @@ France. **The cap and search are one decision** (D-cap, D-search).
   at the largest country's full count. **Instrument:** list render time and map gather time versus
   row count on the current build, USA (the largest by radio-browser's count) and France; with the
   full list's SQLite size and fetch time. The bar is set from the measurement, then the cap goes.
-- [ ] Lift the cap, after the measurement, never blind.
+- [x] Lift the cap, after the measurement, never blind. Done 2026-12-02 (M5a commit 5), after Step
+      0's measurement and the virtualised list (commit 3) and the dots' thinning (commit 4).
 - [ ] Local search with folding ("rádio" = "radio"), debounced, over the selected country's full
       cached list as you type.
 - [ ] "Search all countries" (a row, or Enter) via the API's search endpoint, debounced; results in
@@ -438,6 +439,10 @@ state has a test.
 
 ### Parked (2026-10-19)
 
+- **The "unchanged" list answer per show** (M5a Step 0's recommendation; Martín 2026-11-30,
+  decision 1): a show re-requests the list and re-sends every row (the US's 3.2 MB reply, 24 ms);
+  a `list_stations` answer of "unchanged since generation N" would save it. Not in part 1; the
+  virtualised mount makes the show 5 ms at the US without it.
 - **Tray animation** — neither animate nor redesign until a tester notices the playing state
   (D-tray; Martín: testers will not notice).
 - **Onboarding** (first launch picks a country from the locale and plays a top station) — until a

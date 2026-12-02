@@ -22,5 +22,6 @@ paths:
   with their age; a corrupt database is moved aside and recreated, and the app launches regardless.
 - **Ranking is Rust's:** drop broken and empty-url rows, dedupe on the folded name + url (the one
   fold, `filter::fold`: trimmed, lower-cased, NFD with the marks dropped, `’` and NBSP folded),
-  sort votes → known bitrate first → clicktrend, cap 750. The page never fetches, filters or ranks.
+  sort votes → known bitrate first → clicktrend; **no cap** (M5a, 2026-12-02: the list is stored
+  and listed whole; it was 750 from M3 to 0.1.4). The page never fetches, filters or ranks.
 - With the measurement harness active the click is suppressed and the recent still recorded.

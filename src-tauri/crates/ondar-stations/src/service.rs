@@ -493,16 +493,19 @@ impl Service {
         let stored = match result {
             Ok(rows) => {
                 let source_rows = rows.len();
-                let ranked = filter::rank(rows, filter::CAP);
+                let ranked = filter::rank(rows);
                 let fetched_at = self.cache.now();
+                // B6 (M5a): the cache write at the largest country, on this thread, ≤ 50 ms
+                let t_write = std::time::Instant::now();
                 match self
                     .cache
                     .put_stations(&cc, &ranked, source_rows, fetched_at)
                 {
                     Ok(()) => {
                         log::info!(
-                            "stations fetched cc={cc} source=fresh rows={source_rows} kept={}",
-                            ranked.len()
+                            "stations fetched cc={cc} source=fresh rows={source_rows} kept={} write_ms={:.1}",
+                            ranked.len(),
+                            t_write.elapsed().as_secs_f64() * 1e3
                         );
                         Ok(Stored::just_fetched(ranked, fetched_at))
                     }
@@ -822,6 +825,25 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(200)).await;
             assert_eq!(transport.calls(), 0, "no click");
             assert_eq!(log.lock().unwrap().clone(), vec![Event::RecentsUpdated]);
+        });
+    }
+
+    /// A landed list is stored whole (M5a, the cap lifted): 3 000 distinct playable rows fetched
+    /// for PT are answered and stored as 3 000 (`kept_rows` means what it says). Fails with a
+    /// cap in `stations_done`'s rank (the unfixed code answered 750).
+    #[test]
+    fn a_landed_list_is_stored_whole() {
+        let transport = FakeTransport::new(vec![ok(&rows(3000))]);
+        let (h, _, _, _) = service(transport, T0);
+        block_on(async {
+            let r = within(5000, h.list_stations("PT")).await.unwrap();
+            assert_eq!(r.source, CacheSource::Fresh);
+            assert_eq!(r.items.len(), 3000);
+            let again = within(1000, h.cached_stations("PT"))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(again.len(), 3000, "stored whole");
         });
     }
 

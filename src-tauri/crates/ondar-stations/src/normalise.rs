@@ -306,7 +306,7 @@ mod tests {
                 "{cc}"
             );
             assert_eq!(
-                crate::filter::rank(ss, crate::filter::CAP).len(),
+                crate::filter::rank(ss).len(),
                 rows,
                 "{cc}: rank drops nothing"
             );
