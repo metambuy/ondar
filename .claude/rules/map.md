@@ -66,5 +66,13 @@ The decisions and figures: ONDAR.md, "M4: the drawn map", the M4a and M4b sectio
   than 25 km outside every part is not drawn and its stations count in `dots_outside` (R6).
   `Store::frame_dots` places the dots: an inset's in its box at the fit, hidden and counted
   (`dots_hidden`) when the box is not drawn or a main-projection dot falls under a drawn box;
-  `r = min(6, 2.5 + 0.6 ln n)`. The slices' counts are pinned in `tests/dots.rs`; timing:
-  `cargo run -p ondar-map --example dots_bench --release`.
+  `r = min(6, 2.5 + 0.6 ln n)`. **The dots are thinned per view** (M5a, rule 2, Martín
+  2026-12-02): in the gather's order a dot is kept unless its centre, where it is drawn (the box's
+  projection for an inset's dot at the fit), lies closer than `r1 + r2` to a dot kept before it,
+  judged over every dot of the country at the view's scale before the pane test, so a pan never
+  changes the set and a zoom step in brings more; the cut are counted in `dots_capped`, never
+  shown; a kept dot's count, radius, plate and click filter are its own; no dot is cut where the
+  fit has no zoom range. **The locate runs in two passes** (`Locator::gather_first` at
+  `LOCATE_FIRST` 400 groups, then `locate_more`): the shell installs and emits `map:changed`
+  twice; the first pass's drawn set is a subset of the second's. The slices' counts are pinned in
+  `tests/dots.rs`; timing: `cargo run -p ondar-map --example dots_bench --release`.

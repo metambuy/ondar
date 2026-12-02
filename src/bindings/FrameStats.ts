@@ -22,6 +22,14 @@ insets_dropped: number,
  */
 dots_hidden: number, 
 /**
+ * Located dots cut at this view by the thinning (M5a commit 4, rule 2: larger first, no
+ * overlap): a dot whose centre, where it is drawn, lies closer than the two radii's sum to a
+ * dot kept before it in the gather's order, judged over every dot of the country at the
+ * view's scale, so a pan never changes it; 0 where the fit has no zoom range. Not shown;
+ * a cut dot's stations stay in the list and in `stations_located`.
+ */
+dots_capped: number, 
+/**
  * Stations more than 25 km outside every part of the country (R6), never drawn.
  */
 dots_outside: number, 

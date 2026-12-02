@@ -23,7 +23,7 @@
 
 use ondar_map::format::Store;
 use ondar_map::frame::{Dot, Frame, Lookup, View};
-use ondar_map::gather::{Gathered, Point};
+use ondar_map::gather::{Gathered, LOCATE_FIRST, Point};
 use ondar_map::rules::{self, Pane};
 use ondar_stations::{ServiceError, Station};
 use serde::{Deserialize, Serialize};
@@ -317,11 +317,13 @@ impl Session {
 
     /// Install `g` as the selected country's dots iff the ticket's selection is still the
     /// session's (same country, same `select_gen`) and no later ticket has installed; bumps
-    /// `dots_gen` so the next pull frames them. Returns whether it installed.
+    /// `dots_gen` so the next pull frames them. A ticket installs twice (M5a commit 4: the first
+    /// pass, then every dot), so only a ticket older than the one installed is refused. Returns
+    /// whether it installed.
     pub fn install(&mut self, t: &Ticket, g: Gathered) -> bool {
         let current =
             self.selected == Selected::Country(t.country) && self.select_gen == t.select_gen;
-        if !current || t.issue <= self.installed {
+        if !current || t.issue < self.installed {
             return false;
         }
         self.installed = t.issue;
@@ -425,6 +427,15 @@ pub fn points_of(list: &[Station]) -> Vec<Point> {
         .collect()
 }
 
+/// One gather's run: why it ran (its log line), when it started (the select or the landing),
+/// and how many groups the first pass locates (`LOCATE_FIRST` in the app; the tests choose).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Run {
+    pub cause: Cause,
+    pub t0: Instant,
+    pub first: usize,
+}
+
 /// Why a gather ran, for its log line.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Cause {
@@ -441,22 +452,25 @@ impl Cause {
     }
 }
 
-/// The gather for a ticket: `read` the stored list, gather and locate it on a blocking thread
-/// (the store is read-only), then `install` under the session lock and, iff it installed, `emit`.
-/// One `map dots …` line: the counts and `ms` from `t0` (the select or the landing) to the
-/// install, or why nothing was installed. Returns whether it installed.
+/// The gather for a ticket: `read` the stored list, gather it and locate its first `first`
+/// groups on a blocking thread (the store is read-only), then `install` under the session lock
+/// and, iff it installed, `emit`; then locate the rest on a blocking thread, install and emit
+/// again (M5a commit 4, the two-pass locate: the first install at the US lands at ~38 ms
+/// against 68 for every dot; the frame's thinning never un-keeps a first-pass dot). One
+/// `map dots …` line per install: the counts and `ms` from `t0` (the select or the landing),
+/// or why nothing was installed. Returns whether the first pass installed.
 pub async fn gather_and_install<R>(
     map: MapState,
     session: &MapSessionState,
     ticket: Ticket,
-    cause: Cause,
-    t0: Instant,
+    run: Run,
     read: R,
-    emit: impl FnOnce(),
+    mut emit: impl FnMut(),
 ) -> bool
 where
     R: Future<Output = Result<Option<Vec<Station>>, ServiceError>>,
 {
+    let Run { cause, t0, first } = run;
     let (code, why) = (ticket.code.clone(), cause.as_str());
     let list = match read.await {
         Ok(Some(list)) => list,
@@ -473,31 +487,61 @@ where
     let country = ticket.country;
     let gathered = tauri::async_runtime::spawn_blocking(move || {
         let points = points_of(&list);
-        map.0
-            .get()
-            .and_then(|s| s.as_ref())
-            .map(|s| s.gather_dots(country, &points))
+        map.0.get().and_then(|s| s.as_ref()).map(|s| {
+            let locator = s.locator(country);
+            let (g, rest) = locator.gather_first(&points, first);
+            (locator, g, rest)
+        })
     })
     .await
     .ok()
     .flatten();
-    let Some(g) = gathered else {
+    let Some((locator, g, rest)) = gathered else {
         log::warn!("map dots code={code} cause={why} none=no_store");
         return false;
     };
     let t_gather = Instant::now();
+    let ms = |a: Instant, b: Instant| b.duration_since(a).as_secs_f64() * 1e3;
     let (total, located, dots, outside) = (g.total, g.located, g.dots.len(), g.outside);
+    let more = rest.len();
+    let first_pass = g.clone();
     if !lock(&session.0).install(&ticket, g) {
         log::info!("map dots code={code} cause={why} dropped=superseded");
         return false;
     }
     emit();
-    let ms = |a: Instant, b: Instant| b.duration_since(a).as_secs_f64() * 1e3;
     log::info!(
-        "map dots code={code} cause={why} stations={total} located={located} dots={dots} \
-         outside={outside} read_ms={:.2} gather_ms={:.2} ms={:.2}",
+        "map dots code={code} cause={why} pass=1 stations={total} located={located} dots={dots} \
+         outside={outside} groups_left={more} read_ms={:.2} gather_ms={:.2} ms={:.2}",
         ms(t0, t_read),
         ms(t_read, t_gather),
+        ms(t0, Instant::now()),
+    );
+    if rest.is_empty() {
+        return true;
+    }
+    let full = tauri::async_runtime::spawn_blocking(move || {
+        let mut g = first_pass;
+        locator.locate_more(&mut g, rest);
+        g
+    })
+    .await
+    .ok();
+    let Some(g) = full else {
+        log::warn!("map dots code={code} cause={why} pass=2 none=locate_failed");
+        return true;
+    };
+    let t_locate = Instant::now();
+    let (located, dots, outside) = (g.located, g.dots.len(), g.outside);
+    if !lock(&session.0).install(&ticket, g) {
+        log::info!("map dots code={code} cause={why} pass=2 dropped=superseded");
+        return true;
+    }
+    emit();
+    log::info!(
+        "map dots code={code} cause={why} pass=2 stations={total} located={located} dots={dots} \
+         outside={outside} locate_ms={:.2} ms={:.2}",
+        ms(t_gather, t_locate),
         ms(t0, Instant::now()),
     );
     true
@@ -521,7 +565,12 @@ pub fn spawn_gather(app: tauri::AppHandle, ticket: Ticket, cause: Cause, t0: Ins
                 log::warn!("failed to emit map:changed: {e}");
             }
         };
-        gather_and_install(map.inner().clone(), &session, ticket, cause, t0, read, emit).await;
+        let run = Run {
+            cause,
+            t0,
+            first: LOCATE_FIRST,
+        };
+        gather_and_install(map.inner().clone(), &session, ticket, run, read, emit).await;
     });
 }
 
@@ -920,7 +969,8 @@ mod dots_tests {
         }
     }
 
-    /// Runs `gather_and_install` to its end with `list` as the read, counting emits.
+    /// Runs `gather_and_install` to its end with `list` as the read and every group located
+    /// in the first pass, counting emits.
     fn gather(
         ses: &MapSessionState,
         t: Ticket,
@@ -931,13 +981,70 @@ mod dots_tests {
             map_state(),
             ses,
             t,
-            Cause::Select,
-            Instant::now(),
+            Run {
+                cause: Cause::Select,
+                t0: Instant::now(),
+                first: LOCATE_FIRST,
+            },
             async move { Ok(list) },
             || {
                 emits.fetch_add(1, Ordering::SeqCst);
             },
         ))
+    }
+
+    /// The two-pass locate (M5a commit 4): PT's slice (31 groups) with the first 10 located in
+    /// the first pass installs twice and emits twice; between the two, a pull frames the first
+    /// pass's dots (at most 10) and a click on the first of them hits it; after the second, a
+    /// pull frames every located dot (28 at the fit... minus the thinning's cut: the stats say
+    /// 65 located) with `stations_located` 65. Fails if the second pass does not install (one
+    /// emit; the old `install` refused the same ticket twice), if the first pass installs
+    /// nothing a pull can frame, or if the second pass loses the first's dots.
+    #[test]
+    fn the_gather_installs_twice_and_hit_works_between() {
+        let ses: &'static MapSessionState = Box::leak(Box::default());
+        ses.0.lock().unwrap().select(Some(store()), "PT");
+        pull(ses, MapInputs::default()).unwrap();
+        let t = ses.0.lock().unwrap().ticket_for("PT").unwrap();
+        let emits = AtomicUsize::new(0);
+        let between = std::cell::RefCell::new(Vec::new());
+        let ok = block_on(gather_and_install(
+            map_state(),
+            ses,
+            t,
+            Run {
+                cause: Cause::Select,
+                t0: Instant::now(),
+                first: 10,
+            },
+            async move { Ok(Some(slice("PT"))) },
+            || {
+                emits.fetch_add(1, Ordering::SeqCst);
+                // the frame as the page would pull it after `map:changed`
+                let r = pull(ses, MapInputs::default()).expect("an install is a change");
+                let f = r.frame.unwrap();
+                let hit = f
+                    .dots
+                    .first()
+                    .and_then(|d| ses.0.lock().unwrap().hit([d.x, d.y]));
+                between
+                    .borrow_mut()
+                    .push((f.dots.len(), f.stats.stations_located, hit.is_some()));
+            },
+        ));
+        assert!(ok);
+        assert_eq!(emits.load(Ordering::SeqCst), 2);
+        let seen = between.borrow();
+        assert_eq!(seen.len(), 2);
+        let (dots1, located1, hit1) = seen[0];
+        let (dots2, located2, hit2) = seen[1];
+        assert!((1..=10).contains(&dots1), "{dots1}");
+        assert!(located1 < 65 && located1 > 0, "{located1}");
+        assert!(hit1, "a first-pass dot answers a click between the passes");
+        assert!(dots2 > dots1, "{dots2} > {dots1}");
+        assert_eq!(located2, 65);
+        assert!(hit2);
+        assert_eq!(pull(ses, MapInputs::default()), None);
     }
 
     fn pull(ses: &MapSessionState, inputs: MapInputs) -> Option<MapReply> {
@@ -1020,8 +1127,11 @@ mod dots_tests {
             map_state(),
             ses,
             t_pt,
-            Cause::Landed,
-            Instant::now(),
+            Run {
+                cause: Cause::Landed,
+                t0: Instant::now(),
+                first: LOCATE_FIRST,
+            },
             async move {
                 opened.recv().await;
                 Ok(Some(pt))

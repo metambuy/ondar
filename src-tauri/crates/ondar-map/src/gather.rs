@@ -20,6 +20,13 @@ pub const OUTSIDE_KM: f64 = 25.0;
 /// highest stored level below it (S3).
 pub const LOCATE_LEVEL: u8 = 2;
 
+/// The groups located before the first install (M5a commit 4, `gather_first`): the gather's
+/// first 400, larger first. The probe's figure at the US (956 dots): gather 17 ms + the first
+/// 400 located 21 = 38 ms to the first install against 68 for every dot; the rule the frame
+/// applies (larger first, no overlap) never un-keeps an earlier dot when a later one lands, so
+/// the first install's drawn set is a subset of the second's. 2026-12-02, addendum A2.4.
+pub const LOCATE_FIRST: usize = 400;
+
 /// One station, as the shell hands it over: its uuid, radio-browser's `geo` (lat, lon) if any,
 /// and its `state` (the dot's place).
 #[derive(Clone, Debug, PartialEq)]
@@ -299,29 +306,51 @@ impl Store {
 impl Locator {
     /// The stations on the ground: `gather` at `GATHER_KM`, then each group located once at its
     /// centroid (S3, per dot); a group more than `OUTSIDE_KM` from every part is outside (R6),
-    /// its stations counted, never drawn.
+    /// its stations counted, never drawn. `gather_first` with every group located.
     pub fn gather(&self, points: &[Point]) -> Gathered {
+        let (mut out, rest) = self.gather_first(points, usize::MAX);
+        self.locate_more(&mut out, rest);
+        out
+    }
+
+    /// The two-pass locate (M5a commit 4): `gather` at `GATHER_KM`, then only the first `n`
+    /// groups of the gather's order located; the rest are returned unlocated, in that order,
+    /// for `locate_more`. The shell installs the first pass (`LOCATE_FIRST` groups) and emits,
+    /// then locates the rest on the same thread and installs again.
+    pub fn gather_first(&self, points: &[Point], n: usize) -> (Gathered, Vec<Group>) {
         let mut out = Gathered {
             total: points.len(),
             ..Gathered::default()
         };
-        for g in gather(points, GATHER_KM) {
-            let at = self.locate(g.lat, g.lon);
+        let mut groups = gather(points, GATHER_KM);
+        let rest = if groups.len() > n {
+            groups.split_off(n)
+        } else {
+            Vec::new()
+        };
+        self.locate_more(&mut out, groups);
+        (out, rest)
+    }
+
+    /// Locate `groups` (the rest of a `gather_first`) and append them to `g`, in their order:
+    /// `g.dots` stays in the gather's order, and the counts follow.
+    pub fn locate_more(&self, g: &mut Gathered, groups: Vec<Group>) {
+        for gr in groups {
+            let at = self.locate(gr.lat, gr.lon);
             match at.part {
                 Some(part) if at.km <= OUTSIDE_KM => {
-                    out.located += g.ids.len();
-                    out.dots.push(GroundDot {
-                        lat: g.lat,
-                        lon: g.lon,
-                        ids: g.ids,
-                        place: g.place,
+                    g.located += gr.ids.len();
+                    g.dots.push(GroundDot {
+                        lat: gr.lat,
+                        lon: gr.lon,
+                        ids: gr.ids,
+                        place: gr.place,
                         part,
                     });
                 }
-                _ => out.outside += g.ids.len(),
+                _ => g.outside += gr.ids.len(),
             }
         }
-        out
     }
 }
 
@@ -392,6 +421,40 @@ mod tests {
                 assert!(grp.ids.windows(2).all(|w| pos(&w[0]) < pos(&w[1])), "{o:?}");
             }
         }
+    }
+
+    /// `gather_first` locates the first `n` groups of the gather's order and returns the rest,
+    /// unlocated, in that same order; `locate_more` then locates them in place, so first + rest
+    /// is `gather` (the dots in the gather's order, the counts equal). Pinned on three dots
+    /// 50 km apart in PT (one group each, sizes 3, 2, 1) with n = 1 and n = 5 (every group
+    /// located, nothing returned). Fails if the split loses or reorders a group, if the rest is
+    /// not in the gather's order, or if `locate_more` appends out of order.
+    #[test]
+    fn gather_first_locates_the_first_n_and_the_rest_follows_in_order() {
+        let near = |id: &str, lat: f64, lon: f64| pt(id, lat, lon, "");
+        let points = vec![
+            near("c", 40.0, -8.0),
+            near("a1", 39.0, -8.0),
+            near("a2", 39.0 + dlat(1.0), -8.0),
+            near("a3", 39.0 + dlat(2.0), -8.0),
+            near("b1", 41.0, -8.0),
+            near("b2", 41.0 + dlat(1.0), -8.0),
+        ];
+        // a locator with no land: every group is "outside" (km infinite), but the split's
+        // order and counts are what is pinned; `OUTSIDE_KM` is not
+        let loc = Locator { units: Vec::new() };
+        let whole = loc.gather(&points);
+        let (first, rest) = loc.gather_first(&points, 1);
+        assert_eq!((first.total, rest.len()), (6, 2));
+        assert_eq!(
+            rest.iter().map(|g| g.ids.clone()).collect::<Vec<_>>(),
+            [vec!["b1".to_string(), "b2".into()], vec!["c".into()]]
+        );
+        let mut full = first.clone();
+        loc.locate_more(&mut full, rest);
+        assert_eq!(full, whole);
+        let (all, none) = loc.gather_first(&points, 5);
+        assert_eq!((all, none.is_empty()), (whole, true));
     }
 
     /// Pins the place rule: the members' majority non-empty place, ties to the first in list

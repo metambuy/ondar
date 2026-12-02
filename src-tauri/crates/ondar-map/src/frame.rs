@@ -76,6 +76,12 @@ pub struct FrameStats {
     /// Located dots not drawn at this view (decision 4): at the fit, a dot in an inset whose box
     /// is not drawn (US at 178: Honolulu), or a dot in the main projection under a drawn box.
     pub dots_hidden: usize,
+    /// Located dots cut at this view by the thinning (M5a commit 4, rule 2: larger first, no
+    /// overlap): a dot whose centre, where it is drawn, lies closer than the two radii's sum to a
+    /// dot kept before it in the gather's order, judged over every dot of the country at the
+    /// view's scale, so a pan never changes it; 0 where the fit has no zoom range. Not shown;
+    /// a cut dot's stations stay in the list and in `stations_located`.
+    pub dots_capped: usize,
     /// Stations more than 25 km outside every part of the country (R6), never drawn.
     pub dots_outside: usize,
     /// Stations in the located dots; with `stations_total > 0` and this 0 the page says the
@@ -490,11 +496,18 @@ impl Store {
             out.insets = self.insets(c, &boxes, &mut out.stats);
         }
 
-        // the dots, larger first as gathered; an inset's in its box at the fit (decision 4)
+        // the dots, larger first as gathered; an inset's in its box at the fit (decision 4);
+        // then thinned (M5a commit 4, rule 2): a dot is kept unless its centre, where it is
+        // drawn, is closer than the two radii's sum to a dot kept before it, judged over every
+        // dot of the country before the pane test, so the kept set depends on the scale alone
+        // and a pan never changes it; no dot is cut where the fit has no zoom range (a cut dot
+        // could never appear). A hidden dot (decision 4) holds no place.
         let drawn_boxes: Vec<[f64; 4]> = boxes.iter().flatten().copied().collect();
         let under = |[px, py]: [f64; 2], [x, y, w, h]: [f64; 4]| {
             px >= x && px <= x + w && py >= y && py <= y + h
         };
+        let thin = fit_view.scale > rules::FLOOR_KM_PER_PT;
+        let mut kept: Vec<([f64; 2], f64)> = Vec::new();
         for d in &g.dots {
             let r = dot_radius(d.ids.len());
             let at = match d.part.role {
@@ -518,14 +531,25 @@ impl Store {
                         out.stats.dots_hidden += 1;
                         None
                     } else {
-                        let [px, py] = p;
-                        let on =
-                            px >= -r && px <= pane.width + r && py >= -r && py <= pane.height + r;
-                        on.then_some(p)
+                        Some(p)
                     }
                 }
             };
-            if let Some([x, y]) = at {
+            let Some([x, y]) = at else {
+                continue;
+            };
+            if thin {
+                let overlaps = kept
+                    .iter()
+                    .any(|&([kx, ky], kr)| (x - kx).hypot(y - ky) < r + kr);
+                if overlaps {
+                    out.stats.dots_capped += 1;
+                    continue;
+                }
+                kept.push(([x, y], r));
+            }
+            let on = x >= -r && x <= pane.width + r && y >= -r && y <= pane.height + r;
+            if on {
                 out.dots.push(Dot {
                     x: round(x),
                     y: round(y),
