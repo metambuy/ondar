@@ -37,8 +37,10 @@ completes a show or resize only when the page reports the generation; a 250 ms f
 `trigger=fallback` on a healthy page is a defect), `panel_view_back`, `get_panel_layout`.
 
 **Stations** (`commands/stations.rs`), all `async` messages to the service's DB thread:
-`list_countries`, `list_stations`, `search_stations`, `list_favourites`, `add_favourite`,
-`remove_favourite`, `list_recents`. Lists carry provenance (`source`, `fetched_at`, `age_secs`,
+`list_countries`, `list_stations`, `search_stations`, `search_country` (M5a: the uuids of the
+selected country's stored rows whose folded name holds the folded query, in rank order, every
+match, with the total; never a fetch), `list_favourites`, `add_favourite`, `remove_favourite`,
+`list_recents`. Lists carry provenance (`source`, `fetched_at`, `age_secs`,
 `refreshing`); an expired list is served at once while Rust refreshes it, and only a missing one
 waits, bounded by the client's 200 s budget. Errors are `{ code: "stations", message }` (nothing
 cached, a truncated list, a cache failure, the directory unavailable) or `invalid_argument`. Rust

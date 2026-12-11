@@ -27,7 +27,7 @@ use crate::cache::{Cache, CacheError, Stored, system_clock};
 use crate::client::{Client, ClientError};
 use crate::filter;
 use crate::model::{
-    CacheSource, Country, ListedCountries, ListedStations, RefreshOutcome, Station,
+    CacheSource, Country, ListedCountries, ListedStations, RefreshOutcome, SearchHits, Station,
 };
 use crate::store;
 
@@ -57,6 +57,8 @@ pub enum ServiceError {
     Cache(String),
     #[error("invalid country code {0:?}")]
     InvalidCountry(String),
+    #[error("the query is blank")]
+    InvalidQuery,
     #[error("the stations service is not running")]
     Closed,
     /// The cache could not be opened even after its file was moved aside, so the service never
@@ -80,6 +82,8 @@ enum Msg {
     /// The stored list as it stands, expired or not; never a fetch (M4c: the map's read).
     CachedStations(String, Reply<Option<Vec<Station>>>),
     Search(String, Reply<Vec<Station>>),
+    /// The search within a country (M5a): the code (validated), the query as typed.
+    SearchCountry(String, String, Reply<SearchHits>),
     ListFavourites(Reply<Vec<Station>>),
     AddFavourite(Box<Station>, Reply<()>),
     RemoveFavourite(String, Reply<bool>),
@@ -151,6 +155,21 @@ impl StationsHandle {
     }
     pub async fn search_stations(&self, query: &str) -> Result<Vec<Station>, ServiceError> {
         self.ask(|r| Msg::Search(query.to_string(), r)).await
+    }
+    /// The search within a country (M5a): every row of `cc`'s stored list whose folded name
+    /// holds the folded `query` (`filter::fold`: trimmed, lower, NFD with the marks dropped),
+    /// as uuids in the list's rank order, and their count; never a fetch, and a country with
+    /// nothing stored answers no hits. A blank query is `InvalidQuery`.
+    pub async fn search_country(&self, cc: &str, query: &str) -> Result<SearchHits, ServiceError> {
+        let cc = cc.trim().to_ascii_uppercase();
+        if cc.len() != 2 || !cc.bytes().all(|b| b.is_ascii_uppercase()) {
+            return Err(ServiceError::InvalidCountry(cc));
+        }
+        if query.trim().is_empty() {
+            return Err(ServiceError::InvalidQuery);
+        }
+        self.ask(|r| Msg::SearchCountry(cc, query.to_string(), r))
+            .await
     }
     pub async fn list_favourites(&self) -> Result<Vec<Station>, ServiceError> {
         self.ask(Msg::ListFavourites).await
@@ -257,6 +276,7 @@ impl StationsService {
                     clicks_suppressed,
                     pending_stations: HashMap::new(),
                     pending_countries: None,
+                    folded: HashMap::new(),
                 };
                 while let Ok(msg) = rx.recv() {
                     svc.handle(msg);
@@ -329,6 +349,18 @@ struct Service {
     pending_countries: Option<Vec<Reply<ListedCountries>>>,
     /// The measurement harness is active: record recents, send no click (F1).
     clicks_suppressed: bool,
+    /// The folded names of the last list answered or landed per country, (uuid, folded) in
+    /// rank order (M5a, the search within a country): built at `list_stations` and on a
+    /// landing (0.9 ms at the US), read from the cache only for a country not yet listed here.
+    folded: HashMap<String, Vec<(String, String)>>,
+}
+
+/// The folded index of a list: (uuid, `filter::fold(name)`) in the list's order.
+fn folded_of(items: &[Station]) -> Vec<(String, String)> {
+    items
+        .iter()
+        .map(|s| (s.uuid.clone(), filter::fold(&s.name)))
+        .collect()
 }
 
 fn listed_stations(
@@ -372,6 +404,7 @@ impl Service {
             Msg::StationsDone(cc, result) => self.stations_done(cc, result),
             Msg::ListCountries(reply) => self.list_countries(reply),
             Msg::CountriesDone(result) => self.countries_done(result),
+            Msg::SearchCountry(cc, query, reply) => self.search_country(&cc, &query, reply),
             Msg::Search(query, reply) => {
                 let client = self.client.clone();
                 let tx = self.tx.clone();
@@ -451,6 +484,7 @@ impl Service {
                 let _ = reply.send(Err(e.into()));
             }
             Ok(Some(stored)) if !stored.expired => {
+                self.folded.insert(cc.to_string(), folded_of(&stored.items));
                 let refreshing = self.pending_stations.contains_key(cc);
                 let _ = reply.send(Ok(listed_stations(
                     cc,
@@ -461,11 +495,39 @@ impl Service {
             }
             Ok(Some(stored)) => {
                 // Expired: serve it now, refresh behind it (F5).
+                self.folded.insert(cc.to_string(), folded_of(&stored.items));
                 let _ = reply.send(Ok(listed_stations(cc, stored, CacheSource::Cached, true)));
                 self.ensure_stations_fetch(cc, None);
             }
             Ok(None) => self.ensure_stations_fetch(cc, Some(reply)),
         }
+    }
+
+    /// The search within a country, answered from the folded index (built from the cache when
+    /// this process has not listed `cc` yet); a country with nothing stored answers no hits.
+    fn search_country(&mut self, cc: &str, query: &str, reply: Reply<SearchHits>) {
+        if !self.folded.contains_key(cc) {
+            match self.cache.stations(cc) {
+                Ok(Some(stored)) => {
+                    self.folded.insert(cc.to_string(), folded_of(&stored.items));
+                }
+                Ok(None) => {}
+                Err(e) => {
+                    let _ = reply.send(Err(e.into()));
+                    return;
+                }
+            }
+        }
+        let needle = filter::fold(query);
+        let uuids: Vec<String> = self.folded.get(cc).map_or_else(Vec::new, |index| {
+            index
+                .iter()
+                .filter(|(_, folded)| folded.contains(&needle))
+                .map(|(uuid, _)| uuid.clone())
+                .collect()
+        });
+        let total = u32::try_from(uuids.len()).unwrap_or(u32::MAX);
+        let _ = reply.send(Ok(SearchHits { uuids, total }));
     }
 
     /// Coalesce onto a fetch in flight, or start one. A `waiter` is only added when the caller
@@ -502,6 +564,7 @@ impl Service {
                     .put_stations(&cc, &ranked, source_rows, fetched_at)
                 {
                     Ok(()) => {
+                        self.folded.insert(cc.clone(), folded_of(&ranked));
                         log::info!(
                             "stations fetched cc={cc} source=fresh rows={source_rows} kept={} write_ms={:.1}",
                             ranked.len(),
@@ -844,6 +907,121 @@ mod tests {
                 .unwrap()
                 .unwrap();
             assert_eq!(again.len(), 3000, "stored whole");
+        });
+    }
+
+    // ---- M5a commit 6: the search within a country ----
+
+    /// With the PT-60 fixture's ranked rows stored, `rádio` and ` Radio ` answer the same hits:
+    /// the uuids of every row whose folded name holds "radio" (8 of 44: the raw fixture has 10, the
+    /// rank drops `Fama Rádio`, lastcheckok 0, and one `FUTURA` duplicate), in the stored list's
+    /// rank order, `total` their count; no transport call (never a fetch). Fails before the
+    /// commit (no `search_country`), if the fold is skipped (the accented query finds fewer),
+    /// if the uuids come in another order (sorted by name), or if a limit cuts them.
+    #[test]
+    fn search_country_folds_and_answers_uuids_in_rank_order_with_the_total() {
+        let ranked = filter::rank(
+            crate::normalise::stations(include_bytes!("../fixtures/stations-PT-60.json")).unwrap(),
+        );
+        let (clock, _) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        cache.put_stations("PT", &ranked, 56, T0).unwrap();
+        let transport = FakeTransport::new(vec![]);
+        let (h, _) = service_with(cache, transport.clone());
+        block_on(async {
+            let a = within(1000, h.search_country("pt", "rádio")).await.unwrap();
+            let b = within(1000, h.search_country("PT", " Radio "))
+                .await
+                .unwrap();
+            assert_eq!(a, b, "the fold");
+            let expected: Vec<String> = ranked
+                .iter()
+                .filter(|s| filter::fold(&s.name).contains("radio"))
+                .map(|s| s.uuid.clone())
+                .collect();
+            assert_eq!(expected.len(), 8, "the fixture's radios");
+            assert_eq!(a.uuids, expected, "every match, in rank order");
+            assert_eq!(a.total, 8);
+            assert_eq!(transport.calls(), 0, "never a fetch");
+        });
+    }
+
+    /// A blank query is refused (`InvalidQuery`), a bad code too (`InvalidCountry`), before any
+    /// message reaches the service. Fails if a blank query answers every row.
+    #[test]
+    fn a_blank_query_and_a_bad_code_are_refused() {
+        let (h, _, _, _) = service(FakeTransport::new(vec![]), T0);
+        block_on(async {
+            assert_eq!(
+                h.search_country("PT", "  ").await,
+                Err(ServiceError::InvalidQuery)
+            );
+            assert_eq!(
+                h.search_country("P", "x").await,
+                Err(ServiceError::InvalidCountry("P".into()))
+            );
+        });
+    }
+
+    /// The folded index follows a landed refresh: an expired PT list (one row, "Station old")
+    /// is served and refreshed behind; once the refresh landed (`StationsUpdated`), a search
+    /// finds the new rows ("station 3" → `u3`) and no longer the old one. Fails if the index
+    /// is built only at `list_stations` (the old list still answers) or never rebuilt.
+    #[test]
+    fn the_folded_index_follows_a_landed_refresh() {
+        let (clock, now) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        cache.put_stations("PT", &[st("old", 1)], 1, T0).unwrap();
+        *now.lock().unwrap() = T0 + 25 * 3600;
+        let transport = FakeTransport::new(vec![ok(&rows(4))]);
+        let (h, log) = service_with(cache, transport);
+        block_on(async {
+            let before = within(1000, h.search_country("PT", "station old"))
+                .await
+                .unwrap();
+            assert_eq!(before.uuids, ["old"]);
+            let r = within(1000, h.list_stations("PT")).await.unwrap();
+            assert!(r.refreshing);
+            settle_events(&log).await;
+            assert!(matches!(
+                log.lock().unwrap().as_slice(),
+                [Event::StationsUpdated {
+                    outcome: RefreshOutcome::Landed,
+                    ..
+                }]
+            ));
+            let after = within(1000, h.search_country("PT", "station 3"))
+                .await
+                .unwrap();
+            assert_eq!(
+                (after.uuids.clone(), after.total),
+                (vec!["u3".to_string()], 1)
+            );
+            assert_eq!(
+                h.search_country("PT", "old").await.unwrap().uuids,
+                [] as [String; 0]
+            );
+        });
+    }
+
+    /// A country never listed in this process is searched from the cache (the index built on
+    /// the first search), and a country with nothing stored answers no hits and starts no
+    /// fetch. Fails if the search needs a prior `list_stations`, or fetches.
+    #[test]
+    fn a_country_never_listed_is_searched_from_the_cache() {
+        let (clock, _) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        cache.put_stations("PT", &[st("a", 1)], 1, T0).unwrap();
+        let transport = FakeTransport::new(vec![]);
+        let (h, _) = service_with(cache, transport.clone());
+        block_on(async {
+            let hits = within(1000, h.search_country("PT", "STATION A"))
+                .await
+                .unwrap();
+            assert_eq!((hits.uuids.clone(), hits.total), (vec!["a".to_string()], 1));
+            let none = within(1000, h.search_country("US", "x")).await.unwrap();
+            assert_eq!((none.uuids.len(), none.total), (0, 0));
+            assert_eq!(transport.calls(), 0);
         });
     }
 

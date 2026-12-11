@@ -48,5 +48,7 @@ pub mod service;
 pub mod store;
 mod sync;
 
-pub use model::{CacheSource, Codec, Country, ListedCountries, ListedStations, Station};
+pub use model::{
+    CacheSource, Codec, Country, ListedCountries, ListedStations, SearchHits, Station,
+};
 pub use service::{Event, EventSink, ServiceError, StationsHandle, StationsService};

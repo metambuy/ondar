@@ -24,4 +24,9 @@ paths:
   fold, `filter::fold`: trimmed, lower-cased, NFD with the marks dropped, `’` and NBSP folded),
   sort votes → known bitrate first → clicktrend; **no cap** (M5a, 2026-12-02: the list is stored
   and listed whole; it was 750 from M3 to 0.1.4). The page never fetches, filters or ranks.
+- **The search within a country is Rust's** (M5a): `search_country(cc, query)` answers the uuids
+  of the stored list's rows whose folded name holds the folded query (`filter::fold`, the one
+  fold), in rank order, every match, with the total; the service keeps the folded names of the
+  last list it answered or landed per country and reads the cache only for a country not yet
+  listed; never a fetch. The page narrows its list to the uuids, as it does for a map dot.
 - With the measurement harness active the click is suppressed and the recent still recorded.

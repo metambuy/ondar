@@ -15,6 +15,7 @@ import type { Country } from "./bindings/Country";
 import type { CountryGroup } from "./bindings/CountryGroup";
 import type { ListedCountries } from "./bindings/ListedCountries";
 import type { ListedStations } from "./bindings/ListedStations";
+import type { SearchHits } from "./bindings/SearchHits";
 import type { Station } from "./bindings/Station";
 import type { StationsUpdated } from "./bindings/StationsUpdated";
 import type { CountriesUpdated } from "./bindings/CountriesUpdated";
@@ -42,6 +43,7 @@ export type {
   ListedCountries,
   ListedStations,
   RefreshOutcome,
+  SearchHits,
   Station,
   StationsUpdated,
 };
@@ -146,6 +148,11 @@ export const stations = {
   listCountries: () => invoke<ListedCountries>("list_countries"),
   listStations: (countryCode: string) => invoke<ListedStations>("list_stations", { countryCode }),
   searchStations: (query: string) => invoke<Station[]>("search_stations", { query }),
+  // The search within the selected country (M5a): the uuids of the stored list's matches, in
+  // rank order, every match, with the total; the page narrows its list to them, as the map
+  // dot's filter does. Rust folds the query and the names; the page sends it as typed.
+  searchCountry: (countryCode: string, query: string) =>
+    invoke<SearchHits>("search_country", { countryCode, query }),
   listFavourites: () => invoke<Station[]>("list_favourites"),
   addFavourite: (station: Station) => invoke<void>("add_favourite", { station }),
   removeFavourite: (uuid: string) => invoke<boolean>("remove_favourite", { uuid }),

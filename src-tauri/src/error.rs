@@ -24,6 +24,9 @@ impl From<ondar_stations::ServiceError> for OndarError {
             ondar_stations::ServiceError::InvalidCountry(c) => {
                 OndarError::InvalidArgument(format!("invalid country code {c:?}"))
             }
+            ondar_stations::ServiceError::InvalidQuery => {
+                OndarError::InvalidArgument("the query is blank".into())
+            }
             other => OndarError::Stations(other.to_string()),
         }
     }
