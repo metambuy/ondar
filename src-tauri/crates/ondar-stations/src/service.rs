@@ -1025,6 +1025,43 @@ mod tests {
         });
     }
 
+    // ---- M5a: placeholder points are the map's alone ----
+
+    /// Three broadcasters on one point (a placeholder: `placeholder::map_geo` gives them no geo)
+    /// stay whole everywhere else: `list_stations` answers all three with their `geo`, and
+    /// `search_country` finds all three. Fails if the rule is applied to the stored or listed
+    /// list (in `rank`, the landing or the read) instead of at the map's `points_of`.
+    #[test]
+    fn placeholder_stations_stay_in_the_list_and_in_search() {
+        let at = (38.9072, -77.0369);
+        let pile: Vec<Station> = ["a", "b", "c"]
+            .iter()
+            .map(|d| Station {
+                name: format!("Radio {d}"),
+                homepage: format!("https://{d}-radio.com/"),
+                url: format!("https://stream.{d}-radio.com/live"),
+                geo: Some(at),
+                ..st(d, 1)
+            })
+            .collect();
+        assert_eq!(
+            crate::placeholder::map_geo(&pile),
+            vec![None; 3],
+            "a placeholder"
+        );
+        let (clock, _) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        cache.put_stations("PT", &pile, 3, T0).unwrap();
+        let (h, _) = service_with(cache, FakeTransport::new(vec![]));
+        block_on(async {
+            let listed = within(1000, h.list_stations("PT")).await.unwrap();
+            assert_eq!(listed.items.len(), 3);
+            assert!(listed.items.iter().all(|s| s.geo == Some(at)), "geo kept");
+            let hits = within(1000, h.search_country("PT", "radio")).await.unwrap();
+            assert_eq!(hits.total, 3);
+        });
+    }
+
     #[test]
     fn concurrent_requests_for_one_country_share_one_fetch() {
         // Fails if the pending map is missing (three transport calls).

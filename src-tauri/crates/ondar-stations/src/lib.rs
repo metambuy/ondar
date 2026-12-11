@@ -44,6 +44,7 @@ pub mod discover;
 pub mod filter;
 pub mod model;
 pub mod normalise;
+pub mod placeholder;
 pub mod service;
 pub mod store;
 mod sync;

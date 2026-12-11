@@ -29,4 +29,8 @@ paths:
   fold), in rank order, every match, with the total; the service keeps the folded names of the
   last list it answered or landed per country and reads the cache only for a country not yet
   listed; never a fetch. The page narrows its list to the uuids, as it does for a map dot.
+- **The placeholder rule is the map's alone** (M5a, `placeholder::map_geo`): the stored list,
+  `list_stations` and `search_country` keep every station with its `geo`; only the map's points
+  drop a placeholder point's. `psl` is pinned exact; a list refresh is a version bump, its own
+  commit.
 - With the measurement harness active the click is suppressed and the recent still recorded.

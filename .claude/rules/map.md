@@ -58,7 +58,12 @@ The decisions and figures: ONDAR.md, "M4: the drawn map", the M4a and M4b sectio
   PT, AQ). RU at 300 reads 80 / 81 ms md / p90 on 60 runs since M4c's rebuild (83 / 96 on the
   M4b file, the same session, 2026-10-08). Measure it after any change to the frame, the payload
   or the page.
-- **Station coordinates are radio-browser's `geo` only.**
+- **Station coordinates are radio-browser's `geo` only, and a placeholder point is none** (M5a,
+  2026-12-11, `ondar_stations::placeholder::map_geo`, read by the shell's `points_of`): a point
+  (an identical `geo`) holding 3 or more stations whose largest broadcaster holds fewer than 9 in
+  10 gives its stations no dot; two stations are one broadcaster when their homepages' or their
+  stream urls' registrable domains (`psl`) match. They count in `stations_total` only, never in
+  `stations_located` or `dots_outside`, and stay in the list and the search.
 - **Stations on the map (M4c, `ondar_map::gather`):** Q4's gathering at 10 km (densest first,
   ties to the lowest uuid, the dot at the members' unit-vector centroid, `place` their majority
   non-empty `state`); each dot, not each station, is located once against its country's own parts

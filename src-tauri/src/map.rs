@@ -416,12 +416,14 @@ pub fn frame_reply(
 }
 
 /// The shell's one conversion from the directory to the map: a station's uuid, its `geo`
-/// (lat, lon) and its `state`, in list order.
+/// (lat, lon) as the map takes it (`placeholder::map_geo`: `None` on a placeholder point, M5a)
+/// and its `state`, in list order.
 pub fn points_of(list: &[Station]) -> Vec<Point> {
     list.iter()
-        .map(|s| Point {
+        .zip(ondar_stations::placeholder::map_geo(list))
+        .map(|(s, geo)| Point {
             id: s.uuid.clone(),
-            geo: s.geo,
+            geo,
             place: s.state.clone(),
         })
         .collect()
@@ -487,16 +489,18 @@ where
     let country = ticket.country;
     let gathered = tauri::async_runtime::spawn_blocking(move || {
         let points = points_of(&list);
+        let with_geo = list.iter().filter(|s| s.geo.is_some()).count();
+        let placeholder = with_geo - points.iter().filter(|p| p.geo.is_some()).count();
         map.0.get().and_then(|s| s.as_ref()).map(|s| {
             let locator = s.locator(country);
             let (g, rest) = locator.gather_first(&points, first);
-            (locator, g, rest)
+            (locator, g, rest, placeholder)
         })
     })
     .await
     .ok()
     .flatten();
-    let Some((locator, g, rest)) = gathered else {
+    let Some((locator, g, rest, placeholder)) = gathered else {
         log::warn!("map dots code={code} cause={why} none=no_store");
         return false;
     };
@@ -511,8 +515,9 @@ where
     }
     emit();
     log::info!(
-        "map dots code={code} cause={why} pass=1 stations={total} located={located} dots={dots} \
-         outside={outside} groups_left={more} read_ms={:.2} gather_ms={:.2} ms={:.2}",
+        "map dots code={code} cause={why} pass=1 stations={total} placeholder={placeholder} \
+         located={located} dots={dots} outside={outside} groups_left={more} read_ms={:.2} \
+         gather_ms={:.2} ms={:.2}",
         ms(t0, t_read),
         ms(t_read, t_gather),
         ms(t0, Instant::now()),
@@ -1086,6 +1091,38 @@ mod dots_tests {
         ses.0.lock().unwrap().select(Some(store()), "PT");
         let again = pull(&ses, MapInputs::default()).unwrap().frame.unwrap();
         assert_eq!((again.dots.len(), again.stats.stations_total), (0, 0));
+    }
+
+    /// The placeholder rule reaches the gather through `points_of`: PT's slice (68 stations, 65
+    /// located) plus three broadcasters on one point in Lisbon frames 71 stations, still 65
+    /// located and 3 outside: the three count in `stations_total` only, as stations without
+    /// `geo` do, never in `stations_located` or `dots_outside`. Fails if `points_of` passes `geo`
+    /// through (68 located).
+    #[test]
+    fn placeholder_points_reach_the_gather_unlocated() {
+        let ses = MapSessionState::default();
+        ses.0.lock().unwrap().select(Some(store()), "PT");
+        let mut list = slice("PT");
+        let base = list.first().unwrap().clone();
+        list.extend(["a", "b", "c"].iter().map(|d| Station {
+            uuid: format!("placeholder-{d}"),
+            homepage: format!("https://{d}-radio.pt/"),
+            url: format!("https://stream.{d}-radio.pt/live"),
+            geo: Some((38.7223, -9.1393)),
+            ..base.clone()
+        }));
+        let emits = AtomicUsize::new(0);
+        let t = ses.0.lock().unwrap().ticket_for("PT").unwrap();
+        assert!(gather(&ses, t, Some(list), &emits));
+        let st = pull(&ses, MapInputs::default())
+            .unwrap()
+            .frame
+            .unwrap()
+            .stats;
+        assert_eq!(
+            (st.stations_total, st.stations_located, st.dots_outside),
+            (71, 65, 3)
+        );
     }
 
     /// A refresh landing for a country that is not the selected one gets no ticket (no gather, no
