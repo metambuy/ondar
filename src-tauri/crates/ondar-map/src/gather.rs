@@ -8,8 +8,10 @@
 //! list into `Point`s.
 
 use crate::format::{Layer, Role, Store};
-use crate::laea::{Laea, haversine_km};
+use crate::laea::{Laea, R_AUTHALIC_KM, haversine_km};
 use crate::rules::{in_ring, ring_edges, seg_dist};
+use std::cmp::Reverse;
+use std::collections::{BTreeSet, HashMap};
 
 /// Q4's merge radius: a point gathers every remaining point within this distance on the ground.
 pub const GATHER_KM: f64 = 10.0;
@@ -84,45 +86,38 @@ pub struct Gathered {
 /// neighbours within `km` (ties: the lowest id) takes them all as one group, at their
 /// unit-vector centroid; repeat until none remains. Members in input (list) order; groups by
 /// size, larger first, then by their first member's id. Points without `geo` are skipped.
+///
+/// Near-linear since M5a (2026-12-11; Q4's form was all pairs and a full scan per round, 195 ms
+/// at the US's 6 838 located points): the neighbours come from a grid ([`neighbours`]) and the
+/// pick from kept counts (an ordered set, the most neighbours first, ties to the first in id
+/// order). The groups are exactly Q4's: the tests keep Q4's code as the reference and compare.
 pub fn gather(points: &[Point], km: f64) -> Vec<Group> {
     let pts: Vec<(&Point, f64, f64)> = points
         .iter()
         .filter_map(|p| p.geo.map(|(lat, lon)| (p, lat, lon)))
         .collect();
     let n = pts.len();
-    let mut nb: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (i, &(_, la, lo)) in pts.iter().enumerate() {
-        for (j, &(_, lb, lob)) in pts.iter().enumerate().skip(i + 1) {
-            if haversine_km(lo, la, lob, lb) <= km {
-                if let Some(v) = nb.get_mut(i) {
-                    v.push(j);
-                }
-                if let Some(v) = nb.get_mut(j) {
-                    v.push(i);
-                }
-            }
-        }
-    }
+    let nb = neighbours(&pts, km);
     // the tie rule: candidates in id order, the first with the most neighbours wins
     let mut by_id: Vec<usize> = (0..n).collect();
     by_id.sort_by(|&a, &b| id_of(&pts, a).cmp(id_of(&pts, b)).then(a.cmp(&b)));
+    let mut rank = vec![0usize; n];
+    for (k, &i) in by_id.iter().enumerate() {
+        if let Some(r) = rank.get_mut(i) {
+            *r = k;
+        }
+    }
+    let rank_of = |i: usize| rank.get(i).copied().unwrap_or(usize::MAX);
+    let mut count: Vec<usize> = nb.iter().map(Vec::len).collect();
+    let count_of = |count: &[usize], i: usize| count.get(i).copied().unwrap_or(0);
+    let mut queue: BTreeSet<(Reverse<usize>, usize)> = (0..n)
+        .map(|i| (Reverse(count_of(&count, i)), rank_of(i)))
+        .collect();
     let mut alive = vec![true; n];
     let is_alive = |alive: &[bool], i: usize| alive.get(i).copied().unwrap_or(false);
     let mut groups = Vec::new();
-    loop {
-        let mut best: Option<(usize, usize)> = None;
-        for &i in &by_id {
-            if !is_alive(&alive, i) {
-                continue;
-            }
-            let c = nb
-                .get(i)
-                .map_or(0, |v| v.iter().filter(|&&j| is_alive(&alive, j)).count());
-            if best.is_none_or(|(bc, _)| c > bc) {
-                best = Some((c, i));
-            }
-        }
-        let Some((_, i)) = best else { break };
+    while let Some((_, k)) = queue.pop_first() {
+        let Some(&i) = by_id.get(k) else { break };
         let mut mem: Vec<usize> = std::iter::once(i)
             .chain(
                 nb.get(i)
@@ -133,13 +128,28 @@ pub fn gather(points: &[Point], km: f64) -> Vec<Group> {
             )
             .collect();
         mem.sort_unstable();
-        let (mut x, mut y, mut z) = (0.0, 0.0, 0.0);
-        let mut ids = Vec::with_capacity(mem.len());
-        let mut places: Vec<&str> = Vec::with_capacity(mem.len());
         for &m in &mem {
             if let Some(a) = alive.get_mut(m) {
                 *a = false;
             }
+            queue.remove(&(Reverse(count_of(&count, m)), rank_of(m)));
+        }
+        for &m in &mem {
+            for &j in nb.get(m).into_iter().flatten() {
+                if is_alive(&alive, j) {
+                    let c = count_of(&count, j);
+                    queue.remove(&(Reverse(c), rank_of(j)));
+                    if let Some(cj) = count.get_mut(j) {
+                        *cj = c.saturating_sub(1);
+                    }
+                    queue.insert((Reverse(c.saturating_sub(1)), rank_of(j)));
+                }
+            }
+        }
+        let (mut x, mut y, mut z) = (0.0, 0.0, 0.0);
+        let mut ids = Vec::with_capacity(mem.len());
+        let mut places: Vec<&str> = Vec::with_capacity(mem.len());
+        for &m in &mem {
             let Some(&(p, lat, lon)) = pts.get(m) else {
                 continue;
             };
@@ -164,6 +174,64 @@ pub fn gather(points: &[Point], km: f64) -> Vec<Group> {
             .then_with(|| a.ids.first().cmp(&b.ids.first()))
     });
     groups
+}
+
+/// Each point's neighbours within `km` (haversine on the authalic sphere), ascending: the pairs
+/// Q4's all-pairs loop finds, found through a grid. The points' unit vectors scaled to the
+/// authalic radius are binned in cubes whose side is the chord of `km` plus 1 m; two points
+/// within `km` on the ground are within that chord in space, so in the same or an adjacent cube
+/// on every axis. Each candidate pair is then tested by the same `haversine_km` call, the lower
+/// index first as Q4's loop did. A cube is keyed by its floored coordinates' bits (`+ 0.0` turns
+/// a `-0.0` into `0.0`); the floors are small integers, exact in f64.
+fn neighbours(pts: &[(&Point, f64, f64)], km: f64) -> Vec<Vec<usize>> {
+    let cube = 2.0 * R_AUTHALIC_KM * (km / (2.0 * R_AUTHALIC_KM)).sin() + 0.001;
+    let cell = |lat: f64, lon: f64| -> [f64; 3] {
+        let (la, lo) = (lat.to_radians(), lon.to_radians());
+        let v = [
+            R_AUTHALIC_KM * la.cos() * lo.cos(),
+            R_AUTHALIC_KM * la.cos() * lo.sin(),
+            R_AUTHALIC_KM * la.sin(),
+        ];
+        v.map(|c| (c / cube).floor() + 0.0)
+    };
+    let key = |c: [f64; 3]| c.map(f64::to_bits);
+    let cells: Vec<[f64; 3]> = pts.iter().map(|&(_, lat, lon)| cell(lat, lon)).collect();
+    let mut grid: HashMap<[u64; 3], Vec<usize>> = HashMap::new();
+    for (i, &c) in cells.iter().enumerate() {
+        grid.entry(key(c)).or_default().push(i);
+    }
+    let mut nb: Vec<Vec<usize>> = vec![Vec::new(); pts.len()];
+    for (i, (&(_, la, lo), &[cx, cy, cz])) in pts.iter().zip(&cells).enumerate() {
+        for dx in [-1.0, 0.0, 1.0] {
+            for dy in [-1.0, 0.0, 1.0] {
+                for dz in [-1.0, 0.0, 1.0] {
+                    let Some(near) = grid.get(&key([cx + dx, cy + dy, cz + dz])) else {
+                        continue;
+                    };
+                    for &j in near {
+                        if j <= i {
+                            continue;
+                        }
+                        let Some(&(_, lb, lob)) = pts.get(j) else {
+                            continue;
+                        };
+                        if haversine_km(lo, la, lob, lb) <= km {
+                            if let Some(v) = nb.get_mut(i) {
+                                v.push(j);
+                            }
+                            if let Some(v) = nb.get_mut(j) {
+                                v.push(i);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for v in &mut nb {
+        v.sort_unstable();
+    }
+    nb
 }
 
 fn id_of<'a>(pts: &[(&'a Point, f64, f64)], i: usize) -> &'a str {
@@ -208,12 +276,50 @@ struct LocPart {
     part: PartRef,
     /// The exterior first, then the holes, in the unit's LAEA, km.
     rings: Vec<Vec<[f64; 2]>>,
+    /// The rings' bounding box `[x0, y0, x1, y1]`, km (empty: `[∞, ∞, −∞, −∞]`).
+    bbox: [f64; 4],
 }
+
+impl LocPart {
+    fn new(part: PartRef, rings: Vec<Vec<[f64; 2]>>) -> Self {
+        LocPart {
+            part,
+            bbox: bbox_of(&rings),
+            rings,
+        }
+    }
+}
+
+/// The bounding box of the rings' vertices.
+fn bbox_of(rings: &[Vec<[f64; 2]>]) -> [f64; 4] {
+    rings.iter().flatten().fold(
+        [
+            f64::INFINITY,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NEG_INFINITY,
+        ],
+        |[x0, y0, x1, y1], &[x, y]| [x0.min(x), y0.min(y), x1.max(x), y1.max(y)],
+    )
+}
+
+/// The bounding-box skip's slack, km (1 mm): a part is skipped only when its box is farther than
+/// the best distance so far by more than this, far above `seg_dist`'s rounding (~1e-11 km at
+/// 10⁴ km).
+const BBOX_SLACK_KM: f64 = 1e-6;
 
 impl Locator {
     /// The point's part, or the nearest part and its distance (`f64::INFINITY` with no land).
     /// Inside a part is the even-odd rule over all its rings, so a point in a hole is outside it
-    /// and its distance is the hole's edge.
+    /// and its distance is the hole's edge. The first part (units, then parts, in order) holding
+    /// the point wins, else the first at the least distance.
+    ///
+    /// Three exact shortcuts since M5a (2026-12-11; S3's form measured every edge of every part,
+    /// 53 ms for the US's groups): (1) a part whose bounding box lies farther than the best so far
+    /// (by more than `BBOX_SLACK_KM`) can neither hold the point nor be nearer: skipped; (2) inside
+    /// a part the distance is never read, so it is not computed; (3) once a part holds the point
+    /// (0 km), no later part can replace it (the replacement is strict): the answer is returned.
+    /// The tests keep S3's code as the reference and compare.
     pub fn locate(&self, lat: f64, lon: f64) -> Located {
         let mut best = Located {
             part: None,
@@ -223,20 +329,37 @@ impl Locator {
             let Some(p) = u.laea.fwd(lon, lat) else {
                 continue;
             };
+            let [px, py] = p;
             for lp in &u.parts {
-                let mut inside = false;
+                let [x0, y0, x1, y1] = lp.bbox;
+                let dx = (x0 - px).max(0.0).max(px - x1);
+                let dy = (y0 - py).max(0.0).max(py - y1);
+                if dx.hypot(dy) - BBOX_SLACK_KM >= best.km {
+                    continue;
+                }
+                if lp
+                    .rings
+                    .iter()
+                    .fold(false, |inside, r| inside ^ in_ring(p, r))
+                {
+                    if 0.0 < best.km {
+                        best = Located {
+                            part: Some(lp.part),
+                            km: 0.0,
+                        };
+                    }
+                    return best;
+                }
                 let mut d = f64::INFINITY;
                 for r in &lp.rings {
-                    inside ^= in_ring(p, r);
                     for (a, b) in ring_edges(r) {
                         d = d.min(seg_dist(p, a, b));
                     }
                 }
-                let km = if inside { 0.0 } else { d };
-                if km < best.km {
+                if d < best.km {
                     best = Located {
                         part: Some(lp.part),
-                        km,
+                        km: d,
                     };
                 }
             }
@@ -280,14 +403,14 @@ impl Store {
                         rings.push(buf.clone());
                     }
                 }
-                parts.push(LocPart {
-                    part: PartRef {
+                parts.push(LocPart::new(
+                    PartRef {
                         unit: u,
                         part: pi,
                         role: part.role,
                     },
                     rings,
-                });
+                ));
             }
             units.push(LocUnit {
                 laea: Laea::new(unit.lat0, unit.lon0),
@@ -522,10 +645,7 @@ mod tests {
         Locator {
             units: vec![LocUnit {
                 laea: Laea::new(0.0, 0.0),
-                parts: vec![LocPart {
-                    part,
-                    rings: vec![sq(50.0), sq(10.0)],
-                }],
+                parts: vec![LocPart::new(part, vec![sq(50.0), sq(10.0)])],
             }],
         }
     }
@@ -593,5 +713,327 @@ mod tests {
         assert_eq!(seg_dist([3.0, 4.0], [0.0, 0.0], [0.0, 0.0]), 5.0);
         assert_eq!(seg_dist([0.0, 2.0], [-1.0, 0.0], [1.0, 0.0]), 2.0);
         assert_eq!(seg_dist([5.0, 0.0], [-1.0, 0.0], [1.0, 0.0]), 4.0);
+    }
+
+    // ---- M5a (2026-12-11): the reference. Q4's gather and S3's locate exactly as they were
+    // before the grid, the kept counts and the locate's shortcuts (`git show de0fead:
+    // src-tauri/crates/ondar-map/src/gather.rs`); the shipped code must answer what they answer,
+    // bit for bit. ----
+
+    /// Q4's gather before M5a: every pair, then a full scan of the live points per round.
+    fn gather_q4(points: &[Point], km: f64) -> Vec<Group> {
+        let pts: Vec<(&Point, f64, f64)> = points
+            .iter()
+            .filter_map(|p| p.geo.map(|(lat, lon)| (p, lat, lon)))
+            .collect();
+        let n = pts.len();
+        let mut nb: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (i, &(_, la, lo)) in pts.iter().enumerate() {
+            for (j, &(_, lb, lob)) in pts.iter().enumerate().skip(i + 1) {
+                if haversine_km(lo, la, lob, lb) <= km {
+                    if let Some(v) = nb.get_mut(i) {
+                        v.push(j);
+                    }
+                    if let Some(v) = nb.get_mut(j) {
+                        v.push(i);
+                    }
+                }
+            }
+        }
+        // the tie rule: candidates in id order, the first with the most neighbours wins
+        let mut by_id: Vec<usize> = (0..n).collect();
+        by_id.sort_by(|&a, &b| id_of(&pts, a).cmp(id_of(&pts, b)).then(a.cmp(&b)));
+        let mut alive = vec![true; n];
+        let is_alive = |alive: &[bool], i: usize| alive.get(i).copied().unwrap_or(false);
+        let mut groups = Vec::new();
+        loop {
+            let mut best: Option<(usize, usize)> = None;
+            for &i in &by_id {
+                if !is_alive(&alive, i) {
+                    continue;
+                }
+                let c = nb
+                    .get(i)
+                    .map_or(0, |v| v.iter().filter(|&&j| is_alive(&alive, j)).count());
+                if best.is_none_or(|(bc, _)| c > bc) {
+                    best = Some((c, i));
+                }
+            }
+            let Some((_, i)) = best else { break };
+            let mut mem: Vec<usize> = std::iter::once(i)
+                .chain(
+                    nb.get(i)
+                        .into_iter()
+                        .flatten()
+                        .copied()
+                        .filter(|&j| is_alive(&alive, j)),
+                )
+                .collect();
+            mem.sort_unstable();
+            let (mut x, mut y, mut z) = (0.0, 0.0, 0.0);
+            let mut ids = Vec::with_capacity(mem.len());
+            let mut places: Vec<&str> = Vec::with_capacity(mem.len());
+            for &m in &mem {
+                if let Some(a) = alive.get_mut(m) {
+                    *a = false;
+                }
+                let Some(&(p, lat, lon)) = pts.get(m) else {
+                    continue;
+                };
+                let (la, lo) = (lat.to_radians(), lon.to_radians());
+                x += la.cos() * lo.cos();
+                y += la.cos() * lo.sin();
+                z += la.sin();
+                ids.push(p.id.clone());
+                places.push(p.place.as_str());
+            }
+            groups.push(Group {
+                lat: z.atan2(x.hypot(y)).to_degrees(),
+                lon: y.atan2(x).to_degrees(),
+                ids,
+                place: majority(&places).to_string(),
+            });
+        }
+        groups.sort_by(|a, b| {
+            b.ids
+                .len()
+                .cmp(&a.ids.len())
+                .then_with(|| a.ids.first().cmp(&b.ids.first()))
+        });
+        groups
+    }
+
+    /// S3's locate before M5a: every part, every edge, the distance even inside.
+    fn locate_s3(l: &Locator, lat: f64, lon: f64) -> Located {
+        let mut best = Located {
+            part: None,
+            km: f64::INFINITY,
+        };
+        for u in &l.units {
+            let Some(p) = u.laea.fwd(lon, lat) else {
+                continue;
+            };
+            for lp in &u.parts {
+                let mut inside = false;
+                let mut d = f64::INFINITY;
+                for r in &lp.rings {
+                    inside ^= in_ring(p, r);
+                    for (a, b) in ring_edges(r) {
+                        d = d.min(seg_dist(p, a, b));
+                    }
+                }
+                let km = if inside { 0.0 } else { d };
+                if km < best.km {
+                    best = Located {
+                        part: Some(lp.part),
+                        km,
+                    };
+                }
+            }
+        }
+        best
+    }
+
+    fn store() -> &'static Store {
+        static S: std::sync::OnceLock<Store> = std::sync::OnceLock::new();
+        S.get_or_init(|| {
+            let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../resources/map/world.ondarmap");
+            Store::load(&std::fs::read(p).unwrap()).unwrap()
+        })
+    }
+
+    fn country(code: &str) -> usize {
+        match store().lookup(code) {
+            crate::frame::Lookup::Country(i) => i,
+            crate::frame::Lookup::NoMap => panic!("{code}"),
+        }
+    }
+
+    /// A committed geo slice as the shell builds its points (`tests/dots.rs`'s reading).
+    fn slice(cc: &str) -> Vec<Point> {
+        let p = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join(format!("../ondar-stations/fixtures/stations-{cc}-geo.json"));
+        let rows: Vec<serde_json::Value> =
+            serde_json::from_slice(&std::fs::read(p).unwrap()).unwrap();
+        rows.iter()
+            .map(|r| {
+                let (lat, lon) = (r["geo_lat"].as_f64(), r["geo_long"].as_f64());
+                Point {
+                    id: r["stationuuid"].as_str().unwrap().to_string(),
+                    geo: match (lat, lon) {
+                        (Some(la), Some(lo)) if !(la == 0.0 && lo == 0.0) => Some((la, lo)),
+                        _ => None,
+                    },
+                    place: r["state"].as_str().unwrap_or("").trim().to_string(),
+                }
+            })
+            .collect()
+    }
+
+    /// A seeded generator (xorshift64*), so the synthetic sets are the same on every run.
+    struct Rng(u64);
+    impl Rng {
+        fn next(&mut self) -> u64 {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            self.0.wrapping_mul(0x2545_F491_4F6C_DD1D)
+        }
+        /// Uniform in [a, b).
+        fn f(&mut self, a: f64, b: f64) -> f64 {
+            a + (b - a) * ((self.next() >> 11) as f64 / (1u64 << 53) as f64)
+        }
+        fn pick<'a>(&mut self, xs: &[&'a str]) -> &'a str {
+            xs[(self.next() % xs.len() as u64) as usize]
+        }
+    }
+
+    /// The synthetic sets the slices do not reach: dense piles (identical coordinates, a third
+    /// of the points on 30 spots), the antimeridian, both poles (the grid's z axis), chains
+    /// spaced exactly 10 km and a hair over (the radius's edge), and duplicate ids (the tie
+    /// rule's second key).
+    fn synthetic() -> Vec<(&'static str, Vec<Point>)> {
+        let mut r = Rng(0x0dd0_2026_1211_0001);
+        let places = ["", "", "Ohio", "Texas", "Bayern", "Lisboa"];
+        let id = |r: &mut Rng| format!("{:016x}", r.next());
+        let mut piles = Vec::new();
+        let spots: Vec<(f64, f64)> = (0..30)
+            .map(|_| (r.f(37.0, 41.0), r.f(-100.0, -96.0)))
+            .collect();
+        for _ in 0..4000 {
+            let (lat, lon) = if r.next().is_multiple_of(3) {
+                spots[(r.next() % 30) as usize]
+            } else {
+                (r.f(37.0, 41.0), r.f(-100.0, -96.0))
+            };
+            let p = r.pick(&places);
+            piles.push(pt(&id(&mut r), lat, lon, p));
+        }
+        let mut anti = Vec::new();
+        for _ in 0..1500 {
+            let lon = if r.next().is_multiple_of(2) {
+                r.f(179.7, 180.0)
+            } else {
+                r.f(-180.0, -179.7)
+            };
+            let p = r.pick(&places);
+            anti.push(pt(&id(&mut r), r.f(64.0, 66.0), lon, p));
+        }
+        anti.push(pt("anti-180", 65.0, 180.0, ""));
+        anti.push(pt("anti-m180", 65.0, -180.0, ""));
+        let mut poles = Vec::new();
+        for _ in 0..1500 {
+            let lat = if r.next().is_multiple_of(2) {
+                r.f(89.5, 90.0)
+            } else {
+                r.f(-90.0, -89.5)
+            };
+            let p = r.pick(&places);
+            poles.push(pt(&id(&mut r), lat, r.f(-180.0, 180.0), p));
+        }
+        poles.push(pt("north", 90.0, 0.0, ""));
+        poles.push(pt("south", -90.0, 45.0, ""));
+        let mut edges = Vec::new();
+        for (k, step) in [
+            dlat(10.0),
+            dlat(10.0) * (1.0 + 1e-12),
+            dlat(9.999),
+            dlat(10.001),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            for i in 0..40 {
+                let lat = 10.0 + f64::from(i) * step;
+                edges.push(pt(&format!("e{k}-{i:02}"), lat, 20.0 + k as f64, ""));
+            }
+        }
+        let mut dup = Vec::new();
+        for i in 0..300 {
+            let p = r.pick(&places);
+            dup.push(pt(
+                &format!("dup{}", i % 7),
+                r.f(50.0, 50.3),
+                r.f(8.0, 8.4),
+                p,
+            ));
+        }
+        vec![
+            ("piles", piles),
+            ("antimeridian", anti),
+            ("poles", poles),
+            ("edges", edges),
+            ("duplicate ids", dup),
+        ]
+    }
+
+    /// The gather equals Q4's, bit for bit (members, order, centroids, places), on the four
+    /// committed slices and on the synthetic sets. Fails if the grid misses a pair (a cube
+    /// smaller than the chord of 10 km, or one axis searched only in its own cell), if the kept
+    /// counts break ties to the highest id or are not decremented when a neighbour joins a group.
+    #[test]
+    fn the_gather_equals_q4s() {
+        let mut sets: Vec<(&str, Vec<Point>)> = ["PT", "US", "BR", "RU"]
+            .into_iter()
+            .map(|cc| (cc, slice(cc)))
+            .collect();
+        sets.extend(synthetic());
+        for (name, pts) in &sets {
+            let q4 = gather_q4(pts, GATHER_KM);
+            assert!(q4.len() > 1, "{name}: a set that gathers");
+            assert_eq!(gather(pts, GATHER_KM), q4, "{name}");
+        }
+    }
+
+    /// The locate equals S3's (the part and the km, bit for bit) for eight countries (insets,
+    /// islands, the antimeridian, holes) at: a 7.5° lattice over the globe, every point of the
+    /// four slices and each nudged 0.3° four ways, and every 25th vertex of every part's rings
+    /// (on the edge: `in_ring`'s boundary and a distance of 0). Fails if the bounding-box skip
+    /// drops its distance test (an outside point's nearest part is skipped), or if a part is
+    /// taken as holding the point on its box alone.
+    #[test]
+    fn the_locate_equals_s3s() {
+        let mut probes: Vec<(f64, f64)> = Vec::new();
+        for i in 0..24 {
+            for j in 0..48 {
+                probes.push((-86.25 + 7.5 * f64::from(i), -180.0 + 7.5 * f64::from(j)));
+            }
+        }
+        for cc in ["PT", "US", "BR", "RU"] {
+            for p in slice(cc) {
+                if let Some((lat, lon)) = p.geo {
+                    probes.push((lat, lon));
+                    for (a, b) in [(0.3, 0.0), (-0.3, 0.0), (0.0, 0.3), (0.0, -0.3)] {
+                        probes.push((lat + a, lon + b));
+                    }
+                }
+            }
+        }
+        let mut checked = 0usize;
+        for cc in ["US", "PT", "RU", "ID", "FJ", "NO", "CA", "FR"] {
+            let l = store().locator(country(cc));
+            let mut mine = probes.clone();
+            for u in &l.units {
+                for lp in &u.parts {
+                    for r in &lp.rings {
+                        for v in r.iter().step_by(25) {
+                            if let Some((lon, lat)) = u.laea.inv(v[0], v[1]) {
+                                mine.push((lat, lon));
+                            }
+                        }
+                    }
+                }
+            }
+            for &(lat, lon) in &mine {
+                assert_eq!(
+                    l.locate(lat, lon),
+                    locate_s3(&l, lat, lon),
+                    "{cc} at {lat}, {lon}"
+                );
+                checked += 1;
+            }
+        }
+        assert!(checked > 20_000, "{checked}");
     }
 }
