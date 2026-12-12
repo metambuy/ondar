@@ -310,6 +310,20 @@ France. **The cap and search are one decision** (D-cap, D-search).
   full list's SQLite size and fetch time. The bar is set from the measurement, then the cap goes.
 - [x] Lift the cap, after the measurement, never blind. Done 2026-12-02 (M5a commit 5), after Step
       0's measurement and the virtualised list (commit 3) and the dots' thinning (commit 4).
+      Measured at the live US list that day (12 013 fetched, 11 997 kept): B1 47 and 51 ms (the
+      reply 45 and 49 of it), B2 4, **B4 278/279 (failed: the quadratic gather at 6 783 located
+      points)**, B5 0 dropped, B6 75 ms (failed); the bars were then re-set (below). On the pinned
+      list (12 204 stations, 2026-12-11) after the two commits below: B1's render 2 ms (the reply
+      55 to 57 ms, 5.7 MB, recorded), B2 5, **B4 78/83** (every dot 94/95), B5 0 of 361, the write
+      54 to 60 ms: every bar passes.
+- [x] Placeholder points are no coordinates (Martín 2026-12-11, `4a512ec`): a point holding 3 or
+      more stations whose largest broadcaster (homepage or stream-url registrable domain, either
+      joins) holds fewer than 9 in 10 gives its stations no dot; they stay in the list and the
+      search. 1.46 % of the pre-import located stations lose their dot, 0.41 % of the import's
+      piled ones keep one (ONDAR.md, "M5a part 1", names what is cut).
+- [x] The gather near-linear and the locate's exact shortcuts (`90ea5b8`, Martín's decision 2 of
+      2026-12-11: only if B4 still failed after the rule; it read 112/112): Q4's and S3's answers
+      bit for bit, the old code kept in the tests as the reference. The two-pass locate stays.
 - [ ] Local search with folding ("rádio" = "radio"), debounced, over the selected country's full
       cached list as you type.
 - [ ] "Search all countries" (a row, or Enter) via the API's search endpoint, debounced; results in
@@ -319,9 +333,33 @@ France. **The cap and search are one decision** (D-cap, D-search).
       M5a keeps or moves it on the testers' word).
 - [ ] `missing_docs` flip: `ondar-stations`.
 
-**Exit:** France selected, "rádio" and "radio" return the same stations from all 3690 within the
-measured bound; the largest country renders and gathers within its bar; "BBC" with France selected
-reaches BBC stations in one action; offline, the global row says so and local search still works.
+**The bars** (re-set 2026-12-11, Martín; each with its reason and what fails it):
+
+- **B1** the list's render, commit + paint, **≤ 10 ms median at any list size**; the reply's time and
+  size are recorded, not a bar. Why: the reply grows with radio-browser's directory (the US went
+  from 7 169 to 12 204 rows in two weeks), which a rendering bar must not track; the virtualised
+  render does not grow. Fails: a render in proportion to the rows (no window, a measuring pass over
+  every row: commit 81 + paint 264 ms plain at 7 169).
+- **B2** a show with the list mounted ≤ 25 ms median (M3b rule (i)), unchanged. Fails: a show
+  re-rendering every row.
+- **B3** a keystroke → the narrowed list painted, at `r`, ≤ 50 ms median, measured at commit 7,
+  unchanged. Fails: the search answering full rows, the page re-rendering every match, a debounce
+  longer than the budget.
+- **B4** a select → **the first dots painted ≤ 100 ms p90**, at the US on the pinned list
+  (`_handover/m5a-part1/ranked-US-2026-12-11.json`) after the placeholder rule; the time to every
+  dot recorded. Why: the first dots are what the user waits on, and a pinned list holds the input
+  still while radio-browser's moves (the bulk import of 2026-12-01). Fails: a gather or locate
+  that is quadratic again (278/286 with Q4's form and the import's piles), the first install
+  waiting for every locate.
+- **B5** scroll, 6 s at the US, 0 dropped frames, unchanged. Fails: layout from thousands of
+  `<li>`.
+- **B6 dropped as a bar** (2026-12-11): the cache write runs on the DB thread, off the screen's
+  path. `write_ms` is recorded per row: 54 to 60 ms at 12 204 rows, ~4.5 µs a row.
+
+**Exit:** France selected, "rádio" and "radio" return the same stations from all 3690 within B3;
+the largest country renders within B1, B2 and B5, and its first dots are painted within B4 on the
+pinned list; "BBC" with France selected reaches BBC stations in one action; offline, the global
+row says so and local search still works.
 
 ### M5b — one row per station
 
@@ -440,15 +478,17 @@ state has a test.
 ### Parked (2026-10-19)
 
 - **The "unchanged" list answer per show** (M5a Step 0's recommendation; Martín 2026-11-30,
-  decision 1): a show re-requests the list and re-sends every row (the US's 3.2 MB reply, 24 ms);
-  a `list_stations` answer of "unchanged since generation N" would save it. Not in part 1; the
-  virtualised mount makes the show 5 ms at the US without it.
+  decision 1): a show re-requests the list and re-sends every row (the pinned US list's 5.7 MB
+  reply, 55 to 57 ms, 2026-12-11; it was 3.2 MB and 24 ms at the capped list); a `list_stations`
+  answer of "unchanged since generation N" would save it. Not in part 1; the show is 5 ms median
+  at the US without it (B2, the virtualised list, 2026-12-11).
 - **Tray animation** — neither animate nor redesign until a tester notices the playing state
   (D-tray; Martín: testers will not notice).
 - **Onboarding** (first launch picks a country from the locale and plays a top station) — until a
   tester reports the first launch as confusing.
-- **Coordinate inference** for the stations without `geo` (20.7 %, 2026-09-21; the `cities.js`
-  reservation) — measured in M5c's Step 0 as a read-only agent task, decided after; no reopening
+- **Coordinate inference** for the stations without `geo` (20.7 % had coordinates, 2026-09-21,
+  eight countries; over the same eight on 2026-12-11, 42.3 % after radio-browser's import of
+  2026-12-01, **16.8 % after the placeholder rule**; the `cities.js` reservation) — measured in M5c's Step 0 as a read-only agent task, decided after; no reopening
   of M2 without that number (D-coordinates).
 - **The update button in the user's own accent** (0.1.2 review, 2026-10-30): WebKit's
   `AccentColor` is a fixed `rgb(0 122 255)` in WKWebView, never the user's choice; following it needs
@@ -494,7 +534,9 @@ with the state `Playing`; the output opened pinned by UID, our own follow, a 3 s
 that just appeared, the session re-attached without a reconnect; exit: heard within 4 s, 4 of 4,
 never `Playing` in silence; built 2026-11-19 on `lost-device`, hardened by F4–F7 after two code
 reviews (2026-11-23/27), **released as 0.1.4 on 2026-11-27 and merged, tag `beta1a-done`**; ONDAR.md,
-"Release 0.1.4"); then **M5a, next**; then **B, the pause rules**: Ondar pausing
+"Release 0.1.4"); then **M5a**, part 1 in flight on `m5a` (2026-12-11: commits 1 to 6, the
+placeholder rule `4a512ec`, the near-linear gather `90ea5b8` and the docs of that day; commit 7,
+the search's UI, next); then **B, the pause rules**: Ondar pausing
 itself when the previous output device no longer exists, on every output type, a manual switch
 playing on (the Step 0 of 2026-11-09: the device list is current at the change, 14 of 14 losses), a
 pause from any source in any state with a session, and with it the M5e1 review's findings 1, 2, 4,

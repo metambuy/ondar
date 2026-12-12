@@ -317,9 +317,9 @@ impl Session {
 
     /// Install `g` as the selected country's dots iff the ticket's selection is still the
     /// session's (same country, same `select_gen`) and no later ticket has installed; bumps
-    /// `dots_gen` so the next pull frames them. A ticket installs twice (M5a commit 4: the first
-    /// pass, then every dot), so only a ticket older than the one installed is refused. Returns
-    /// whether it installed.
+    /// `dots_gen` so the next pull frames them. A ticket installs once, or twice when the gather
+    /// yields more than `LOCATE_FIRST` groups (M5a commit 4: the first pass, then every dot), so
+    /// only a ticket older than the one installed is refused. Returns whether it installed.
     pub fn install(&mut self, t: &Ticket, g: Gathered) -> bool {
         let current =
             self.selected == Selected::Country(t.country) && self.select_gen == t.select_gen;
@@ -456,9 +456,11 @@ impl Cause {
 
 /// The gather for a ticket: `read` the stored list, gather it and locate its first `first`
 /// groups on a blocking thread (the store is read-only), then `install` under the session lock
-/// and, iff it installed, `emit`; then locate the rest on a blocking thread, install and emit
-/// again (M5a commit 4, the two-pass locate: the first install at the US lands at ~38 ms
-/// against 68 for every dot; the frame's thinning never un-keeps a first-pass dot). One
+/// and, iff it installed, `emit`; when the gather yields more than `first` groups, locate the
+/// rest on a blocking thread, install and emit again (M5a commit 4, the two-pass locate; the
+/// frame's thinning never un-keeps a first-pass dot), so `map:changed` comes once, or twice. At
+/// the pinned US list (2026-12-11, the optimised bundle, the placeholder rule and the near-linear
+/// gather) the first install lands at ~40 ms from the select and the second at ~48. One
 /// `map dots …` line per install: the counts and `ms` from `t0` (the select or the landing),
 /// or why nothing was installed. Returns whether the first pass installed.
 pub async fn gather_and_install<R>(

@@ -1,9 +1,11 @@
 //! Filter, dedupe, sort — the one place a station is dropped or ordered (G1: locally, never by
 //! the server's `limit`, which would cap before the filter) — and `fold`, the one fold of a
 //! station's name (the dedupe key; the search's key in M5a). No cap since M5a (2026-12-02): a
-//! country's list is stored and listed whole (the US, 7 169 rows, mounts virtualised in 12 ms
-//! and gathers in two passes); it was 750 from M3 to 0.1.4 (ONDAR.md, "M3 Step 0: the live
-//! data, measured").
+//! country's list is stored and listed whole; it was 750 from M3 to 0.1.4 (ONDAR.md, "M3 Step 0:
+//! the live data, measured"). At the pinned US list (12 204 rows, 2026-12-11, the optimised
+//! bundle) a fresh mount is 58 to 60 ms median: the reply 56 to 57 (the 5.6 MB list; recorded,
+//! not a bar), the commit 1 and the paint 1, against B1's render bar of ≤ 10 ms (commit + paint)
+//! at any list size.
 
 use std::collections::HashMap;
 

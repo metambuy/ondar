@@ -892,8 +892,8 @@ mod tests {
     }
 
     /// A landed list is stored whole (M5a, the cap lifted): 3 000 distinct playable rows fetched
-    /// for PT are answered and stored as 3 000 (`kept_rows` means what it says). Fails with a
-    /// cap in `stations_done`'s rank (the unfixed code answered 750).
+    /// for PT are answered and stored as 3 000 (`kept_rows` means what it says). Fails if a cap
+    /// is put back in `stations_done`'s rank: before M5a commit 5 the code answered 750.
     #[test]
     fn a_landed_list_is_stored_whole() {
         let transport = FakeTransport::new(vec![ok(&rows(3000))]);

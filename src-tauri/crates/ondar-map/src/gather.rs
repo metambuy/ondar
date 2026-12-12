@@ -23,10 +23,13 @@ pub const OUTSIDE_KM: f64 = 25.0;
 pub const LOCATE_LEVEL: u8 = 2;
 
 /// The groups located before the first install (M5a commit 4, `gather_first`): the gather's
-/// first 400, larger first. The probe's figure at the US (956 dots): gather 17 ms + the first
-/// 400 located 21 = 38 ms to the first install against 68 for every dot; the rule the frame
-/// applies (larger first, no overlap) never un-keeps an earlier dot when a later one lands, so
-/// the first install's drawn set is a subset of the second's. 2026-12-02, addendum A2.4.
+/// first 400, larger first. Set on Step 0's 1 880 located US points (2026-12-02, addendum A2.4:
+/// 38 ms to the first install against 68 for every dot). Re-read on the pinned list
+/// (`ranked-US-2026-12-11.json`, 1 957 points after the placeholder rule, 1 009 groups), with the
+/// near-linear gather, in the probe: the first 400 located in 5.1 ms against 10.7 for every dot;
+/// in the bundle, the first install ~40 ms from the select, the second ~48. The rule the frame
+/// applies (larger first, no overlap) never un-keeps an earlier dot when a later one lands, so the
+/// first install's drawn set is a subset of the second's. Kept (Martín, 2026-12-11).
 pub const LOCATE_FIRST: usize = 400;
 
 /// One station, as the shell hands it over: its uuid, radio-browser's `geo` (lat, lon) if any,
@@ -439,7 +442,8 @@ impl Locator {
     /// The two-pass locate (M5a commit 4): `gather` at `GATHER_KM`, then only the first `n`
     /// groups of the gather's order located; the rest are returned unlocated, in that order,
     /// for `locate_more`. The shell installs the first pass (`LOCATE_FIRST` groups) and emits,
-    /// then locates the rest on the same thread and installs again.
+    /// then, when groups remain, locates the rest on the same thread and installs again: one
+    /// install, or two when the gather yields more than `n` groups.
     pub fn gather_first(&self, points: &[Point], n: usize) -> (Gathered, Vec<Group>) {
         let mut out = Gathered {
             total: points.len(),

@@ -1,6 +1,6 @@
 # Ondar — project document
 
-*Last updated: 2026-11-30 (the drift audit of 2026-11-30: fifteen fixes across ONDAR.md, CLAUDE.md, README.md, BUILD_PLAN, audio.md and rust.md; "Milestones" gains 0.1.4 and beta item 1 A; "Release steps", lesson 6; the API etiquette names `getaddrinfo`). Previously 2026-11-27, later ("Beta item 1 A: the output owner": "Release 0.1.4", 0.1.4 released and merged, spike 5, the 9b table, the first build's 403, the Audio Pro's faces named right; "Release steps", lessons 4 and 5). Previously 2026-11-27 ("Beta item 1 A: the output owner": F7, the F6 review's triage, 0.1.4 and the order after it; "Release steps", lesson 3). Previously 2026-11-23, latest ("Beta item 1 A: the output owner": F6, the code review of merge A and the generation invariant). Previously 2026-11-23 ("Beta item 1 A: the output owner": D5, the fresh wait is the jack's alone, after the AirPlay controls; the Audio Pro's two faces). Previously 2026-11-19 ("Beta item 1 A: the output owner" after "M5e1: media keys and Now Playing": F9, decisions D1–D4, the Step 0 of 2026-11-11/19, the owner's design, the stack row). Previously 2026-11-09 ("Release 0.1.3" after "M5e1: media keys and Now Playing": 0.1.3 released and merged, spike 5, the 9b table, G as read, G-a and G-b, RUSTSEC-2026-0459 and `fab9b9b`; two lessons for the release steps). Previously 2026-11-06 ("M5e1: media keys and Now Playing" after "0.1.2: decisions": decisions 1–7 and A1–A4, Part 0's sleep assertion and the output close, the buy-before-build row, the by-hand checks, G read from the unified log and G1–G3, the Xrun table). Previously 2026-11-03 ("Release 0.1.2" after "0.1.2: decisions": 0.1.2 released and merged, spike 5, test A on the dev and release builds, the known gap, the underrun instrument checked in the log file, the two OCR triages; the dSYM zip and its private Drive copy in "0.1.1: release symbols"). Previously 2026-10-30 (0.1.2 scoped and decided on branch `v0.1.2`: "0.1.2: decisions" after "Release 0.1.1", with the buy-before-build entries; the SRV verdict re-decided in "Buy before build"). Previously 2026-10-27, latest ("Release 0.1.1" after "0.1.1: release symbols": 0.1.1 released and merged, spike 5, the installed size explained (0.1.0's 10 880 KiB was a pre-release build; the shipped 0.1.0 was 11 960); the window-vibrancy 0.8.1 corners closed; F1 and F2 status; the dSYM path `ondar-<version>.dSYM`). Previously 2026-10-27 (0.1.1: 7d's stall count runs only while playing, in "0.1.1: F1's instruments"; the release build fixed and linted in CI, see "Repo tooling"; Error states logged at WARN and "0.1.1: release symbols", after "0.1.1: F1's instruments"). Previously 2026-10-26, latest (0.1.1 on branch `v0.1.1`: "0.1.1: F1's instruments" after "Release 0.1.0"; "B5 explained" in M4c Step 0; "The 750 cap explained" in M3a). Previously 2026-10-26, later (the Audio row's chain, the Log file row's filter, the advisory rule in "Repo tooling"; `1bc53ec` the lockfile answer). Previously 2026-10-26 (the drift audit of 2026-10-26: cargo deny's CI binary, the CI order, symbols cited for line numbers, the stack table's Shell row and a new Updater row, `window-vibrancy` dated, Product shape's pan/zoom bullet, 0.1.1 not started). Previously 2026-10-19 (M5 re-cut into five phases, 0.1.1 scoped — see "M5 re-cut (2026-10-19)"; the tray animate-vs-redesign item closed). Previously 2026-10-17/19 (the lints: pedantic at deny, the toolchain pinned, cargo deny in CI — see "Repo tooling"). Previously 2026-10-16, later (the buy-before-build rule and the audit's verdicts — see "Buy before build"). Previously 2026-10-16 (M6-lite merged to `main`, `cb6610f`; exit pending testers — see "Milestones"). Previously 2026-10-14, latest (M6-lite: **0.1.0 released**, tag `v0.1.0`, on CrabNebula Cloud — see "Release 0.1.0"). Previously 2026-10-14, later (tauri 2.12.3, the updater — see "Updater"). Previously 2026-10-14 (spike 1 accepted and the `.app` stapled, spike 2 complete; the log file plain and info-level — see "Signing and notarisation", "Log file").
+*Last updated: 2026-12-11 ("M5a part 1" after "Beta item 1 A: the output owner": the decisions of 2026-11-27, 11-30, 12-02 and 12-11, the fold, the buy-before-build rows (folding, virtualisation, the registrable domain), the bulk import of 2026-12-01, the placeholder rule and what it cuts, the gather near-linear, the bars as re-set and measured, `1483e01`; the stack's list-virtualisation row; the 20.7 % figure dated; the 750 cap lifted; rodio's `Drop for Player` re-read at 0.23.0; from the drift audit of 2026-12-07). Previously 2026-11-30 (the drift audit of 2026-11-30: fifteen fixes across ONDAR.md, CLAUDE.md, README.md, BUILD_PLAN, audio.md and rust.md; "Milestones" gains 0.1.4 and beta item 1 A; "Release steps", lesson 6; the API etiquette names `getaddrinfo`). Previously 2026-11-27, later ("Beta item 1 A: the output owner": "Release 0.1.4", 0.1.4 released and merged, spike 5, the 9b table, the first build's 403, the Audio Pro's faces named right; "Release steps", lessons 4 and 5). Previously 2026-11-27 ("Beta item 1 A: the output owner": F7, the F6 review's triage, 0.1.4 and the order after it; "Release steps", lesson 3). Previously 2026-11-23, latest ("Beta item 1 A: the output owner": F6, the code review of merge A and the generation invariant). Previously 2026-11-23 ("Beta item 1 A: the output owner": D5, the fresh wait is the jack's alone, after the AirPlay controls; the Audio Pro's two faces). Previously 2026-11-19 ("Beta item 1 A: the output owner" after "M5e1: media keys and Now Playing": F9, decisions D1–D4, the Step 0 of 2026-11-11/19, the owner's design, the stack row). Previously 2026-11-09 ("Release 0.1.3" after "M5e1: media keys and Now Playing": 0.1.3 released and merged, spike 5, the 9b table, G as read, G-a and G-b, RUSTSEC-2026-0459 and `fab9b9b`; two lessons for the release steps). Previously 2026-11-06 ("M5e1: media keys and Now Playing" after "0.1.2: decisions": decisions 1–7 and A1–A4, Part 0's sleep assertion and the output close, the buy-before-build row, the by-hand checks, G read from the unified log and G1–G3, the Xrun table). Previously 2026-11-03 ("Release 0.1.2" after "0.1.2: decisions": 0.1.2 released and merged, spike 5, test A on the dev and release builds, the known gap, the underrun instrument checked in the log file, the two OCR triages; the dSYM zip and its private Drive copy in "0.1.1: release symbols"). Previously 2026-10-30 (0.1.2 scoped and decided on branch `v0.1.2`: "0.1.2: decisions" after "Release 0.1.1", with the buy-before-build entries; the SRV verdict re-decided in "Buy before build"). Previously 2026-10-27, latest ("Release 0.1.1" after "0.1.1: release symbols": 0.1.1 released and merged, spike 5, the installed size explained (0.1.0's 10 880 KiB was a pre-release build; the shipped 0.1.0 was 11 960); the window-vibrancy 0.8.1 corners closed; F1 and F2 status; the dSYM path `ondar-<version>.dSYM`). Previously 2026-10-27 (0.1.1: 7d's stall count runs only while playing, in "0.1.1: F1's instruments"; the release build fixed and linted in CI, see "Repo tooling"; Error states logged at WARN and "0.1.1: release symbols", after "0.1.1: F1's instruments"). Previously 2026-10-26, latest (0.1.1 on branch `v0.1.1`: "0.1.1: F1's instruments" after "Release 0.1.0"; "B5 explained" in M4c Step 0; "The 750 cap explained" in M3a). Previously 2026-10-26, later (the Audio row's chain, the Log file row's filter, the advisory rule in "Repo tooling"; `1bc53ec` the lockfile answer). Previously 2026-10-26 (the drift audit of 2026-10-26: cargo deny's CI binary, the CI order, symbols cited for line numbers, the stack table's Shell row and a new Updater row, `window-vibrancy` dated, Product shape's pan/zoom bullet, 0.1.1 not started). Previously 2026-10-19 (M5 re-cut into five phases, 0.1.1 scoped — see "M5 re-cut (2026-10-19)"; the tray animate-vs-redesign item closed). Previously 2026-10-17/19 (the lints: pedantic at deny, the toolchain pinned, cargo deny in CI — see "Repo tooling"). Previously 2026-10-16, later (the buy-before-build rule and the audit's verdicts — see "Buy before build"). Previously 2026-10-16 (M6-lite merged to `main`, `cb6610f`; exit pending testers — see "Milestones"). Previously 2026-10-14, latest (M6-lite: **0.1.0 released**, tag `v0.1.0`, on CrabNebula Cloud — see "Release 0.1.0"). Previously 2026-10-14, later (tauri 2.12.3, the updater — see "Updater"). Previously 2026-10-14 (spike 1 accepted and the `.app` stapled, spike 2 complete; the log file plain and info-level — see "Signing and notarisation", "Log file").
 Previously 2026-10-13 (M6-lite Step 0: signing recorded, notarisation submitted and pending Apple, the release log path observed — see "M6-lite before M5", "Signing and notarisation").
 Previously 2026-10-12, latest (the plan change: M6-lite before M5 — see "M6-lite before M5"; Product shape's dot click and the six-rung ladder; instrument instance twenty).
 Previously 2026-10-12, later (M4c merged `d431568`, `m4c-done`; M4 complete). Previously 2026-10-12 (M4c built and measured: the decisions as built, the acceptance figures,
@@ -132,6 +132,7 @@ tester notices the playing state — see "M5 re-cut (2026-10-19)".
 | Shell | **Tauri v2** (2.12.3 since 2026-10-14; 2.11.5 before — see "Updater") | The point of the exercise. `macos-private-api` (needed for transparency/vibrancy) and `tray-icon` **enabled at M2a** (2026-09-15, `36d50b8`), with `"macOSPrivateApi": true` in `tauri.conf.json` — tauri-build requires the key to match the feature. |
 | Core language | **Rust** (edition 2024; MSRV 1.91 in `Cargo.toml`, matching `stream-download` 0.24.4's own declared requirement) | All logic: networking, cache, audio, DSP, tray, window |
 | UI | **Vite + React 18 + TypeScript** | Thin view layer only; keeps map work tractable |
+| List virtualisation | **`@tanstack/react-virtual`** 3.14.31, pinned exact (M5a, 2026-12-02) | Headless: the station list renders the rows in its window at a fixed pitch (the `--list-row-pitch` token, 24 px, measured uniform); no `measureElement`. See "M5a part 1". |
 | Popover window | **`tauri-nspanel`** (git dep, **pinned to a commit `rev`**, no `branch` key) | Not on crates.io; no releases. `v2.1` API = `PanelBuilder` + `tauri_panel!` macro. Do not use the older `v2` branch (`to_panel()` API). Pinned `rev = c9ec213…` since M2a; see "Verified versions". |
 | Popover positioning | **Tauri `TrayIconEvent::Click { rect }`** — decided 2026-09-12, `tauri-plugin-positioner` **not needed** | `rect.position` is already the top-left corner in top-left-origin physical pixels, matching Tauri's own convention: no flip, no conversion. Since M2a the centred position is clamped into the work area (`NSScreen.visibleFrame`) of the display under the icon. See "M2a: the tray path, measured". |
 | Vibrancy | **Tauri's own `set_effects`** + `PanelBuilder::transparent(true)` *and* `with_window(\|w\| w.transparent(true))` | `window-vibrancy` is **not** a direct dependency: Tauri wraps it. Applying to the real `OndarPanel` **measured by view tree on 2026-09-15; confirmed by eye 2026-09-16 over a bright, busy backdrop (Martín).** The spike's measurement was on a window already converted back to a `TaoWindow` — see "The spike measured a reverted `TaoWindow`". |
@@ -439,7 +440,9 @@ code review's rebuild, "M4a: code review, 2026-10-01").
   "bundle size" bullets.)
 - **20.7 % of radio-browser stations have coordinates** — measured 2026-09-21 over 25 236
   stations in eight countries (7 % RU to 38 % BR; `_handover/m3-step0-logs/p3-census.tsv`),
-  an eight-country sample, not a global figure. The inherited "~30 %" is retired. Map markers
+  an eight-country sample, not a global figure. (2026-12-11, the same eight countries' ranked
+  lists: 42.3 % after radio-browser's bulk import of 2026-12-01, which put many stations on
+  country, state and city centres; **16.8 % keep a dot** after the placeholder rule. "M5a part 1".) The inherited "~30 %" is retired. Map markers
   are therefore sparse; the country dropdown, not the map, is the primary navigation. The map
   is context and delight. Coordinates are radio-browser's only (M2, 2026-09-30); a later
   milestone may infer more.
@@ -1862,7 +1865,7 @@ Records in `_handover/` (gitignored, on this Mac): the Step 0 report
 | rodio + cpal | 0.23.0 (2026-10-11) / 0.18.2 (2026-08-16) | reroute on loss, `DeviceChanged` to our callback, rate conversion (measured 5/5, 10/10) | the default open fails (a fixed 2048 frames); `Player::clear()` still waits; no output device at all = a paused stream | **buy**, opened with `BufferSize::Default` |
 | rodio `clear()` without the wait | master (PR #842, 2026-03-08), unreleased | the wedge | a release | re-check at each rodio release |
 | rodio buffer clamp | PR #914, open, unreviewed | the 2048 refusal | a release | re-check at each rodio release; then the explicit buffer can go |
-| rodio `Drop for Player` + `Player::connect_new` | 0.22.2 (read, measured 0 µs); re-read on 0.23.0 before the code | a non-blocking replacement for `clear()` | nothing for us | **buy** |
+| rodio `Drop for Player` + `Player::connect_new` | 0.22.2 (read, measured 0 µs); re-read on 0.23.0 on 2026-12-11: unchanged (`Drop` is two atomic stores, `player.rs:345-354`, `set_keep_alive_if_empty` an atomic store, `queue.rs:92-95`; `connect_new` is `new()` + `mixer.add`, `player.rs:73-77`) | a non-blocking replacement for `clear()` | nothing for us | **buy** |
 | `objc2-core-audio` listeners | 0.3.2 (in the tree) | default-output and `DeviceIsAlive` events (measured) | unsafe, removal and lifetime ours | not needed after the bump |
 | a safe device poll (`output_devices()` on the tick) | cpal 0.17.3 | loss of the opened device (1/5 losses, 0 false on 10 switches) | 22-27 ms median per check | withdrawn |
 | `dns-lookup` | 4.0.2 (2026-10-01, MIT/Apache) | `getaddrinfo` + `getnameinfo` through the system | blocking calls (→ `spawn_blocking`) | **buy** |
@@ -2421,6 +2424,132 @@ the checks; spike 5 from the installed 0.1.3).
   is the speaker's **Bluetooth** device, present while the speaker is Bluetooth-connected and gone
   while the AirPlay route holds it. The 11-23 results stand (3 of 3 heard on both builds); the name
   was wrong.
+
+### M5a part 1: the list, the dots, the placeholder points (2026-11-27 to 2026-12-11)
+
+Branch `m5a` off `main` `1231c8f`. Records in `_handover/`: Step 0 `m5a-step0-report-2026-11-27.md`
+with its addenda (2026-11-30, Part A, the dots measured, A1 to A6; 2026-12-02, Part A2, rule 2
+probed), the plan `m5a-plan.md`, the day reports `last-report-2026-12-02.md` (sections 1 to 5) and
+`last-report-2026-12-11.md` (sections 1 to 4), raw records in `m5a-part1/`.
+
+**Commits so far**, each pushed alone, CI success: `247c528` the fold, `080f781` the perf harness,
+`8238944` the virtualised list, `c8d2cbf` the dots thinned per view (rule 2), `a3faf9d` the cap
+lifted, `1483e01` the lockfile (below), `de0fead` `search_country`, `4a512ec` placeholder points
+are no coordinates, `90ea5b8` the gather near-linear, `5cc852c` an audio test's log-read race fixed
+(test only: it read the log before the WARN was written; CI run 48833531847). Commit 7 (the
+search's UI) is next.
+
+**Decisions.**
+- **2026-11-27 (Martín).** Two releases: 0.1.5, the cap and the search within the country; then
+  the search across countries (his ideal: across countries by default, an option to limit to the
+  selected one). The search behind a magnifier in the country row (the mock's option B). The
+  favourite star moves into the Now Playing block, outline when not a favourite, filled when one.
+  The country dropdown loses its counts.
+- **2026-11-30 (Martín, after Step 0).** (1) No "unchanged" list answer in part 1 (parked in
+  BUILD_PLAN). (2) One narrowing at a time, both ways (the search or a dot). (3) The star's fill
+  `#C8860A` as mocked, one token, `#B07408` the fallback after the by-hand check. (4) Virtualise
+  the list; no render cap. (5) The count line shows the kept rows. (6) The dots are capped per
+  view: not all shown at the fit, more on zooming in (B4 stays ≤ 100 ms p90).
+- **2026-12-02 (Martín).** The dots' rule is **rule 2, "larger first, no overlap"**, threshold
+  Sum (two dots overlap when their centres are closer than the sum of their radii), no N; the
+  overlap judged where the dot is drawn, the inset boxes too; the cut counted in `dots_capped` and
+  never shown; a kept dot's plate and click filter its own; **no dot is cut where the fit has no
+  zoom range** (107 of 248 frames, F7). The cap is lifted after the virtualised list and the
+  thinning (commit 5).
+- **2026-12-11 (Martín).** (1) **A placeholder point counts as "no coordinates" on the map**,
+  by the rule below (the third try: no size threshold separates, nor the homepage domain alone).
+  (2) The gather's speed-up only if B4 still fails after the rule, as one commit, the old code
+  kept in the tests as the reference; the two-pass locate stays. B4 read 112/112 after the rule,
+  so `90ea5b8`. (3) No 0.5 MB points fixture: the slices and synthetic sets reach every case. (4)
+  **The bars re-set:** B1 is the render (commit + paint) ≤ 10 ms at any list size, the reply
+  recorded; B4 is a select → the first dots painted ≤ 100 ms p90 on the pinned US list, every dot
+  recorded; B6 dropped as a bar (the DB thread, off the screen's path), `write_ms` recorded per
+  row. B2, B3 and B5 unchanged (BUILD_PLAN, M5a, "The bars": each with its reason and what fails
+  it).
+
+**The fold** (`247c528`): `filter::fold` trims, lower-cases, decomposes (NFD, `icu_normalizer`),
+drops U+0300 to U+036F, folds `’` to `'` and NBSP to a space: the dedupe key and the search's key,
+the recipe of `country_table::sort_key` (0.1.2) plus the two folds.
+
+**Buy before build** (Step 0, 2026-11-30; the registrable domain 2026-12-11):
+
+| Need | Candidate | Version | Covers | Misses against our use | Verdict |
+|---|---|---|---|---|---|
+| Unicode folding | `icu_normalizer` | 2.3.0, in the tree since 0.1.2 | NFD; the marks dropped by our own range filter | no "strip marks" API (one line ours); ligatures, `’`, NBSP not folded by NFD | **take**: 7 169 names folded in 0.86 ms |
+| same | `unicode-normalization` | 0.1.26 | NFD + `is_combining_mark` | a second normaliser beside icu; 1.56 ms; identical output on both lists | no |
+| same | `deunicode` | 1.6.2 | transliteration to ASCII | a different product: "Международное Французское Радио RFI" → `mezhdunarodnoe …`, "N°1" → `ndeg1`; 111 US and 51 FR names differ | no |
+| List virtualisation | `@tanstack/react-virtual` | 3.14.31 | windowed rows, React 18, headless | rows outside the window do not exist (`reportList` sees the window only) | **take** after B1/B3 (Martín's decision 4); a render cap was the cheaper alternative, not taken |
+| Registrable domain (eTLD+1) | `psl` | 2.1.276 (2026-12-09) | the Public Suffix List compiled in, no_std, no unsafe, one dependency; its rules equal publicsuffix.org's list of 2026-12-08_20-45-04_UTC (10 575) | needs a lower-case host; reads an IPv4 address as a domain (`2.1`): the host comes lower-cased from reqwest's `Url`, an IP stands for itself | **take**, pinned exact; a list refresh is a version bump in its own commit |
+| same | `publicsuffix` | 2.3.0 (2024-11-14) | parses a list handed to it at runtime | we would ship and refresh the file ourselves | no |
+| same | `addr` | 0.15.6 (2022-08-31) | `psl` wrapped with domain and email parsers | parsers we do not use | no |
+
+**Finding, dated 2026-12-01: radio-browser's bulk import** (`last-report-2026-12-02.md` 5.2,
+`last-report-2026-12-11.md` §2). New uuids since Step 0: US 5 180, DE 1 047, FR 346, BR 972 (on
+12-02); one time window per country, ~93 % with 0 votes, all `lastcheckok`. The import is global
+(15 863 changed rows across 235 countries) and **its coordinates are placeholders**: country
+centres (DE 966 stations on one point, BR 882, CO 732, FR 233), US state centres (New York's 420,
+Washington State's rows on DC's point) and city centres (Chicago 11, Los Angeles 12). Only 2 of
+the 7 545 new rows in the four countries reach a top 750, but before the rule the 25 largest US
+dots were these piles, drawn first by rule 2. `lastchangetime` is not a clean before/after: the
+window also touched old rows (SomaFM's, Radio Paradise's, Deutschlandfunk's, VRT's); membership in
+Step 0's lists is.
+
+**The placeholder rule** (`4a512ec`, `ondar_stations::placeholder::map_geo`, read by the shell's
+`points_of`). A point (an identical `geo`) holding **3 or more** stations is a placeholder when
+its largest broadcaster holds **fewer than 9 in 10** of them; two stations are one broadcaster when
+their homepages' registrable domains match (the stream url's standing in for an empty homepage) or
+their stream urls' registrable domains match, transitively over the point; an IP address is its
+own broadcaster. Its stations get no dot and count in `stations_total` only; the stored list,
+the station list and the search keep them whole. The two tries before it: no size threshold
+separates (real piles run 8 to 158 stations, the import's 2 to 966), and the homepage domain alone
+splits broadcasters with one homepage per brand (DLF 27 %, VRT 50 %, radionetz 69 %).
+- **Measured** over Step 0's 20 countries, old = a uuid in the 2026-11-30 lists, the strict count:
+  **1.46 % of the old located stations lose their dot (72 of 4 930); 0.41 % of the import's piled
+  stations keep one (31 of 7 470).** The chat's 1 % bar was its own figure; 1.46 % is accepted
+  with what it cuts named (Martín, 2026-12-11). The Rust rule and the Python measurement cut the
+  same 13 645 stations in all 235 countries; `map_geo` takes 3.2 ms at the pinned US list.
+- **What it cuts that was there before the import.** 44 stations on points the import did not
+  use, earlier city-centre piles of several broadcasters: New Orleans 8 (Sonshine 800, iHeart BIN
+  1280, WSLA 1560 …), Honolulu 5 (94.7 KUMU, Aloha Joe's …), Mobile 4, Biloxi 3; Leipzig/Halle 5
+  (Radio Zett, R.SA Leipzig …), near Hannover 3 (Deutschlandradio, 99drei Radio Mittweida, FluxFM
+  Sachsen), Leipzig 3 (ARD Tagesschau Radio …), three points of 3 in Hesse and the Westerwald (Technolovers,
+  Epic Piano, rautemusik); Amsterdam 4. And 28 old stations on points the import also used: San
+  Antonio 5 (All Saints Radio, one broadcaster, joined by 2 others), Pensacola 6, Miami 4 (WLRN
+  Classical …), Denver 2, Sacramento 2, Beirut 2 (Fairuz, Wa3 Radio), and one each on New York's,
+  Grand Rapids', Los Angeles', Dallas', Tampa's, San Diego's and the Netherlands' centres.
+  **FluxFM's Berlin pile is not cut**: 32 stations on Berlin's centre, 31 of them FluxFM's
+  (97 %), and the import put none there.
+- **The located share**, the 2026-09-21 census's eight countries (US DE PT ES FR BR RU MT),
+  2026-12-11: 42.3 % of the ranked stations have coordinates, **16.8 % keep a dot** after the rule
+  (US 56.0 % → 16.0 %; the pinned US list 6 838 → 1 957 of 12 204).
+
+**The gather near-linear** (`90ea5b8`): a grid on the authalic sphere's 3D points (cubes the chord
+of 10 km + 1 m) for the neighbours, kept counts in an ordered set for the pick, and three exact
+shortcuts in the locate (a part's bounding box farther than the best by over 1 mm skipped; no
+distance inside a part; the first part holding the point returned). Q4's and S3's answers bit for
+bit, against the old code kept verbatim in `gather.rs`'s tests (six mutations killed). In the
+probe at the pinned list: the first pass 5.1 ms and every dot 10.7 with the rule (13.1 and 19.1
+without it; Q4's form was 195 ms for the gather alone at 6 838 points).
+
+**The bars, measured** (the optimised dev bundle, the pinned list `m5a-part1/ranked-US-2026-12-11.json`,
+12 204 stations; `m5a-part1/c-placeholder/`):
+
+| | before the rule (`de0fead`) | the rule (`4a512ec`) | the rule and the gather (`90ea5b8`) | bar |
+|---|---|---|---|---|
+| B1 render, commit + paint | 2 | 2 | 2 | ≤ 10 ms median |
+| B1 reply (recorded) | | 56 to 57 ms, 5.7 MB | 56 to 57 ms | |
+| B2 a show | | 6 | 5 | ≤ 25 ms median |
+| B4 first dots painted, md/p90 | 278/286 | 112/112 | **78/83** | ≤ 100 ms p90 |
+| B4 every dot (recorded) | 328/336 | 162/162 | 94/95 | |
+| B5 scroll 6 s | | 0 of 361 | 0 of 361 | 0 dropped |
+| `write_ms`, 12 204 rows (recorded) | 46 to 60 (probe) | 52 to 69 | 54 to 60 | (B6 dropped) |
+
+The before-the-rule B1 render is commit 5's (1 + 1 ms at 11 997 rows).
+
+**`1483e01`, the lockfile.** `cargo deny` failed on the unchanged lockfile on 2026-12-11:
+RUSTSEC-2026-0649, -0650 and -0659 on serde_json 1.0.151, and serde 1.0.229 and pin-project-lite
+0.2.17 yanked. Answered the same day by "Repo tooling"'s advisory rule: serde_json 1.0.157, serde
+1.0.230, pin-project-lite 0.2.19, the lockfile alone, pushed alone.
 
 ### Defect B: an unbounded `Connecting` — the build bound and the ADTS front end, built, accepted, reviewed twice and redesigned (2026-09-29/30)
 
@@ -3421,7 +3550,7 @@ that list together with the uncapped row count. It is **not the request**: the c
 silently truncated answer. It is **not the cache**, which stores what it is given. Search is not
 capped (`rank(…, usize::MAX)`). So "France (3690)" in the dropdown is the server's count for the
 country and "750 stations" is the stored, ranked list. Lifting it is M5a's, after the measurement
-(D-cap, "M5 re-cut (2026-10-19)").
+(D-cap, "M5 re-cut (2026-10-19)"). (Lifted 2026-12-02, M5a commit 5, `a3faf9d`.)
 
 ### M3 Step 0: the live data, measured (2026-09-21)
 

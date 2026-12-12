@@ -3,8 +3,9 @@
 // station list's virtualiser (`@tanstack/react-virtual`, core `observeElementRect` → `getRect`)
 // reads exactly those on its scroll element, so without this a list renders no row (the core's
 // `calculateRange` yields `null` at a 0-size viewport). The stub is scoped to the list's scroll
-// element, `[data-measure="list_viewport"]`: no other test or component reads either size
-// (grep, M5a commit 3), and a stub that changes what another test measures would be the
+// element, `[data-measure="list_viewport"]`: no test and no component path that runs under
+// vitest reads either size (grep, M5a commit 3; `measure.ts` reads `clientWidth`, but only in
+// the dev harness, which no test loads), and a stub that changes what another test measures would be the
 // instrument fault this project keeps meeting. The numbers are the viewport Step 0 measured
 // (`reportList`: `block=list_viewport height=196 width=328`, 2026-11-30, the optimised bundle).
 // The row pitch token is set on the root as `tokens.css` sets it in the app (the stylesheet is

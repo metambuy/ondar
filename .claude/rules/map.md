@@ -56,8 +56,13 @@ The decisions and figures: ONDAR.md, "M4: the drawn map", the M4a and M4b sectio
   reply is drawn only if its `seq` is newer than the frame on screen.
 - **The bar:** a country change from idle to the painted frame ≤ 100 ms p90 at 178 and 300 (RU, US,
   PT, AQ). RU at 300 reads 80 / 81 ms md / p90 on 60 runs since M4c's rebuild (83 / 96 on the
-  M4b file, the same session, 2026-10-08). Measure it after any change to the frame, the payload
-  or the page.
+  M4b file, the same session, 2026-10-08); at M5a commit 4 (2026-12-02) US at 300 read 33/45 and
+  RU 50/64. Measure it after any change to the frame, the payload or the page. The frame comes
+  first and never waits for the dots; **the dots have their own bar, B4** (Martín, 2026-12-11): a
+  select to the first dots painted ≤ 100 ms p90 at the US on the pinned list
+  (`ranked-US-2026-12-11.json`, 12 204 stations), every dot recorded. It read 278/286 before the
+  placeholder rule and the near-linear gather (the quadratic gather at 6 838 located points),
+  112/112 with the rule alone, **78/83 with both** (every dot 94/95; 2026-12-11).
 - **Station coordinates are radio-browser's `geo` only, and a placeholder point is none** (M5a,
   2026-12-11, `ondar_stations::placeholder::map_geo`, read by the shell's `points_of`): a point
   (an identical `geo`) holding 3 or more stations whose largest broadcaster holds fewer than 9 in
@@ -79,5 +84,9 @@ The decisions and figures: ONDAR.md, "M4: the drawn map", the M4a and M4b sectio
   shown; a kept dot's count, radius, plate and click filter are its own; no dot is cut where the
   fit has no zoom range. **The locate runs in two passes** (`Locator::gather_first` at
   `LOCATE_FIRST` 400 groups, then `locate_more`): the shell installs and emits `map:changed`
-  twice; the first pass's drawn set is a subset of the second's. The slices' counts are pinned in
+  once, or twice when the gather yields more than `LOCATE_FIRST` groups; the first pass's drawn
+  set is a subset of the second's. The gather and the locate are near-linear since 2026-12-11
+  (`90ea5b8`: a grid for the 10 km neighbours, kept counts for the pick, three exact shortcuts in
+  the locate) and answer Q4's and S3's results bit for bit (the tests keep the old code as the
+  reference). The slices' counts are pinned in
   `tests/dots.rs`; timing: `cargo run -p ondar-map --example dots_bench --release`.

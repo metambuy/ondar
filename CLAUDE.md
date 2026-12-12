@@ -41,7 +41,7 @@ ESLint holds the line (`eslint.config.js`, the boundary block): `fetch`, `XMLHtt
 | M3 | Stations, cache, country/station UI | done, `m3a-done`, `m3b-done`, `defect-a-done`, `m3c-done`, `defect-b-done` |
 | M4 | The drawn map | done: M4a `m4a-done`, M4b `m4b-done` (2026-10-07), M4c `m4c-done` (2026-10-12). **M4 complete** |
 | M6-lite | Signed, notarised build for testers | released 2026-10-14 (v0.1.0), merged 2026-10-16; 0.1.1 released and merged 2026-10-27; 0.1.2 released and merged 2026-11-03; 0.1.3 released and merged 2026-11-09; 0.1.4 released and merged 2026-11-27; exit pending testers, no tag yet |
-| M5 | Five phases (re-cut 2026-10-19): M5a list (cap + search), M5b one row per station, M5d audio UI, M5c map at zoom, M5e system integration and states. M5e1 (media keys play/pause, Now Playing, the output close) pulled forward 2026-11-04; beta cut 2026-11-06, M5d out (BUILD_PLAN, "Beta") | M5e1 done, `m5e1-done` (0.1.3, 2026-11-09); beta item 1 **A, the output owner** done, `beta1a-done` (F9; 0.1.4, 2026-11-27); **next M5a**; then B, the pause rules (the lost-device pause), before the strangers' beta |
+| M5 | Five phases (re-cut 2026-10-19): M5a list (cap + search), M5b one row per station, M5d audio UI, M5c map at zoom, M5e system integration and states. M5e1 (media keys play/pause, Now Playing, the output close) pulled forward 2026-11-04; beta cut 2026-11-06, M5d out (BUILD_PLAN, "Beta") | M5e1 done, `m5e1-done` (0.1.3, 2026-11-09); beta item 1 **A, the output owner** done, `beta1a-done` (F9; 0.1.4, 2026-11-27); **M5a part 1 in flight** on `m5a` (2026-12-11: commits 1–6, the placeholder rule `4a512ec`, the near-linear gather `90ea5b8`, the day's docs; commit 7 next); then B, the pause rules (the lost-device pause), before the strangers' beta |
 | M6 | Signing, notarisation, DMG | |
 
 One milestone per session. Do not start the next milestone's work early, and never leave one with
@@ -67,8 +67,9 @@ failing checks. History: ONDAR.md's milestone sections and `git log --first-pare
     ├── src/                Tauri shell only, no domain logic: main.rs, lib.rs (events), panel.rs,
     │                       tray.rs, map.rs (view session), commands/, error.rs, media.rs (media
     │                       keys, Now Playing), now_playing.rs (the station playing), sync.rs
-    │                       (the one lock site), updater.rs, log_sink.rs, log_rate_limit.rs,
-    │                       measure.rs (debug builds only)
+    │                       (the lock that propagates poison; updater.rs and log_rate_limit.rs
+    │                       lock directly and recover it, on purpose), updater.rs, log_sink.rs,
+    │                       log_rate_limit.rs, measure.rs (debug builds only)
     ├── resources/map/      world.ondarmap, committed; rebuilt only for a rule change
     ├── Info.plist · tauri.conf.json · tauri.dev.conf.json · capabilities/
     └── crates/
@@ -165,8 +166,10 @@ The principles behind these: ONDAR.md, "Principle: …" sections.
 
 1. **`tauri-nspanel`** is a git dependency pinned by `rev`, with no releases; its method names
    mislead (`.claude/rules/macos-panel.md`). Verify against the pinned rev before coding.
-2. **Sparse coordinates** (20.7 % of stations, measured 2026-09-21): the country list is the
-   navigation; the map is never the only route to a station.
+2. **Sparse coordinates** (20.7 % of stations, measured 2026-09-21; over the same eight countries
+   on 2026-12-11, 42.3 % after radio-browser's bulk import of 2026-12-01, which put many on
+   country, state and city centres, and **16.8 % with a dot** after the placeholder rule): the
+   country list is the navigation; the map is never the only route to a station.
 3. **Streams are unreliable.** Honest error states and reconnects are a feature; never hide them
    behind spinners.
 4. **Build host.** Building, signing and notarising require macOS.
