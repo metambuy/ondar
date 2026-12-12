@@ -117,6 +117,10 @@
   --chip-fg: rgb(0 0 0 / 0.847);
   --chip-radius: 4px;
   --chip-padding: 1px 6px;
+  /* The magnifier in the country row (M5a commit 7): a line icon in the button's own text
+     colour, the size of the ★ glyph beside it at the body font. DECISION, not a measurement. */
+  --icon-size: 12px;
+  --icon-stroke: 1.5px;
 }
 
 /* The system accent keyword where WebKit has it (16.4+); the literal above otherwise. A custom

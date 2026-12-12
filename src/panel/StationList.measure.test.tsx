@@ -93,6 +93,9 @@ describe("StationList under ?measure=perf", () => {
         playingUuid={null}
         filter={null}
         onClearFilter={() => {}}
+        countryName="United States"
+        query=""
+        onListFailed={() => {}}
       />,
     );
     await act(async () => mock.requests[0].resolve(listed(["FIP", "Nova", "TSF Jazz"])));
@@ -110,6 +113,9 @@ describe("StationList under ?measure=perf", () => {
         playingUuid={null}
         filter={null}
         onClearFilter={() => {}}
+        countryName="United States"
+        query=""
+        onListFailed={() => {}}
       />,
     );
     await act(async () => mock.requests[0].resolve(listed(["FIP", "Nova", "TSF Jazz"])));

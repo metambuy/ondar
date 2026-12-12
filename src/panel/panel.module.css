@@ -410,3 +410,15 @@
   border: var(--map-stroke) solid var(--map-controls-stroke);
   border-radius: var(--map-inset-radius);
 }
+
+/* The magnifier (M5a commit 7): a line drawing in the button's text colour, so both appearances
+   and the disabled state follow the native button. */
+.icon {
+  display: block;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--icon-stroke);
+  stroke-linecap: round;
+}

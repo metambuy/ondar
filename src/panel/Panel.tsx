@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { audio, onPanelLayout, onStation, panel, stations } from "../api";
 import type { Country, MapHit, PanelLayout, PanelView, Station } from "../api";
-import { measureMode, measureParam, report, reportBlocks } from "../measure";
+import { markKey, measureMode, measureParam, report, reportBlocks } from "../measure";
 import About from "./About";
 import CountryControl from "./CountryControl";
 import MapPane from "./MapPane";
@@ -23,6 +23,17 @@ const MOUNT_REPS = 5;
 const MOUNT_FIRST_MS = 10_000;
 const MOUNT_PERIOD_MS = 3_000;
 const MOUNT_UP_MS = 2_000;
+// B3's cycle (`?measure=perf&m=search&q=r`, M5a commit 7): the search opened with the query every
+// 3 s from +10 s, five times, and closed after 2 s, so `StationList` reports each search's marks.
+const SEARCH_REPS = 5;
+
+/** A key that opens the search when typed outside a field (M5a commit 7): one printable
+ * character, not Space (a row's activation), with no modifier but Shift. */
+function opensSearch(e: KeyboardEvent): boolean {
+  if (e.key.length !== 1 || e.key === " " || e.metaKey || e.ctrlKey || e.altKey) return false;
+  const t = e.target;
+  return !(t instanceof HTMLInputElement || t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement);
+}
 
 export default function Panel() {
   // What Rust last laid out. `null` until the getter answers; the control is disabled meanwhile.
@@ -61,6 +72,29 @@ export default function Panel() {
   const setDotFilter = useCallback((f: MapHit | null) => {
     dotFilterRef.current = f;
     setDotFilterState(f);
+  }, []);
+  // The search (M5a commit 7): open, and its query; mirrored in a ref for the key listener. One
+  // narrowing at a time, both ways: opening it clears the dot filter, a dot hit closes it. It
+  // searches the selected country, so opening it turns ★ off. `listFailed`: the list has nothing
+  // to search (offline, nothing cached), so the field opens disabled.
+  const [searchOpen, setSearchOpenState] = useState(false);
+  const searchOpenRef = useRef(false);
+  const [query, setQuery] = useState("");
+  const [listFailed, setListFailed] = useState(false);
+  const openSearch = useCallback(
+    (seed: string) => {
+      searchOpenRef.current = true;
+      setSearchOpenState(true);
+      setQuery(seed);
+      setDotFilter(null);
+      setMine(false);
+    },
+    [setDotFilter],
+  );
+  const closeSearch = useCallback(() => {
+    searchOpenRef.current = false;
+    setSearchOpenState(false);
+    setQuery("");
   }, []);
   const source = useMemo<ListSource>(
     () => (mine ? { kind: "mine" } : { kind: "country", cc: country }),
@@ -212,24 +246,50 @@ export default function Panel() {
     return () => timers.forEach(clearTimeout);
   }, []);
 
+  // B3's cycle: the search opened with the query (the harness's keystroke), then closed.
+  useEffect(() => {
+    if (measureMode() !== "perf" || measureParam("m") !== "search") return;
+    const q = measureParam("q") ?? "r";
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    for (let rep = 1; rep <= SEARCH_REPS; rep++) {
+      const up = MOUNT_FIRST_MS + (rep - 1) * MOUNT_PERIOD_MS - performance.now();
+      timers.push(
+        setTimeout(() => {
+          markKey();
+          openSearch(q);
+        }, up),
+        setTimeout(closeSearch, up + MOUNT_UP_MS),
+      );
+    }
+    return () => timers.forEach(clearTimeout);
+  }, [openSearch, closeSearch]);
+
   useEffect(() => {
     // Escape → Rust, which hides the popover (`reason=esc`). `preventDefault()` because the key
     // is handled: left to its default it continues as `cancelOperation:` up the responder
     // chain, which is what beeps (M2c Step 0, item 1: the beep was audible, and louder after an
     // in-panel click). Whether this silences it is checked by ear at acceptance, both phases.
     // M4c: with a dot filter set on the transport pane, Esc clears it instead and Rust is not
-    // told; the next Esc hides. In About it always hides (D8). Both read through refs: this
-    // listener is registered once, and its closure holds the mount's values.
+    // told; the next Esc hides. M5a commit 7, the order on the transport pane: (1) the search
+    // open → close it; (2) else a dot filter → clear it; (3) else Rust hides. In About it always
+    // hides (D8). And typing opens: a printable key outside a field opens the search seeded
+    // with it (the select keeps its type-ahead). All read through refs: this listener is
+    // registered once, and its closure holds the mount's values.
     const onKeyDown = (e: KeyboardEvent) => {
+      const transport = viewRef.current !== "about";
       if (e.key === "Escape") {
         e.preventDefault();
-        if (viewRef.current !== "about" && dotFilterRef.current !== null) setDotFilter(null);
+        if (transport && searchOpenRef.current) closeSearch();
+        else if (transport && dotFilterRef.current !== null) setDotFilter(null);
         else void panel.escape();
+      } else if (transport && !searchOpenRef.current && opensSearch(e)) {
+        e.preventDefault();
+        openSearch(e.key);
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [setDotFilter]);
+  }, [setDotFilter, openSearch, closeSearch]);
 
   const expanded = layout?.state === "expanded";
   // The expanded pane is shown while there is room for it: Rust says expanded, or the window is
@@ -263,11 +323,20 @@ export default function Panel() {
           }}
           showGeneration={showGeneration}
           onCountries={onCountries}
+          searchOpen={searchOpen}
+          query={query}
+          searchDisabled={listFailed}
+          onOpenSearch={() => openSearch("")}
+          onQuery={setQuery}
+          onCloseSearch={closeSearch}
         />
         {listMounted && (
           <StationList
             key={mountRep}
             source={source}
+            countryName={names.get(country) ?? country}
+            query={searchOpen ? query : ""}
+            onListFailed={setListFailed}
             showGeneration={showGeneration}
             storeGeneration={storeGeneration}
             playingUuid={playing?.uuid ?? null}
@@ -318,6 +387,7 @@ export default function Panel() {
           playingUuid={playing?.uuid ?? null}
           onHit={(hit) => {
             setMine(false);
+            closeSearch();
             setDotFilter(hit);
           }}
         />

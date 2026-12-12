@@ -127,6 +127,42 @@ export function reportMount(m: MountMarks): void {
   });
 }
 
+/** B3's marks (`?measure=perf&m=search&q=…`, M5a commit 7): the harness's keystroke (`Panel`
+ * sets the query), the search request, its reply, the commit that rendered the narrowed rows,
+ * and the first frame after it. */
+export type SearchMarks = {
+  query: string;
+  matches: number;
+  t_key: number;
+  t_request: number;
+  t_reply: number;
+  t_commit: number;
+  t_paint: number;
+};
+
+let lastKey = 0;
+/** The harness's keystroke: `Panel` marks the moment it sets the query. */
+export function markKey(): void {
+  if (params !== null) lastKey = performance.now();
+}
+/** The last harness keystroke's time (0 before any). */
+export function keyMark(): number {
+  return lastKey;
+}
+
+/** One `search` line: the keystroke to the narrowed list painted, and its parts. */
+export function reportSearch(m: SearchMarks): void {
+  report("search", {
+    q: m.query,
+    matches: m.matches,
+    key_to_request_ms: m.t_request - m.t_key,
+    reply_ms: m.t_reply - m.t_request,
+    commit_ms: m.t_commit - m.t_reply,
+    paint_ms: m.t_paint - m.t_commit,
+    total_ms: m.t_paint - m.t_key,
+  });
+}
+
 function percentile(sorted: number[], p: number): number {
   if (sorted.length === 0) return 0;
   const i = Math.min(sorted.length - 1, Math.max(0, Math.ceil((p / 100) * sorted.length) - 1));
