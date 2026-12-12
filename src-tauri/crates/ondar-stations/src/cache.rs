@@ -18,12 +18,15 @@ use rusqlite::{Connection, OptionalExtension, params};
 
 use crate::model::{Country, CountryGroup, Station};
 
+/// How long a stored countries list is fresh, seconds: 7 days (`.claude/rules/stations.md`).
 pub const TTL_COUNTRIES: i64 = 7 * 24 * 3600;
+/// How long a stored station list is fresh, seconds: 24 h; an expired one is still served.
 pub const TTL_STATIONS: i64 = 24 * 3600;
 
 /// Unix seconds. Injected so the TTL tests use a fake clock, never `sleep`.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
 
+/// The wall clock as a [`Clock`]: Unix seconds now, 0 before the epoch.
 pub fn system_clock() -> Clock {
     Arc::new(|| {
         std::time::SystemTime::now()
@@ -33,10 +36,13 @@ pub fn system_clock() -> Clock {
     })
 }
 
+/// Why a cache read or write failed.
 #[derive(Debug, thiserror::Error)]
 pub enum CacheError {
+    /// SQLite refused the statement or the database.
     #[error("sqlite: {0}")]
     Sqlite(#[from] rusqlite::Error),
+    /// A stored row's JSON did not parse back into a [`Station`].
     #[error("stored station is not valid JSON: {0}")]
     Json(#[from] serde_json::Error),
 }
@@ -44,9 +50,13 @@ pub enum CacheError {
 /// A stored list with its age. `expired` is the cache's one judgement: `age_secs >= ttl`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stored<T> {
+    /// The stored list.
     pub items: T,
+    /// When it was fetched, Unix seconds.
     pub fetched_at: i64,
+    /// Its age now, seconds (0 if the clock went back).
     pub age_secs: u64,
+    /// Whether its age has reached the TTL; an expired list is served and refreshed behind.
     pub expired: bool,
 }
 
@@ -63,6 +73,8 @@ impl<T> Stored<T> {
     }
 }
 
+/// The SQLite cache and store: the countries list, each country's ranked station list, the
+/// favourites and the recents, behind one connection; owned by the service's DB thread.
 pub struct Cache {
     conn: Connection,
     clock: Clock,
@@ -136,6 +148,7 @@ impl Cache {
         Ok(Cache { conn, clock })
     }
 
+    /// The database's `user_version`: the number of migrations applied.
     pub fn schema_version(&self) -> Result<u32, CacheError> {
         Ok(self
             .conn
@@ -302,6 +315,9 @@ impl Cache {
         Ok(None)
     }
 
+    /// Stations stored under any country whose name holds `query` (SQL `LIKE`, case-blind for
+    /// ASCII only), the most voted first, at most `limit`: what `search_stations` answers when
+    /// the server's search fails.
     pub fn search_local(&self, query: &str, limit: usize) -> Result<Vec<Station>, CacheError> {
         let like = format!("%{}%", like_escape(query.trim()));
         let mut stmt = self.conn.prepare(

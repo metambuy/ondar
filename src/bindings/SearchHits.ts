@@ -4,4 +4,12 @@
  * The search within one country (M5a): the uuids of the stored list's rows whose folded name
  * holds the folded query, in the list's rank order, every match, and their count.
  */
-export type SearchHits = { uuids: Array<string>, total: number, };
+export type SearchHits = { 
+/**
+ * The matching stations' uuids, in the stored list's rank order.
+ */
+uuids: Array<string>, 
+/**
+ * How many matched (every match is in `uuids`).
+ */
+total: number, };

@@ -54,6 +54,7 @@ pub const SEARCH_LIMIT: u32 = 50;
 /// Per-request totals sized from the byte count (F4): countries and search are ≤ 240 KB;
 /// a station list is up to 9.5 MB (US), which a 0.5 Mbit/s line delivers in 152 s.
 pub const TOTAL_SMALL: Duration = Duration::from_secs(30);
+/// The total for one station-list request (the 9.5 MB case above).
 pub const TOTAL_LIST: Duration = Duration::from_secs(180);
 /// A click (`/json/url/{uuid}`, M3b commit 5, review F4): a vote nobody reads must not hold
 /// the runtime's attention for the list class's 30 s while a list fetch waits. 10 s is ten
@@ -62,50 +63,66 @@ pub const TOTAL_CLICK: Duration = Duration::from_secs(10);
 /// No bytes for this long → the request fails (F4: bound the stall, not just the total).
 /// The slowest first byte measured was 971 ms.
 pub const READ_TIMEOUT: Duration = Duration::from_secs(15);
+/// The TCP and TLS connect's bound, inside which the system resolver's lookup also runs.
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// Attempts per fetch, same host (there is one), with `BACKOFF` between them.
 pub const ATTEMPTS: u32 = 3;
+/// The waits before attempts 2 and 3.
 pub const BACKOFF: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(2)];
 /// Wall-clock budget for the whole retry sequence (F5): attempts × `TOTAL_LIST` may not add
 /// up to ~9 minutes while a usable cached list waits.
 pub const RETRY_BUDGET: Duration = Duration::from_secs(200);
 
+/// A boxed, sendable future: what the [`Transport`], [`HostSource`] and [`Timing`] traits return.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// A response as the client sees it: status and body, redirects already followed.
 #[derive(Debug, Clone)]
 pub struct Response {
+    /// The HTTP status.
     pub status: u16,
+    /// The whole body.
     pub body: Vec<u8>,
 }
 
 /// HTTP GET, bounded by `total`. Implemented by reqwest and by the tests' fake.
 pub trait Transport: Send + Sync {
+    /// GET `url`, the whole exchange bounded by `total`; an error is the transport's text.
     fn get(&self, url: String, total: Duration) -> BoxFuture<'_, Result<Response, String>>;
 }
 
 /// The hosts to try, re-resolved between attempts 1 and 2. Implemented by [`crate::discover`] and by
 /// the tests' fake (which records how often it was asked).
 pub trait HostSource: Send + Sync {
+    /// The API hosts to try, in order.
     fn hosts(&self) -> BoxFuture<'_, Vec<String>>;
 }
 
 /// Monotonic time and sleeping, so the retry budget is testable without waiting.
 pub trait Timing: Send + Sync {
+    /// Now, on a monotonic clock.
     fn now(&self) -> Instant;
+    /// Wait `d`.
     fn sleep(&self, d: Duration) -> BoxFuture<'_, ()>;
 }
 
+/// Why a request to radio-browser failed, after the retries it is allowed.
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum ClientError {
     /// The server answered with a status that is not retried (a 4xx other than 429).
     #[error("radio-browser answered {status}")]
-    Http { status: u16 },
+    Http {
+        /// The status answered.
+        status: u16,
+    },
     /// Every attempt failed, or the budget ran out first.
     #[error("radio-browser unreachable after {attempts} attempt(s) in {elapsed:?}: {last}")]
     Exhausted {
+        /// The last attempt's failure, as text.
         last: String,
+        /// The attempts made.
         attempts: u32,
+        /// The time spent on them.
         elapsed: Duration,
     },
     /// The click's one request got no answer — a transport error: connect, TLS, its own
@@ -118,10 +135,14 @@ pub enum ClientError {
     /// The list came back shorter than the country: rule 1, 2 or 3 of [`check_complete`].
     #[error("station list truncated: got {got} rows (expected {expected:?}) — {reason}")]
     Truncated {
+        /// The rows that came back.
         got: usize,
+        /// The country's published `station_count`, if known.
         expected: Option<u32>,
+        /// Which rule fired, in words.
         reason: &'static str,
     },
+    /// The body was not the JSON the endpoint answers.
     #[error("{0}")]
     Parse(String),
     /// `/json/countries` answered `200 []` (or nothing that survives normalisation). The
@@ -187,6 +208,7 @@ pub fn qenc(s: &str) -> String {
     out
 }
 
+/// The countries list's path, its station counts without the broken stations (`hidebroken`).
 pub fn countries_path() -> String {
     "/json/countries?hidebroken=true".to_string()
 }
@@ -205,6 +227,8 @@ pub fn click_path(uuid: &str) -> String {
     format!("/json/url/{}", qenc(uuid))
 }
 
+/// The search across countries' path (`search_stations`): by name, working stations only, the
+/// most voted first, `SEARCH_LIMIT` at most.
 pub fn search_path(query: &str) -> String {
     format!(
         "/json/stations/search?name={}&hidebroken=true&order=votes&reverse=true&limit={SEARCH_LIMIT}",
@@ -215,7 +239,9 @@ pub fn search_path(query: &str) -> String {
 /// What a click answered, for the log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClickAck {
+    /// The HTTP status.
     pub status: u16,
+    /// The body's first 200 characters, on one line.
     pub body_excerpt: String,
 }
 
@@ -227,6 +253,8 @@ fn excerpt(body: &[u8]) -> String {
     out
 }
 
+/// The radio-browser client: one host at a time from the [`HostSource`], same-host retries
+/// within the [`RETRY_BUDGET`], the truncation guard on every list.
 pub struct Client {
     transport: Arc<dyn Transport>,
     hosts: Arc<dyn HostSource>,
@@ -236,6 +264,7 @@ pub struct Client {
 }
 
 impl Client {
+    /// A client over its transport, its hosts and its clock.
     pub fn new(
         transport: Arc<dyn Transport>,
         hosts: Arc<dyn HostSource>,
@@ -402,6 +431,8 @@ impl ReqwestTransport {
         clippy::expect_used,
         reason = "static configuration; cannot fail at runtime (rust.md's recorded site)"
     )]
+    /// The app's transport: reqwest with `user_agent` (`Ondar/<version>`), the connect and read
+    /// timeouts above, and at most five redirects.
     pub fn new(user_agent: &str) -> ReqwestTransport {
         let client = reqwest::Client::builder()
             .user_agent(user_agent)
@@ -431,6 +462,7 @@ impl Transport for ReqwestTransport {
     }
 }
 
+/// The hosts discovered through the system resolver ([`crate::discover`]).
 pub struct LiveHosts;
 
 impl HostSource for LiveHosts {
@@ -439,6 +471,7 @@ impl HostSource for LiveHosts {
     }
 }
 
+/// The real clock and tokio's sleep.
 pub struct RealTiming;
 
 impl Timing for RealTiming {

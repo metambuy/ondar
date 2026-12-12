@@ -37,28 +37,40 @@ pub enum Event {
     /// A background refresh of this country's list ended. `Landed`: the stored list was
     /// replaced — re-request it. `Failed`: nothing changed; the expired list stays.
     StationsUpdated {
+        /// The country whose list was refreshed, upper case.
         country_code: String,
+        /// Whether the refresh landed or failed.
         outcome: RefreshOutcome,
     },
     /// The same for the countries list.
-    CountriesUpdated { outcome: RefreshOutcome },
+    CountriesUpdated {
+        /// Whether the refresh landed or failed.
+        outcome: RefreshOutcome,
+    },
     /// A play was recorded (`record_played` succeeded): the recents list changed. Carries
     /// nothing — the page re-requests `list_recents` if it is showing them (M3b commit 4).
     RecentsUpdated,
 }
 
+/// Where the service sends its [`Event`]s: the shell's emitter, the tests' log.
 pub type EventSink = Arc<dyn Fn(Event) + Send + Sync>;
 
+/// Why a call on the stations service failed.
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum ServiceError {
+    /// radio-browser could not be reached, or answered wrongly.
     #[error("{0}")]
     Client(ClientError),
+    /// The cache refused a read or a write.
     #[error("cache: {0}")]
     Cache(String),
+    /// The code is not two ASCII letters.
     #[error("invalid country code {0:?}")]
     InvalidCountry(String),
+    /// The search's query is blank.
     #[error("the query is blank")]
     InvalidQuery,
+    /// The service's thread has stopped (or the reply was dropped).
     #[error("the stations service is not running")]
     Closed,
     /// The cache could not be opened even after its file was moved aside, so the service never
@@ -133,9 +145,14 @@ impl StationsHandle {
         sender.send(build(tx)).map_err(|_| ServiceError::Closed)?;
         rx.await.unwrap_or(Err(ServiceError::Closed))
     }
+    /// The countries list: from the cache while fresh, else fetched; an expired one is served
+    /// at once and refreshed behind (`CountriesUpdated` says how it ended).
     pub async fn list_countries(&self) -> Result<ListedCountries, ServiceError> {
         self.ask(Msg::ListCountries).await
     }
+    /// One country's ranked station list, the whole of it: from the cache while fresh, else
+    /// fetched (coalesced per country); an expired one is served at once and refreshed behind
+    /// (`StationsUpdated` says how it ended).
     pub async fn list_stations(&self, cc: &str) -> Result<ListedStations, ServiceError> {
         let cc = cc.trim().to_ascii_uppercase();
         if cc.len() != 2 || !cc.bytes().all(|b| b.is_ascii_uppercase()) {
@@ -153,6 +170,8 @@ impl StationsHandle {
         }
         self.ask(|r| Msg::CachedStations(cc, r)).await
     }
+    /// The search across countries: radio-browser's search by name, the cache's stored lists
+    /// when the server cannot answer.
     pub async fn search_stations(&self, query: &str) -> Result<Vec<Station>, ServiceError> {
         self.ask(|r| Msg::Search(query.to_string(), r)).await
     }
@@ -171,16 +190,20 @@ impl StationsHandle {
         self.ask(|r| Msg::SearchCountry(cc, query.to_string(), r))
             .await
     }
+    /// The favourites, most recently added first.
     pub async fn list_favourites(&self) -> Result<Vec<Station>, ServiceError> {
         self.ask(Msg::ListFavourites).await
     }
+    /// Add a favourite (or refresh its stored snapshot).
     pub async fn add_favourite(&self, station: Station) -> Result<(), ServiceError> {
         self.ask(|r| Msg::AddFavourite(Box::new(station), r)).await
     }
+    /// Remove a favourite; whether there was one.
     pub async fn remove_favourite(&self, uuid: &str) -> Result<bool, ServiceError> {
         self.ask(|r| Msg::RemoveFavourite(uuid.to_string(), r))
             .await
     }
+    /// The recently played stations, the latest first.
     pub async fn list_recents(&self) -> Result<Vec<Station>, ServiceError> {
         self.ask(Msg::ListRecents).await
     }
@@ -208,6 +231,8 @@ pub fn looks_like_station_uuid(id: &str) -> bool {
         && id.bytes().filter(|&b| b == b'-').count() == 4
 }
 
+/// The stations service's constructors: it runs on its own DB thread and is reached through a
+/// [`StationsHandle`].
 pub struct StationsService;
 
 impl StationsService {

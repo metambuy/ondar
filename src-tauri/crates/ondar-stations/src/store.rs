@@ -10,6 +10,7 @@ use rusqlite::params;
 use crate::cache::{Cache, CacheError};
 use crate::model::Station;
 
+/// The recents kept: the oldest beyond this many is dropped when a play is recorded.
 pub const RECENTS_CAP: usize = 20;
 
 /// Favourites, most recently added first.
@@ -36,6 +37,7 @@ pub fn add_favourite(cache: &Cache, station: &Station) -> Result<(), CacheError>
     Ok(())
 }
 
+/// Remove a favourite by uuid; whether one was there.
 pub fn remove_favourite(cache: &Cache, uuid: &str) -> Result<bool, CacheError> {
     Ok(cache
         .conn()
@@ -43,6 +45,7 @@ pub fn remove_favourite(cache: &Cache, uuid: &str) -> Result<bool, CacheError> {
         > 0)
 }
 
+/// Whether a station is a favourite.
 pub fn is_favourite(cache: &Cache, uuid: &str) -> Result<bool, CacheError> {
     let n: i64 = cache.conn().query_row(
         "SELECT COUNT(*) FROM favourites WHERE uuid = ?1",

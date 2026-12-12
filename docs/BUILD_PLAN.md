@@ -331,7 +331,8 @@ France. **The cap and search are one decision** (D-cap, D-search).
       search still works.
 - [ ] Favourites: the star to the right of the country dropdown (0.1.1 ships it as a hypothesis;
       M5a keeps or moves it on the testers' word).
-- [ ] `missing_docs` flip: `ondar-stations`.
+- [x] `missing_docs` flip: `ondar-stations`. Done 2026-12-12 (M5a commit 9): 89 public items
+      documented, `#![deny(missing_docs)]` at the crate root.
 
 **The bars** (re-set 2026-12-11, Martín; each with its reason and what fails it):
 

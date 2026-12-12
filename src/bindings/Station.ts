@@ -4,7 +4,12 @@ import type { Codec } from "./Codec";
 /**
  * A station as the UI needs it, after [`crate::normalise::stations`].
  */
-export type Station = { uuid: string, 
+export type Station = { 
+/**
+ * radio-browser's `stationuuid`: the station's identity everywhere (favourites, recents,
+ * the map's dots, the search's hits).
+ */
+uuid: string, 
 /**
  * Trimmed.
  */
@@ -12,7 +17,23 @@ name: string,
 /**
  * `url_resolved` — the playable URL, redirects already followed by radio-browser's checker.
  */
-url: string, homepage: string, favicon: string, country_code: string, codec: Codec, 
+url: string, 
+/**
+ * The station's homepage as listed, possibly empty (the placeholder rule's broadcaster key).
+ */
+homepage: string, 
+/**
+ * The favicon's URL as listed, possibly empty; not fetched by Ondar.
+ */
+favicon: string, 
+/**
+ * The ISO 3166-1 code of the country the station is listed under, upper case.
+ */
+country_code: string, 
+/**
+ * The codec, normalised from `codec_raw`.
+ */
+codec: Codec, 
 /**
  * The `codec` string as served (`MP3`, `AAC+`, `AAC,H.264`, `UNKNOWN`, the empty string …).
  */
@@ -34,7 +55,15 @@ video: boolean,
  * `i64` in Rust; a JSON number on the wire and a `number` in TypeScript — the counts
  * are far below 2^53 (the census maximum was 10 832 votes).
  */
-votes: number, click_count: number, click_trend: number, 
+votes: number, 
+/**
+ * radio-browser's play count (its click counter).
+ */
+click_count: number, 
+/**
+ * radio-browser's recent change in clicks: the rank's last key.
+ */
+click_trend: number, 
 /**
  * `(lat, lng)`; `None` when either is null **or both are 0** (a known default, not a
  * position — none seen in the census, the rule is a guard).

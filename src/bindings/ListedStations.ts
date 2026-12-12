@@ -5,4 +5,28 @@ import type { Station } from "./Station";
 /**
  * One country's station list with its provenance.
  */
-export type ListedStations = { country_code: string, items: Array<Station>, fetched_at: number, age_secs: number, source: CacheSource, refreshing: boolean, };
+export type ListedStations = { 
+/**
+ * The country the list is for, upper case: the page's wrong-source guard keys on it.
+ */
+country_code: string, 
+/**
+ * The ranked rows, the whole list (no cap since M5a).
+ */
+items: Array<Station>, 
+/**
+ * Unix seconds when the network answered.
+ */
+fetched_at: number, 
+/**
+ * The list's age, seconds.
+ */
+age_secs: number, 
+/**
+ * Whether it was fetched for this request or served from the cache.
+ */
+source: CacheSource, 
+/**
+ * A background refresh is in flight; a `stations:updated` event follows when it ends.
+ */
+refreshing: boolean, };

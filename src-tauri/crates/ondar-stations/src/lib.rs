@@ -8,6 +8,9 @@
 //! without an explicit `limit`; `hidebroken=true` *is* the `lastcheckok == 1` filter; a zero
 //! bitrate is "unknown", not "broken" (kept, sorted last); no per-country cap since M5a (it was
 //! 750 from M3 to 0.1.4).
+// Every public item says what it is for (M5a commit 9; the M5 rule, BUILD_PLAN: each crate
+// flips when a phase touches it).
+#![deny(missing_docs)]
 // Tests assert by panicking and print what they measured; the lib build still checks every
 // non-test line against the workspace table (src-tauri/Cargo.toml).
 #![cfg_attr(

@@ -28,8 +28,11 @@ pub struct Country {
 #[ts(export)]
 #[serde(rename_all = "snake_case")]
 pub enum CountryGroup {
+    /// Sovereign states, and territories of 500 000 people or more: first, unheaded.
     Main,
+    /// Sovereign states under 200 000 people: "Small states".
     Small,
+    /// The other territories: "Territories".
     Territory,
 }
 
@@ -53,11 +56,15 @@ pub enum RefreshOutcome {
 #[ts(export)]
 #[serde(rename_all = "snake_case")]
 pub enum Codec {
+    /// `MP3`.
     Mp3,
+    /// `AAC`.
     Aac,
     /// `AAC+` (HE-AAC).
     AacPlus,
+    /// `OGG`.
     Ogg,
+    /// `FLAC`.
     Flac,
     /// `UNKNOWN`, empty, or anything not listed above.
     Unknown,
@@ -67,14 +74,20 @@ pub enum Codec {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct Station {
+    /// radio-browser's `stationuuid`: the station's identity everywhere (favourites, recents,
+    /// the map's dots, the search's hits).
     pub uuid: String,
     /// Trimmed.
     pub name: String,
     /// `url_resolved` — the playable URL, redirects already followed by radio-browser's checker.
     pub url: String,
+    /// The station's homepage as listed, possibly empty (the placeholder rule's broadcaster key).
     pub homepage: String,
+    /// The favicon's URL as listed, possibly empty; not fetched by Ondar.
     pub favicon: String,
+    /// The ISO 3166-1 code of the country the station is listed under, upper case.
     pub country_code: String,
+    /// The codec, normalised from `codec_raw`.
     pub codec: Codec,
     /// The `codec` string as served (`MP3`, `AAC+`, `AAC,H.264`, `UNKNOWN`, the empty string …).
     pub codec_raw: String,
@@ -89,8 +102,10 @@ pub struct Station {
     /// are far below 2^53 (the census maximum was 10 832 votes).
     #[ts(type = "number")]
     pub votes: i64,
+    /// radio-browser's play count (its click counter).
     #[ts(type = "number")]
     pub click_count: i64,
+    /// radio-browser's recent change in clicks: the rank's last key.
     #[ts(type = "number")]
     pub click_trend: i64,
     /// `(lat, lng)`; `None` when either is null **or both are 0** (a known default, not a
@@ -125,12 +140,15 @@ pub enum CacheSource {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ListedCountries {
+    /// The countries, sorted and grouped as the select shows them.
     pub items: Vec<Country>,
     /// Unix seconds when the network answered.
     #[ts(type = "number")]
     pub fetched_at: i64,
+    /// The list's age, seconds.
     #[ts(type = "number")]
     pub age_secs: u64,
+    /// Whether it was fetched for this request or served from the cache.
     pub source: CacheSource,
     /// A background refresh is in flight for this list (stale-while-revalidate); a
     /// `stations:updated` event follows when it lands.
@@ -142,7 +160,9 @@ pub struct ListedCountries {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct SearchHits {
+    /// The matching stations' uuids, in the stored list's rank order.
     pub uuids: Vec<String>,
+    /// How many matched (every match is in `uuids`).
     pub total: u32,
 }
 
@@ -150,12 +170,18 @@ pub struct SearchHits {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]
 pub struct ListedStations {
+    /// The country the list is for, upper case: the page's wrong-source guard keys on it.
     pub country_code: String,
+    /// The ranked rows, the whole list (no cap since M5a).
     pub items: Vec<Station>,
+    /// Unix seconds when the network answered.
     #[ts(type = "number")]
     pub fetched_at: i64,
+    /// The list's age, seconds.
     #[ts(type = "number")]
     pub age_secs: u64,
+    /// Whether it was fetched for this request or served from the cache.
     pub source: CacheSource,
+    /// A background refresh is in flight; a `stations:updated` event follows when it ends.
     pub refreshing: bool,
 }
