@@ -1,7 +1,7 @@
 // The transport row (M3b commit 4; the M1 bench's controls folded in at M2c, the presets
-// retired here): play or pause, stop, the favourite toggle, the volume. Renders state and
-// sends commands; holds no logic. Rust is the source of playback state (`playback:state`);
-// whether the playing station is a favourite comes from `Panel`, which asks Rust.
+// retired here): play or pause, stop, the volume. Renders state and sends commands; holds no
+// logic. Rust is the source of playback state (`playback:state`). The favourite star moved to
+// Now Playing (M5a commit 8).
 //
 // Not carried over from the bench, deliberately: the custom-URL field, the on-page event log
 // (Rust's log has every event) and the EQ sliders (EQ UI is M5; the engine claim is held by
@@ -15,11 +15,9 @@ import { describeError } from "./provenance";
 type Props = {
   /** The station playing, as Rust holds it (`Panel`'s `playing`); Play replays it. */
   station: Station | null;
-  isFavourite: boolean;
-  onToggleFavourite: () => void;
 };
 
-export default function Transport({ station, isFavourite, onToggleFavourite }: Props) {
+export default function Transport({ station }: Props) {
   const [state, setState] = useState<PlaybackState>({ kind: "idle" });
   const [volume, setVolume] = useState(1);
   const [lastError, setLastError] = useState<string | null>(null);
@@ -72,15 +70,6 @@ export default function Transport({ station, isFavourite, onToggleFavourite }: P
         )}
         <button type="button" onClick={() => audio.stop()} disabled={!active}>
           Stop
-        </button>
-        <button
-          type="button"
-          aria-pressed={isFavourite}
-          aria-label={isFavourite ? "Remove from favourites" : "Add to favourites"}
-          disabled={station === null}
-          onClick={onToggleFavourite}
-        >
-          {isFavourite ? "★" : "☆"}
         </button>
         <label className={`${styles.field} ${styles.grow}`}>
           Volume

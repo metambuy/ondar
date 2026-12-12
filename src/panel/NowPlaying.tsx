@@ -5,6 +5,10 @@
 // (`playback:station`, mirrored by `Panel`, M5e1), never a parallel model of what is audible:
 // Rust says whether anything is playing, this only names it.
 //
+// The favourite star (M5a commit 8, Martín 2026-11-27): right of the name, an outline when the
+// station is not a favourite, filled amber when it is; whether it is one is `Panel`'s (it asks
+// Rust), and a press is reported to `Panel`. Disabled with no station. It left the transport row.
+//
 // The title line is reserved at body height while no title has arrived (decision 5, F4): a
 // title arriving mid-stream must not move the blocks below it, at the cost of 16 pt of the list
 // band. ` ` keeps the line a line.
@@ -55,7 +59,16 @@ function metaText(station: Station | null, info: StreamInfo | null, state: Playb
   return parts.join(" · ");
 }
 
-export default function NowPlaying({ station }: { station: Station | null }) {
+type Props = {
+  /** The station playing, as Rust holds it (`Panel`'s `playing`). */
+  station: Station | null;
+  /** Whether the playing station is a favourite (`Panel` asks Rust). */
+  isFavourite: boolean;
+  /** The star was pressed. */
+  onToggleFavourite: () => void;
+};
+
+export default function NowPlaying({ station, isFavourite, onToggleFavourite }: Props) {
   const [state, setState] = useState<PlaybackState>({ kind: "idle" });
   const [info, setInfo] = useState<StreamInfo | null>(null);
   const [title, setTitle] = useState<string | null>(null);
@@ -84,9 +97,22 @@ export default function NowPlaying({ station }: { station: Station | null }) {
 
   return (
     <section aria-label="Now Playing" className={styles.stack} data-measure="now_playing">
-      <p className={`${styles.heading} ${styles.nowrapClamp}`} data-measure="now_playing_name">
-        {name}
-      </p>
+      <div className={styles.nameRow}>
+        <p className={`${styles.heading} ${styles.nowrapClamp} ${styles.grow}`} data-measure="now_playing_name">
+          {name}
+        </p>
+        <button
+          type="button"
+          className={isFavourite ? `${styles.star} ${styles.starFilled}` : styles.star}
+          aria-pressed={isFavourite}
+          aria-label={isFavourite ? "Remove from favourites" : "Add to favourites"}
+          title={isFavourite ? "Remove from favourites" : "Add to favourites"}
+          disabled={station === null}
+          onClick={onToggleFavourite}
+        >
+          {isFavourite ? "★" : "☆"}
+        </button>
+      </div>
       <p className={`${styles.line} ${styles.nowrapClamp}`} data-measure="now_playing_title">
         {title ?? " "}
       </p>

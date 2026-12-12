@@ -518,7 +518,7 @@ function StationList({
           {shown && (shown.items.length === 0 || (narrow !== null && items.length === 0)) && (
             <li className={styles.muted}>
               {source.kind !== "country"
-                ? "No favourites or recents yet — ☆ on the transport adds the playing station."
+                ? "No favourites or recents yet — ☆ in Now Playing adds the playing station."
                 : hitSet !== null && filterSet === null && shown.items.length > 0
                   ? `No stations match "${q}" in ${countryName}.`
                   : `No stations for ${source.cc} after filtering.`}

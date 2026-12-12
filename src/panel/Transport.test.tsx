@@ -74,7 +74,7 @@ describe("Transport", () => {
   // `reconnecting` falls through to the Play branch (the code before this test), or if Stop —
   // the one thing a person may want during a reconnect — is not offered.
   it("offers no Play while reconnecting — Pause disabled and Stop enabled, as during connecting", async () => {
-    render(<Transport station={fip} isFavourite={false} onToggleFavourite={() => {}} />);
+    render(<Transport station={fip} />);
     await act(async () => {});
     expect(button("Play").disabled).toBe(false);
     await emitState({ kind: "reconnecting", attempt: 1 });
@@ -93,7 +93,7 @@ describe("Transport", () => {
   // code before it).
   it("renders a rejected play as `code: message`, as the country control and the list do", async () => {
     mock.rejectPlay({ code: "invalid_argument", message: "url is empty" });
-    render(<Transport station={fip} isFavourite={false} onToggleFavourite={() => {}} />);
+    render(<Transport station={fip} />);
     await act(async () => {});
     fireEvent.click(button("Play"));
     await act(async () => {});

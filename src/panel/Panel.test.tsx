@@ -476,7 +476,7 @@ describe("Panel mirrors Rust's station", () => {
   });
 
   // (ii) A `playback:station` event with no click (a media key's play) names the station in
-  //     Now Playing and in the transport's ★ (ORBITAL is a favourite). Fails with no listener
+  //     Now Playing and in its ★ (ORBITAL is a favourite). Fails with no listener
   //     (`e2c1813`).
   it("(ii) a playback:station event alone names the station", async () => {
     await withPT();
@@ -484,6 +484,17 @@ describe("Panel mirrors Rust's station", () => {
     expect(nowPlayingName()).toBe("ORBITAL");
     expect(favourite().disabled).toBe(false);
     expect(favourite().getAttribute("aria-pressed")).toBe("true");
+  });
+
+  // (v) M5a commit 8: the star is Now Playing's, not the transport's: one favourite toggle on the
+  //     page, inside the Now Playing section. Fails before the commit (the star in Transport).
+  it("(v) the favourite star is in Now Playing, and only there", async () => {
+    stationReply = orbital;
+    await withPT();
+    const stars = screen.getAllByRole("button", { name: /favourites$/ });
+    expect(stars).toHaveLength(1);
+    expect(screen.getByRole("region", { name: "Now Playing" }).contains(stars[0])).toBe(true);
+    expect(screen.getByRole("region", { name: "Transport" }).contains(stars[0])).toBe(false);
   });
 
   // (iii) The getter on mount names it: an event emitted before the listener existed is lost,

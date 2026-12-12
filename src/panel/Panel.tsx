@@ -109,7 +109,7 @@ export default function Panel() {
   // and the `get_station` mount read, never set by a click — a media key can play a station with
   // the popover closed. Whether anything is audible is Rust's too (`playback:state`).
   const [playing, setPlaying] = useState<Station | null>(null);
-  // The favourites' uuids, from Rust, so the transport's ★ shows the playing station's state;
+  // The favourites' uuids, from Rust, so Now Playing's ★ shows the playing station's state;
   // re-read on every show and after every toggle. `storeGeneration` tells the list.
   const [favourites, setFavourites] = useState<Set<string>>(new Set());
   const [storeGeneration, setStoreGeneration] = useState(0);
@@ -303,12 +303,12 @@ export default function Panel() {
   return (
     <main className={styles.panel} data-measure="panel">
       <div className={styles.body} hidden={view === "about"}>
-        <NowPlaying station={playing} />
-        <Transport
+        <NowPlaying
           station={playing}
           isFavourite={playing !== null && favourites.has(playing.uuid)}
           onToggleFavourite={toggleFavourite}
         />
+        <Transport station={playing} />
         <CountryControl
           country={country}
           onSelect={(cc) => {

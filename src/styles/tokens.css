@@ -121,6 +121,13 @@
      colour, the size of the ★ glyph beside it at the body font. DECISION, not a measurement. */
   --icon-size: 12px;
   --icon-stroke: 1.5px;
+  /* The favourite star in Now Playing (M5a commit 8, Martín 2026-11-30, decision 3): the glyph at
+     20/24, an outline in the secondary label tone, filled amber when the station is a favourite.
+     DECISION, not a measurement: #C8860A as mocked, 3.06:1 on white and 2.73:1 on #F2F2F2 (the
+     chat's reading); #B07408 is the fallback if by-hand check 5 reads it badly on the material. */
+  --text-star: 400 20px/24px var(--font-system);
+  --star-outline: var(--color-label-secondary);
+  --star-fill: #C8860A;
 }
 
 /* The system accent keyword where WebKit has it (16.4+); the literal above otherwise. A custom
@@ -142,6 +149,8 @@
     --color-label-secondary: rgb(255 255 255 / 0.549);
     --color-label-tertiary: rgb(255 255 255 / 0.247);
     --color-label-quaternary: rgb(255 255 255 / 0.098);
+    /* The star's fill in Dark (M5a commit 8, decision 3): the lighter amber the mock gave. */
+    --star-fill: #F3C77A;
     --color-separator: rgb(255 255 255 / 0.098);
     --color-accent: rgb(0 122 255);
 
