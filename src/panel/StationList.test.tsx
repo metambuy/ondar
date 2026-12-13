@@ -568,4 +568,54 @@ describe("StationList", () => {
     await resolve(requests()[1], listed("FR", ["FIP"]));
     expect(listFailed).toBe(false);
   });
+
+  // ---- 0.1.5 Part 0: the search shows the result it holds (review F1, F2, 2026-12-13) ----
+
+  // S6. While a query's reply is held, the last result for this list stays shown and the page
+  //     names that result's own query: "zz" matched nothing, "z" is typed and still out, so the
+  //     empty line says "zz", never "z" (a "z" that matched nothing was never answered). Fails
+  //     if the empty line reads the typed query (`q`) instead of the result's (`hits.query`).
+  it("S6. a held reply: the empty line names the query whose result is shown", async () => {
+    const view = render(list(country("PT")));
+    await resolve(requests()[0], listed("PT", ["Radar", "RFM"]));
+    view.rerender(list(country("PT"), 0, 0, null, null, "zz"));
+    await resolve(requests()[1], hits([]));
+    expect(screen.getByText('No stations match "zz" in Portugal.')).toBeTruthy();
+    view.rerender(list(country("PT"), 0, 0, null, null, "z"));
+    expect(whats()).toEqual(["cc:PT", "search:PT:zz", "search:PT:z"]);
+    expect(screen.getByText('No stations match "zz" in Portugal.')).toBeTruthy();
+    expect(screen.queryByText('No stations match "z" in Portugal.')).toBeNull();
+  });
+
+  // S7. A `landed` reload while searching: the result was for the old list, so it narrows
+  //     nothing on the new one; the new list shows whole until its own search answers, then
+  //     narrows to that. Fails if a result for an older list (`hits.gen`) narrows the new list
+  //     (the old code showed ["A"], the old hits over the new rows, with "1 of 4").
+  it("S7. a landed reload while searching shows the new list whole until its reply lands", async () => {
+    render(list(country("PT"), 0, 0, null, null, "a"));
+    await resolve(requests()[0], listed("PT", ["A", "B", "C"]));
+    await resolve(requests()[1], hits(["PT-A"]));
+    expect(rowNames()).toEqual(["A"]);
+    await emit({ country_code: "PT", outcome: "landed" });
+    await resolve(requests()[2], listed("PT", ["A", "B", "C", "D"]));
+    expect(whats()).toEqual(["cc:PT", "search:PT:a", "cc:PT", "search:PT:a"]);
+    expect(rowNames()).toEqual(["A", "B", "C", "D"]);
+    expect(line()).toBe("4 stations in Portugal · cached 60 min ago");
+    await resolve(requests()[3], hits(["PT-A", "PT-D"]));
+    expect(rowNames()).toEqual(["A", "D"]);
+    expect(line()).toBe("2 of 4 stations in Portugal");
+  });
+
+  // S8. A failed search is said, not shown as no match: no rows, and the line in the list reads
+  //     `Could not search: <the error>`. Fails if the rejection is rendered as an empty result
+  //     ("No stations match …"), or if the error's text is dropped.
+  it("S8. a failed search says so; never 'No stations match'", async () => {
+    const view = render(list(country("FR")));
+    await resolve(requests()[0], listed("FR", ["FIP", "France Inter", "Radio Nova"]));
+    view.rerender(list(country("FR"), 0, 0, null, null, "fi"));
+    await reject(requests()[1], { code: "cache", message: "database is locked" });
+    expect(rowNames()).toEqual([]);
+    expect(screen.getByText("Could not search: cache: database is locked")).toBeTruthy();
+    expect(screen.queryByText(/No stations match/)).toBeNull();
+  });
 });

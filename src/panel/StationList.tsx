@@ -38,7 +38,11 @@
 // (the wrong-source guard keyed on all three), and a stale one sends the latest query instead: the
 // latest wins, no timer. A blank query asks nothing. A list that lands again (a show, a refresh)
 // is searched again, since its rows changed. One narrowing at a time: `Panel` never sets the dot
-// filter and the query together.
+// filter and the query together. **The result shown is the one held** (0.1.5, review F1/F2,
+// 2026-12-13): while a newer query is out, the last result for this list stays shown, and the
+// page names that result's query, not the one typed; a result for an older list (`gen`) narrows
+// nothing, so a reload shows whole until its own reply lands; a failed search says
+// `Could not search: <error>`, never "No stations match".
 //
 // **The count line** counts the kept rows and names the country: `2 808 stations in France ·
 // cached 2 h ago`; searching, `4 of 2 808 stations in France`; `· could not refresh` after a
@@ -95,8 +99,9 @@ type Shown = {
   gen: number;
 };
 
-/** A search's answer, for the country, query and list it was asked for. */
-type Hits = { key: string; query: string; gen: number; uuids: Set<string> };
+/** A search's answer, for the country, query and list it was asked for; `error` when the search
+ * failed (no rows, and the list says so instead of "No stations match"). */
+type Hits = { key: string; query: string; gen: number; uuids: Set<string>; error: string | null };
 
 /** `7169` → `7 169`, the thousands grouped with a no-break space so a count never wraps. */
 export function grouped(n: number): string {
@@ -341,12 +346,12 @@ function StationList({
         inFlight.current = false;
         if (!current(wanted.current)) return sendSearch();
         if (measureMode() === "perf") searchMarks.current.t_reply = performance.now();
-        setHits({ key: w.key, query: w.query, gen: w.gen, uuids: new Set(h.uuids) });
+        setHits({ key: w.key, query: w.query, gen: w.gen, uuids: new Set(h.uuids), error: null });
       },
-      () => {
+      (e) => {
         inFlight.current = false;
         if (!current(wanted.current)) return sendSearch();
-        setHits({ key: w.key, query: w.query, gen: w.gen, uuids: new Set() });
+        setHits({ key: w.key, query: w.query, gen: w.gen, uuids: new Set(), error: describeError(e) });
       },
     );
   };
@@ -362,8 +367,10 @@ function StationList({
     // `sendSearch` reads refs only; `shown.gen` stands for the list, `key` for the source.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, q, shown?.gen]);
-  const searching = q !== "" && shown !== null;
-  const hitSet = searching && hits !== null && hits.key === key ? hits.uuids : null;
+  // The result held, if it is for this source and this list (a reload's rows are not narrowed by
+  // the old list's result); while a newer query is out, it stays shown under its own query.
+  const held = q !== "" && shown !== null && hits !== null && hits.key === key && hits.gen === shown.gen ? hits : null;
+  const hitSet = held === null ? null : held.uuids;
 
   const rows = perfRows();
   const filterSet = useMemo(() => (filter === null ? null : new Set(filter.uuids)), [filter]);
@@ -519,8 +526,10 @@ function StationList({
             <li className={styles.muted}>
               {source.kind !== "country"
                 ? "No favourites or recents yet — ☆ in Now Playing adds the playing station."
-                : hitSet !== null && filterSet === null && shown.items.length > 0
-                  ? `No stations match "${q}" in ${countryName}.`
+                : held !== null && filterSet === null && shown.items.length > 0
+                  ? held.error !== null
+                    ? `Could not search: ${held.error}`
+                    : `No stations match "${held.query}" in ${countryName}.`
                   : `No stations for ${source.cc} after filtering.`}
             </li>
           )}
