@@ -1,6 +1,6 @@
 # Ondar — project document
 
-*Last updated: 2026-12-13 ("M5a part 1" complete: commits 7 to 9, `9e5e84f`, the code review triaged, B3 after the fix, F3's wording; M5d dropped, the stack's Equalizer and Spectrum rows, the product shape's spectrum strip, the milestone list). Previously 2026-12-11 ("M5a part 1" after "Beta item 1 A: the output owner": the decisions of 2026-11-27, 11-30, 12-02 and 12-11, the fold, the buy-before-build rows (folding, virtualisation, the registrable domain), the bulk import of 2026-12-01, the placeholder rule and what it cuts, the gather near-linear, the bars as re-set and measured, `1483e01`; the stack's list-virtualisation row; the 20.7 % figure dated; the 750 cap lifted; rodio's `Drop for Player` re-read at 0.23.0; from the drift audit of 2026-12-07). Previously 2026-11-30 (the drift audit of 2026-11-30: fifteen fixes across ONDAR.md, CLAUDE.md, README.md, BUILD_PLAN, audio.md and rust.md; "Milestones" gains 0.1.4 and beta item 1 A; "Release steps", lesson 6; the API etiquette names `getaddrinfo`). Previously 2026-11-27, later ("Beta item 1 A: the output owner": "Release 0.1.4", 0.1.4 released and merged, spike 5, the 9b table, the first build's 403, the Audio Pro's faces named right; "Release steps", lessons 4 and 5). Previously 2026-11-27 ("Beta item 1 A: the output owner": F7, the F6 review's triage, 0.1.4 and the order after it; "Release steps", lesson 3). Previously 2026-11-23, latest ("Beta item 1 A: the output owner": F6, the code review of merge A and the generation invariant). Previously 2026-11-23 ("Beta item 1 A: the output owner": D5, the fresh wait is the jack's alone, after the AirPlay controls; the Audio Pro's two faces). Previously 2026-11-19 ("Beta item 1 A: the output owner" after "M5e1: media keys and Now Playing": F9, decisions D1–D4, the Step 0 of 2026-11-11/19, the owner's design, the stack row). Previously 2026-11-09 ("Release 0.1.3" after "M5e1: media keys and Now Playing": 0.1.3 released and merged, spike 5, the 9b table, G as read, G-a and G-b, RUSTSEC-2026-0459 and `fab9b9b`; two lessons for the release steps). Previously 2026-11-06 ("M5e1: media keys and Now Playing" after "0.1.2: decisions": decisions 1–7 and A1–A4, Part 0's sleep assertion and the output close, the buy-before-build row, the by-hand checks, G read from the unified log and G1–G3, the Xrun table). Previously 2026-11-03 ("Release 0.1.2" after "0.1.2: decisions": 0.1.2 released and merged, spike 5, test A on the dev and release builds, the known gap, the underrun instrument checked in the log file, the two OCR triages; the dSYM zip and its private Drive copy in "0.1.1: release symbols"). Previously 2026-10-30 (0.1.2 scoped and decided on branch `v0.1.2`: "0.1.2: decisions" after "Release 0.1.1", with the buy-before-build entries; the SRV verdict re-decided in "Buy before build"). Previously 2026-10-27, latest ("Release 0.1.1" after "0.1.1: release symbols": 0.1.1 released and merged, spike 5, the installed size explained (0.1.0's 10 880 KiB was a pre-release build; the shipped 0.1.0 was 11 960); the window-vibrancy 0.8.1 corners closed; F1 and F2 status; the dSYM path `ondar-<version>.dSYM`). Previously 2026-10-27 (0.1.1: 7d's stall count runs only while playing, in "0.1.1: F1's instruments"; the release build fixed and linted in CI, see "Repo tooling"; Error states logged at WARN and "0.1.1: release symbols", after "0.1.1: F1's instruments"). Previously 2026-10-26, latest (0.1.1 on branch `v0.1.1`: "0.1.1: F1's instruments" after "Release 0.1.0"; "B5 explained" in M4c Step 0; "The 750 cap explained" in M3a). Previously 2026-10-26, later (the Audio row's chain, the Log file row's filter, the advisory rule in "Repo tooling"; `1bc53ec` the lockfile answer). Previously 2026-10-26 (the drift audit of 2026-10-26: cargo deny's CI binary, the CI order, symbols cited for line numbers, the stack table's Shell row and a new Updater row, `window-vibrancy` dated, Product shape's pan/zoom bullet, 0.1.1 not started). Previously 2026-10-19 (M5 re-cut into five phases, 0.1.1 scoped — see "M5 re-cut (2026-10-19)"; the tray animate-vs-redesign item closed). Previously 2026-10-17/19 (the lints: pedantic at deny, the toolchain pinned, cargo deny in CI — see "Repo tooling"). Previously 2026-10-16, later (the buy-before-build rule and the audit's verdicts — see "Buy before build"). Previously 2026-10-16 (M6-lite merged to `main`, `cb6610f`; exit pending testers — see "Milestones"). Previously 2026-10-14, latest (M6-lite: **0.1.0 released**, tag `v0.1.0`, on CrabNebula Cloud — see "Release 0.1.0"). Previously 2026-10-14, later (tauri 2.12.3, the updater — see "Updater"). Previously 2026-10-14 (spike 1 accepted and the `.app` stapled, spike 2 complete; the log file plain and info-level — see "Signing and notarisation", "Log file").
+*Last updated: 2026-12-13, later ("Release 0.1.5" at the end of "M5a part 1": 0.1.5 released and merged, `m5a1-done`, spike 5, the 9b table; "Release steps", lesson 7; the milestone list). Previously 2026-12-13 ("M5a part 1" complete: commits 7 to 9, `9e5e84f`, the code review triaged, B3 after the fix, F3's wording; M5d dropped, the stack's Equalizer and Spectrum rows, the product shape's spectrum strip, the milestone list). Previously 2026-12-11 ("M5a part 1" after "Beta item 1 A: the output owner": the decisions of 2026-11-27, 11-30, 12-02 and 12-11, the fold, the buy-before-build rows (folding, virtualisation, the registrable domain), the bulk import of 2026-12-01, the placeholder rule and what it cuts, the gather near-linear, the bars as re-set and measured, `1483e01`; the stack's list-virtualisation row; the 20.7 % figure dated; the 750 cap lifted; rodio's `Drop for Player` re-read at 0.23.0; from the drift audit of 2026-12-07). Previously 2026-11-30 (the drift audit of 2026-11-30: fifteen fixes across ONDAR.md, CLAUDE.md, README.md, BUILD_PLAN, audio.md and rust.md; "Milestones" gains 0.1.4 and beta item 1 A; "Release steps", lesson 6; the API etiquette names `getaddrinfo`). Previously 2026-11-27, later ("Beta item 1 A: the output owner": "Release 0.1.4", 0.1.4 released and merged, spike 5, the 9b table, the first build's 403, the Audio Pro's faces named right; "Release steps", lessons 4 and 5). Previously 2026-11-27 ("Beta item 1 A: the output owner": F7, the F6 review's triage, 0.1.4 and the order after it; "Release steps", lesson 3). Previously 2026-11-23, latest ("Beta item 1 A: the output owner": F6, the code review of merge A and the generation invariant). Previously 2026-11-23 ("Beta item 1 A: the output owner": D5, the fresh wait is the jack's alone, after the AirPlay controls; the Audio Pro's two faces). Previously 2026-11-19 ("Beta item 1 A: the output owner" after "M5e1: media keys and Now Playing": F9, decisions D1–D4, the Step 0 of 2026-11-11/19, the owner's design, the stack row). Previously 2026-11-09 ("Release 0.1.3" after "M5e1: media keys and Now Playing": 0.1.3 released and merged, spike 5, the 9b table, G as read, G-a and G-b, RUSTSEC-2026-0459 and `fab9b9b`; two lessons for the release steps). Previously 2026-11-06 ("M5e1: media keys and Now Playing" after "0.1.2: decisions": decisions 1–7 and A1–A4, Part 0's sleep assertion and the output close, the buy-before-build row, the by-hand checks, G read from the unified log and G1–G3, the Xrun table). Previously 2026-11-03 ("Release 0.1.2" after "0.1.2: decisions": 0.1.2 released and merged, spike 5, test A on the dev and release builds, the known gap, the underrun instrument checked in the log file, the two OCR triages; the dSYM zip and its private Drive copy in "0.1.1: release symbols"). Previously 2026-10-30 (0.1.2 scoped and decided on branch `v0.1.2`: "0.1.2: decisions" after "Release 0.1.1", with the buy-before-build entries; the SRV verdict re-decided in "Buy before build"). Previously 2026-10-27, latest ("Release 0.1.1" after "0.1.1: release symbols": 0.1.1 released and merged, spike 5, the installed size explained (0.1.0's 10 880 KiB was a pre-release build; the shipped 0.1.0 was 11 960); the window-vibrancy 0.8.1 corners closed; F1 and F2 status; the dSYM path `ondar-<version>.dSYM`). Previously 2026-10-27 (0.1.1: 7d's stall count runs only while playing, in "0.1.1: F1's instruments"; the release build fixed and linted in CI, see "Repo tooling"; Error states logged at WARN and "0.1.1: release symbols", after "0.1.1: F1's instruments"). Previously 2026-10-26, latest (0.1.1 on branch `v0.1.1`: "0.1.1: F1's instruments" after "Release 0.1.0"; "B5 explained" in M4c Step 0; "The 750 cap explained" in M3a). Previously 2026-10-26, later (the Audio row's chain, the Log file row's filter, the advisory rule in "Repo tooling"; `1bc53ec` the lockfile answer). Previously 2026-10-26 (the drift audit of 2026-10-26: cargo deny's CI binary, the CI order, symbols cited for line numbers, the stack table's Shell row and a new Updater row, `window-vibrancy` dated, Product shape's pan/zoom bullet, 0.1.1 not started). Previously 2026-10-19 (M5 re-cut into five phases, 0.1.1 scoped — see "M5 re-cut (2026-10-19)"; the tray animate-vs-redesign item closed). Previously 2026-10-17/19 (the lints: pedantic at deny, the toolchain pinned, cargo deny in CI — see "Repo tooling"). Previously 2026-10-16, later (the buy-before-build rule and the audit's verdicts — see "Buy before build"). Previously 2026-10-16 (M6-lite merged to `main`, `cb6610f`; exit pending testers — see "Milestones"). Previously 2026-10-14, latest (M6-lite: **0.1.0 released**, tag `v0.1.0`, on CrabNebula Cloud — see "Release 0.1.0"). Previously 2026-10-14, later (tauri 2.12.3, the updater — see "Updater"). Previously 2026-10-14 (spike 1 accepted and the `.app` stapled, spike 2 complete; the log file plain and info-level — see "Signing and notarisation", "Log file").
 Previously 2026-10-13 (M6-lite Step 0: signing recorded, notarisation submitted and pending Apple, the release log path observed — see "M6-lite before M5", "Signing and notarisation").
 Previously 2026-10-12, latest (the plan change: M6-lite before M5 — see "M6-lite before M5"; Product shape's dot click and the six-rung ladder; instrument instance twenty).
 Previously 2026-10-12, later (M4c merged `d431568`, `m4c-done`; M4 complete). Previously 2026-10-12 (M4c built and measured: the decisions as built, the acceptance figures,
@@ -2164,6 +2164,9 @@ needed 0.1.2 still installed).
 6. **The "diff empty" sentence names the merge commit, never `main`** (drift audit, 2026-11-30):
    `git diff v0.1.4 cdf4d34`, not `git diff v0.1.4 main`. `main` moves at the next docs commit
    and the claim stops being true as written; 0.1.3's and 0.1.4's sentences were corrected.
+7. **`cn` reads its API key from the same env file as the notary** (0.1.5, 2026-12-13): every `cn`
+   call sources `~/.config/ondar/notary.env` inside its own command, as the build does. 0.1.5's first
+   `cn release draft` ran without it and failed with `missing API key`, creating nothing.
 
 ### Beta item 1 A: the output owner (2026-11-11 to 2026-11-19)
 
@@ -2434,7 +2437,7 @@ probed), the plan `m5a-plan.md`, the day reports `last-report-2026-12-02.md` (se
 `last-report-2026-12-13.md`, the code review `m5a-code-review-2026-12-13.md`, raw records in
 `m5a-part1/` and `v0.1.5/`.
 
-**Complete 2026-12-13; ships as 0.1.5.** The commits, each pushed alone, CI success: `247c528` the
+**Complete 2026-12-13; released as 0.1.5 and merged to `main` the same day (`11b5bb8`, tag `m5a1-done`; "Release 0.1.5", below).** The commits, each pushed alone, CI success: `247c528` the
 fold, `080f781` the perf harness, `8238944` the virtualised list, `c8d2cbf` the dots thinned per
 view (rule 2), `a3faf9d` the cap lifted, `1483e01` the lockfile (below), `de0fead`
 `search_country`, `4a512ec` placeholder points are no coordinates, `90ea5b8` the gather
@@ -2592,6 +2595,72 @@ trap, a crash in the map):
 - **F3, the dots rule as it stands:** a zoom step in brings more dots, but dots whose centres lie
   closer than r1 + r2 at the 1.5 km/pt floor stay hidden at every zoom; their stations are in the
   list. Decided in M5c.
+
+**Release 0.1.5 (2026-12-13).** Tag `v0.1.5` = `d80c7ad` (the bump, on `m5a`), built, checked and
+released 2026-12-13, merged to `main` with `--no-ff` the same day (`11b5bb8`, tag `m5a1-done`);
+`git diff v0.1.5 11b5bb8` empty. Records: `_handover/v0.1.5/{agreement-check.log, build.log,
+dmg-notarize.log, checks.out, checks-9b.txt, audio-tree-diff.txt, psl-size.txt, cn-release.log,
+cn-release-attempt-1-no-key.log, feed-check.out, spike5.txt, ondar.2026-12-13-checks-release.log,
+ondar.2026-12-13-spike5.log, release-0.1.5/}`; the report `last-report-2026-12-13.md`. The steps
+were 0.1.4's (the brief `v015-release-brief-2026-12-13.md`).
+
+- **No agreement pending:** `notarytool history` answered before the build (weak evidence: 0.1.4's
+  403 came on a submission), and the build's own submission was Accepted.
+- **Build** (`pnpm tauri build --bundles app,dmg`): compile 1 m 23 s; the `.app` notarised in
+  **21 s** (submission `1375a3e1-132e-4ef3-8541-b67999e3d419`); `Stapling app...`, the DMG, then
+  `Ondar.app.tar.gz` (12:23:45Z).
+- **Checks, all exit 0.** The Info.plist in two calls, one `-c` each (lesson 4): `0.1.5`,
+  `eu.ondar.radio`. The `.app` and the `.app` extracted from the tar.gz: `codesign --verify --deep
+  --strict`, `spctl` (`Notarized Developer ID`), `stapler validate`. The DMG after its own
+  notarisation (`63570547-6ae9-49a5-8ae5-94371a0a9f43`, Accepted in 21 s) and `stapler staple`:
+  codesign, `spctl -a -t open`, stapler validate. No `measure[` in the release binary's `strings`.
+- **SHA-256.**
+  - `Ondar.app.tar.gz` (7 652 660 B): `ec8ad2e6351ac344543856e403182e575cffc1448d859b56e181afd6dff473ce`.
+  - `Ondar.app.tar.gz.sig` (420 B): `ae21858fab6c28eec7746519f35e1f0bc135b7838455ac005b45249325076fd1`.
+  - `Ondar_0.1.5_aarch64.dmg`, stapled (7 882 043 B): `296aed9f7425ac9bc9b202cd31b533fe02bad009e65bfe7b147560c215a78c8e`.
+- **Installed size:** **12 520 KiB** (`du -sk`), against 0.1.4's 11 668 (+852 KiB, 7.3 %), all of it
+  the binary (8 492 → 9 344 KiB; Resources 3 164 both). `psl` 2.1.276 alone adds **791 KiB** to a
+  stripped binary of the release profile (`psl-size.txt`: the same one-call program with and without
+  it). Backlog: a smaller registrable-domain source, measured first.
+- **The dSYM:** UUID `6AA51C52-6EB3-31A3-A8D2-340CE9499E9E` (arm64), equal to the binary's;
+  `_handover/v0.1.5/ondar-0.1.5.dSYM` (48 716 KiB), zipped to `ondar-0.1.5.dSYM.zip` (11 242 707 B)
+  for Martín's private Drive, `Ondar/dSYM/`.
+- **`1483e01` moved `ondar-audio`'s tree** (`cargo tree -p ondar-audio`, `1231c8f` against the head):
+  serde, serde_core, serde_derive 1.0.229 → 1.0.230, pin-project-lite 0.2.17 → 0.2.19; so row J ran.
+- **CrabNebula Cloud.** Release **`01M9QPA79RJY8RCR4YDANXW3X6`**: DMG asset
+  `01M9QPA81RTTK745RE75C51WG8` (`dmg-aarch64`), updater asset `01M9QPAAWH9GZP75GXP27KJFW8`
+  (`darwin-aarch64`), its signature equal to the `.sig`. The first `cn release draft` ran without
+  the env and failed (`missing API key`) before creating anything (lesson 7). `cargo deny check`
+  again right before the publish (lesson 3): green. `cn release publish` → `Published`, `pubDate`
+  2026-12-13T12:37:51.669Z. No channel.
+- **Feed check** (2026-12-13): `…/darwin-aarch64/0.1.0` to `…/0.1.4` → **200**, `version "0.1.5"`,
+  the signature equal to the `.sig` (5 of 5), the served asset byte for byte the tar.gz; `…/0.1.5` →
+  **204**; the public DMG link → `Ondar_0.1.5_aarch64.dmg`, **the stapled DMG, byte for byte**. Grep
+  for `@icloud`, `AuthKey`, `cn_`: the logs 0; the one `cn_` hit is the dSYM's std symbol
+  `core::unicode::unicode_data::cn_planes_0_3` (0.1.4's dSYM carries it too).
+- **Spike 5** (`spike5.txt`): the installed 0.1.4, opened after the publish: `update available: 0.1.5`
+  12:40:13Z, `update install: 0.1.5` 12:40:16.3, `update installed; restarting` 12:40:16.6,
+  `Ondar 0.1.5 starting` 12:40:17.1 (`/Applications/Ondar.app`), `no update: 0.1.5 is current`
+  12:40:22. Install to relaunch 0.7 s. The installed `Info.plist` reads 0.1.5.
+- **The release checks (9b), the stapled `.app` from the bundle folder, Martín's real cache (the old
+  750-row lists), 2026-12-13** (`checks-9b.txt`; no other player running):
+
+  | # | Check | Result |
+  |---|---|---|
+  | U | United States; scroll to the end; play from the last screen | pass: the old list refreshed in place, `rows=12231 kept=12215 write_ms=57.0`, no relaunch; heard |
+  | S | r, ra, rad; no match; Backspace; Esc, Esc after a dot filter, Esc | pass |
+  | F | the star; ★; quit and relaunch | pass |
+  | D | expanded US: a dot, the chip, zoom ×2 | pass: two passes, 992 dots, `ms=38.01`; a hit, Montana, n = 2 |
+  | K | keyboard only | pass |
+  | M | F8 ×2 popover hidden; Control Centre | pass: four `remote cmd=toggle` |
+  | O | Wi-Fi off: Portugal, search, play; Wi-Fi on | pass: the list and search from the cache; the play in backoff (`dns error`), reconnected when Wi-Fi returned inside the 31 s budget, so the final Error was not reached (the engine tests hold that end) |
+  | J | the jack in while playing, then out (×2) | pass: the headphones opened and re-attached in 76–79 ms; out, the speakers at once (`DeviceNotAvailable`, `output lost`, re-attached) |
+
+  0 ERROR. One WARN kind new to the record, harmless: `symphonia_bundle_mp3::demuxer: skipping junk
+  at N bytes` (Frisky's mp3 stream at its start, then played). Two Vietnamese MPEG-TS HLS stations
+  refused as `UnsupportedFormat`, a known limit.
+- **Noted at the chat's read, backlog:** an errored search shows the count line `0 of N` above the
+  `Could not search:` line.
 
 **`1483e01`, the lockfile.** `cargo deny` failed on the unchanged lockfile on 2026-12-11:
 RUSTSEC-2026-0649, -0650 and -0659 on serde_json 1.0.151, and serde 1.0.229 and pin-project-lite
@@ -4766,6 +4835,8 @@ to path-scoped `.claude/rules/*.md`, loaded only when a matching file is read or
    to `main` the same day (`a3b9bce`, tag `m5e1-done`); see "Release 0.1.3".
    **0.1.4 released 2026-11-27** (Cloud release `01M8EJ63XDKTGHTAR6JQ74HDN7`, tag `v0.1.4`), merged
    to `main` the same day (`cdf4d34`, tag `beta1a-done`); see "Release 0.1.4".
+   **0.1.5 released 2026-12-13** (Cloud release `01M9QPA79RJY8RCR4YDANXW3X6`, tag `v0.1.5`), merged
+   to `main` the same day (`11b5bb8`, tag `m5a1-done`); see "Release 0.1.5".
 5. **M5 — re-cut 2026-10-19 into five phases**, in order: M5a the list (cap + search), M5b one
    row per station, M5d audio UI (EQ, presets, spectrum; **dropped 2026-12-13**), M5c the map at
    zoom, M5e system integration and states. Tray animation, onboarding and coordinate inference parked — see
@@ -4776,7 +4847,8 @@ to path-scoped `.claude/rules/*.md`, loaded only when a matching file is read or
    strangers through a public link; M5d out (BUILD_PLAN, "Beta"). **Beta item 1 A, the output
    owner, done** (F9; `beta1a-done`, 0.1.4, 2026-11-27); the Beta re-ordered 2026-11-23:
    **M5a next**, then B, the pause rules; see "Beta item 1 A: the output owner". **M5a part 1
-   complete** (2026-12-13), shipping as 0.1.5; then M5a part 2, merge B, M5b; see "M5a part 1".
+   complete** (2026-12-13), released as 0.1.5 and merged (`m5a1-done`); next M5a part 2, then
+   merge B, M5b; see "M5a part 1".
 6. **M6 — Signing, notarisation, DMG.**
 
 ## Principle: verify the instrument before trusting a surprising measurement

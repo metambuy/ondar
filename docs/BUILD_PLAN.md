@@ -343,9 +343,9 @@ France. **The cap and search are one decision** (D-cap, D-search).
       documented, `#![deny(missing_docs)]` at the crate root.
 - [x] **Part 1 complete** (2026-12-13; ONDAR.md, "M5a part 1"): the cap lifted, the search within
       the country, the dots thinned, the placeholder rule, the gather near-linear, the star; the
-      code review's F1 and F2 fixed (`9e5e84f`). Ships as 0.1.5. **Part 2** next, after 0.1.5:
-      the search across countries (the box below), and the review's backlog for this display
-      path:
+      code review's F1 and F2 fixed (`9e5e84f`). **Released as 0.1.5 on 2026-12-13 and merged, tag
+      `m5a1-done`** (ONDAR.md, "Release 0.1.5"). **Part 2** next: the search across countries
+      (the box below), and the review's backlog for this display path:
   - F4: a stale `pendingFocus` after Home on row 0 or End on the last row (the next render
     focuses a row the user did not choose).
   - F5: `focusedIndex` is an index while rows are keyed by uuid (a reload can unmount the
@@ -565,6 +565,10 @@ state has a test.
   - F9: `src/test-setup.ts` copies the 24 px row pitch (`LIST_ROW_PITCH`) instead of reading
     `--list-row-pitch` from `tokens.css`, so a token change would leave the list tests on the old
     pitch.
+  - An errored search shows the count line `0 of N` above its `Could not search:` line (the
+    chat's read of 0.1.5, 2026-12-13).
+  - `psl` adds 791 KiB to the release binary (0.1.5's +7.3 %): a smaller registrable-domain
+    source, measured first (the chat, 2026-12-13).
 
 ### Beta (decided 2026-11-06)
 
@@ -577,7 +581,7 @@ with the state `Playing`; the output opened pinned by UID, our own follow, a 3 s
 that just appeared, the session re-attached without a reconnect; exit: heard within 4 s, 4 of 4,
 never `Playing` in silence; built 2026-11-19 on `lost-device`, hardened by F4–F7 after two code
 reviews (2026-11-23/27), **released as 0.1.4 on 2026-11-27 and merged, tag `beta1a-done`**; ONDAR.md,
-"Release 0.1.4"); then **M5a**, part 1 complete on `m5a` (2026-12-13; ONDAR.md, "M5a part 1"), shipping as **0.1.5**,
+"Release 0.1.4"); then **M5a**, part 1 done, **released as 0.1.5 on 2026-12-13 and merged, tag `m5a1-done`** (ONDAR.md, "Release 0.1.5"),
 then **M5a part 2** (the search across countries); then **B, the pause rules**: Ondar pausing
 itself when the previous output device no longer exists, on every output type, a manual switch
 playing on (the Step 0 of 2026-11-09: the device list is current at the change, 14 of 14 losses), a
