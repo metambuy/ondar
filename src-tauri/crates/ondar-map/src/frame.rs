@@ -501,7 +501,10 @@ impl Store {
         // drawn, is closer than the two radii's sum to a dot kept before it, judged over every
         // dot of the country before the pane test, so the kept set depends on the scale alone
         // and a pan never changes it; no dot is cut where the fit has no zoom range (a cut dot
-        // could never appear). A hidden dot (decision 4) holds no place.
+        // could never appear). Elsewhere a zoom step in brings more, but not every cut dot: two
+        // whose centres lie closer than r1 + r2 at the 1.5 km/pt floor stay cut at every zoom,
+        // their stations in the list (review F3, 2026-12-13; decided in M5c, whose finer levels
+        // move the floor). A hidden dot (decision 4) holds no place.
         let drawn_boxes: Vec<[f64; 4]> = boxes.iter().flatten().copied().collect();
         let under = |[px, py]: [f64; 2], [x, y, w, h]: [f64; 4]| {
             px >= x && px <= x + w && py >= y && py <= y + h

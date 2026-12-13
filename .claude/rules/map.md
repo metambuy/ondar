@@ -82,7 +82,9 @@ The decisions and figures: ONDAR.md, "M4: the drawn map", the M4a and M4b sectio
   judged over every dot of the country at the view's scale before the pane test, so a pan never
   changes the set and a zoom step in brings more; the cut are counted in `dots_capped`, never
   shown; a kept dot's count, radius, plate and click filter are its own; no dot is cut where the
-  fit has no zoom range. **The locate runs in two passes** (`Locator::gather_first` at
+  fit has no zoom range. Elsewhere, dots whose centres lie closer than `r1 + r2` at the 1.5 km/pt
+  floor stay hidden at every zoom; their stations are in the list (review F3, 2026-12-13; decided
+  in M5c, whose finer levels move the floor). **The locate runs in two passes** (`Locator::gather_first` at
   `LOCATE_FIRST` 400 groups, then `locate_more`): the shell installs and emits `map:changed`
   once, or twice when the gather yields more than `LOCATE_FIRST` groups; the first pass's drawn
   set is a subset of the second's. The gather and the locate are near-linear since 2026-12-11

@@ -54,9 +54,11 @@ stored list (`cached_stations`, never a fetch) is gathered in a spawned task tha
 selection under the session lock, installs the dots and emits `map:changed` (no payload; the page
 pulls, the view is kept); a `stations:updated` `landed` for the selected country does the same.
 `map_hit(pt)` answers the newest frame's nearest dot within `r + 2` pt (`MapHit`) or `null`; a click
-never plays. The page narrows the list to the hit's uuids (`Panel`'s `dotFilter`, view state): the
-one filter the page applies, to rows Rust ranked. **Esc** clears that filter if one is set (transport
-pane), otherwise calls `panel_escape`; `panel_escape` itself is unchanged.
+never plays. The page narrows the list to the hit's uuids (`Panel`'s `dotFilter`, view state), to rows Rust
+ranked; the search (`search_country`'s uuids, M5a) is the page's other narrowing, and the two are
+applied one at a time, never together: opening the search clears the dot filter, a dot click
+closes the search. **Esc** closes the search if it is open, otherwise clears the dot filter if one
+is set (transport pane), otherwise calls `panel_escape`; `panel_escape` itself is unchanged.
 
 **Updater** (`commands/updater.rs`): `update_install`, `async`, no arguments. Rust holds the update
 its launch check found; a success never answers (the app restarts), a failure is

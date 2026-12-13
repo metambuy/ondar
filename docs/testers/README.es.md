@@ -1,10 +1,10 @@
 # Ondar, versión de prueba
 
-Gracias por probarlo. Ondar es un pequeño reproductor de radio que vive en la barra de menús: eliges un país, eliges una emisora, escuchas. Es un proyecto de Martín Vieira, construido durante unas prácticas en CrabNebula. Esta es la primera versión que sale de mi propio Mac, así que tu tarea es usarlo como una app normal y contarme qué resulta incómodo, qué falla y qué falta.
+Gracias por probarlo. Ondar es un pequeño reproductor de radio que vive en la barra de menús: eliges un país, eliges una emisora, escuchas. Es un proyecto de Martín Vieira, construido durante unas prácticas en CrabNebula. Esta es una versión de prueba temprana, así que tu tarea es usarlo como una app normal y contarme qué resulta incómodo, qué falla y qué falta.
 
 ## Qué necesitas
 
-Un Mac con Apple Silicon (M1 o posterior) con macOS 12 o más reciente. Los Mac con Intel no están soportados en esta versión.
+Un Mac con Apple Silicon (M1 o posterior) con macOS 12 o más reciente. Los Mac con Intel no están soportados en esta versión. Para comprobarlo, abre el menú Apple y elige Acerca de este Mac: debe decir Chip: Apple M1 (o M2, M3, M4).
 
 ## Instalación
 
@@ -14,11 +14,11 @@ Un Mac con Apple Silicon (M1 o posterior) con macOS 12 o más reciente. Los Mac 
 
 ## Qué funciona
 
-Lista de países con búsqueda, lista de emisoras, reproducir y pausar, volumen, favoritos y recientes, el título de la pista en directo cuando la emisora lo envía, y una vista ampliada con un mapa del país seleccionado que muestra dónde están las emisoras. Haz clic en un punto del mapa para filtrar la lista a ese lugar. La tecla multimedia de reproducir y pausar y el Centro de control funcionan una vez que has reproducido una emisora desde que abriste Ondar.
+Lista de países, lista de emisoras con búsqueda, reproducir y pausar, volumen, favoritos y recientes, el título de la pista en directo cuando la emisora lo envía, y una vista ampliada con un mapa del país seleccionado que muestra dónde están las emisoras. Para buscar entre las emisoras del país seleccionado, haz clic en la lupa junto al país o simplemente empieza a escribir; Esc cierra la búsqueda. La estrella junto al nombre de la emisora que suena la marca como favorita. Haz clic en un punto del mapa para filtrar la lista a ese lugar. La tecla multimedia de reproducir y pausar y el Centro de control funcionan una vez que has reproducido una emisora desde que abriste Ondar.
 
 ## Qué no está todavía (no hace falta que lo reportes)
 
-No hay controles de ecualizador ni visualización de espectro. Las teclas multimedia de siguiente y anterior aún no hacen nada, y las teclas de volumen cambian el volumen del Mac, no el control de Ondar. Si un altavoz o unos auriculares Bluetooth pierden la conexión, Ondar puede seguir sonando por los altavoces del Mac; está previsto corregirlo. Al conectar unos auriculares al jack mientras suena, el sonido se detiene unos tres segundos y luego continúa en ellos. No hay temporizador de apagado. El icono de la barra de menús no se anima mientras reproduce. Algunas emisiones no se reproducirán: las emisiones HE-AAC v2 y Opus, y algunas emisoras cuya emisión simplemente está caída. Cuando una emisión falla, la app lo dice; si no lo dice, dímelo.
+La búsqueda solo mira dentro del país seleccionado; buscar en todos los países es lo siguiente. En los países pequeños (Bélgica, Suiza, Malta, la mayoría de las islas) los botones de zoom del mapa aún no hacen nada. Las teclas multimedia de siguiente y anterior aún no hacen nada, y las teclas de volumen cambian el volumen del Mac, no el control de Ondar. Si un altavoz o unos auriculares Bluetooth pierden la conexión, Ondar puede seguir sonando por los altavoces del Mac; está previsto corregirlo. Al conectar unos auriculares al jack mientras suena, el sonido se detiene unos tres segundos y luego continúa en ellos. No hay temporizador de apagado. El icono de la barra de menús no se anima mientras reproduce. Algunas emisiones no se reproducirán: las emisiones HE-AAC v2 y Opus, y algunas emisoras cuya emisión simplemente está caída. Cuando una emisión falla, la app lo dice; si no lo dice, dímelo.
 
 ## Qué quiero saber
 
@@ -26,11 +26,11 @@ Cualquier cosa que te haya confundido, cualquier cosa que se haya roto, cualquie
 
 ## El archivo de registro
 
-Cuando algo vaya mal, adjunta el registro de hoy: en el Finder pulsa Cmd+Shift+G y pega `~/Library/Logs/eu.ondar.radio/`. El archivo se llama `ondar.<fecha>.log`. Contiene nombres de emisoras y direcciones de emisión, y nada más sobre ti.
+Solo si te lo pido, o si algo se ha roto del todo, adjunta el registro de hoy: en el Finder pulsa Cmd+Shift+G y pega `~/Library/Logs/eu.ondar.radio/`. El archivo se llama `ondar.<fecha>.log`. Contiene nombres de emisoras y direcciones de emisión, y nada más sobre ti.
 
 ## Actualizaciones
 
-Cuando haya una versión nueva lista, aparece una línea en la parte de abajo del panel. En la versión que usas ahora es texto gris, "Ondar 0.1.2 available · Update", y haces clic en Update; a partir de 0.1.2 es un botón azul en el mismo sitio, "Update to" y la versión nueva. En ambos casos la app se reemplaza a sí misma y se vuelve a abrir, y en ambos casos solo funciona si Ondar está en Applications (paso 2).
+Cuando haya una versión nueva lista, aparece un botón azul en la parte de abajo del panel: "Update to" y la versión nueva. Haz clic en él; la app se reemplaza a sí misma y se vuelve a abrir. Solo funciona si Ondar está en Applications (paso 2). En versiones anteriores a la 0.1.2 es, en su lugar, una línea de texto gris que termina en "Update".
 
 ## Privacidad
 

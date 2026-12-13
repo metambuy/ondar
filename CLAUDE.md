@@ -12,9 +12,9 @@
 ## What this repo is
 
 **Ondar**, a macOS menu bar internet radio player. Tauri v2 shell, Rust core, thin
-React/TypeScript view. Rust audio pipeline with a 10-band equalizer, stations from
-radio-browser.info, a drawn map built from Natural Earth and bundled. macOS only (Apple Silicon
-first, universal binary at release); add no Windows or Linux code paths.
+React/TypeScript view. Rust audio pipeline with a 10-band equalizer (at flat gains, no UI: M5d
+dropped), stations from radio-browser.info, a drawn map built from Natural Earth and bundled.
+macOS only (Apple Silicon first, universal binary at release); add no Windows or Linux code paths.
 
 The working directory is `~/Developer/Onda` on purpose: renaming it breaks Claude's working
 directory and folder grant. It is not a missed rename (ONDAR.md, "Renamed from Onda to Ondar").
@@ -41,7 +41,7 @@ ESLint holds the line (`eslint.config.js`, the boundary block): `fetch`, `XMLHtt
 | M3 | Stations, cache, country/station UI | done, `m3a-done`, `m3b-done`, `defect-a-done`, `m3c-done`, `defect-b-done` |
 | M4 | The drawn map | done: M4a `m4a-done`, M4b `m4b-done` (2026-10-07), M4c `m4c-done` (2026-10-12). **M4 complete** |
 | M6-lite | Signed, notarised build for testers | released 2026-10-14 (v0.1.0), merged 2026-10-16; 0.1.1 released and merged 2026-10-27; 0.1.2 released and merged 2026-11-03; 0.1.3 released and merged 2026-11-09; 0.1.4 released and merged 2026-11-27; exit pending testers, no tag yet |
-| M5 | Five phases (re-cut 2026-10-19): M5a list (cap + search), M5b one row per station, M5d audio UI, M5c map at zoom, M5e system integration and states. M5e1 (media keys play/pause, Now Playing, the output close) pulled forward 2026-11-04; beta cut 2026-11-06, M5d out (BUILD_PLAN, "Beta") | M5e1 done, `m5e1-done` (0.1.3, 2026-11-09); beta item 1 **A, the output owner** done, `beta1a-done` (F9; 0.1.4, 2026-11-27); **M5a part 1 in flight** on `m5a` (2026-12-11: commits 1–6, the placeholder rule `4a512ec`, the near-linear gather `90ea5b8`, the day's docs; commit 7 next); then B, the pause rules (the lost-device pause), before the strangers' beta |
+| M5 | Four phases (re-cut 2026-10-19 into five; M5d, the audio UI, dropped 2026-12-13: no EQ UI, presets or spectrum): M5a list (cap + search), M5b one row per station, M5c map at zoom, M5e system integration and states. M5e1 (media keys play/pause, Now Playing, the output close) pulled forward 2026-11-04; beta cut 2026-11-06 (BUILD_PLAN, "Beta") | M5e1 done, `m5e1-done` (0.1.3, 2026-11-09); beta item 1 **A, the output owner** done, `beta1a-done` (F9; 0.1.4, 2026-11-27); **M5a part 1 complete** on `m5a` (2026-12-13), shipping as 0.1.5; then M5a part 2 (the search across countries), then B, the pause rules (the lost-device pause), before the strangers' beta; then M5b |
 | M6 | Signing, notarisation, DMG | |
 
 One milestone per session. Do not start the next milestone's work early, and never leave one with

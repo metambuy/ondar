@@ -86,7 +86,8 @@ in ONDAR.md under the section named.
    (`EngineEvent::Started`). A resume's replay after a paused close is a resume: no `Started`
    (`begin_session(…, true)`). Write, liveness and flag are decided under one lock. **Every session
    event goes through `SessionCtx::emit` → `Shared::emit_from`** (generation-gated); a new event
-   must choose, and an event from the audio path (M5's spectrum) must **not** take that lock.
+   must choose, and an event from the audio path (a spectrum, were one ever built; M5d was dropped
+   2026-12-13) must **not** take that lock.
 8. **Prefetch from bitrate** (`stream::prefetch_for`): the knee `RING_SECONDS × bitrate / 8`,
    floored at one decoder read, capped at half of `BUFFER_BYTES`.
 9. **One output format per process:** every session converts to the sink's format before the EQ

@@ -1,6 +1,6 @@
 # Ondar — project document
 
-*Last updated: 2026-12-11 ("M5a part 1" after "Beta item 1 A: the output owner": the decisions of 2026-11-27, 11-30, 12-02 and 12-11, the fold, the buy-before-build rows (folding, virtualisation, the registrable domain), the bulk import of 2026-12-01, the placeholder rule and what it cuts, the gather near-linear, the bars as re-set and measured, `1483e01`; the stack's list-virtualisation row; the 20.7 % figure dated; the 750 cap lifted; rodio's `Drop for Player` re-read at 0.23.0; from the drift audit of 2026-12-07). Previously 2026-11-30 (the drift audit of 2026-11-30: fifteen fixes across ONDAR.md, CLAUDE.md, README.md, BUILD_PLAN, audio.md and rust.md; "Milestones" gains 0.1.4 and beta item 1 A; "Release steps", lesson 6; the API etiquette names `getaddrinfo`). Previously 2026-11-27, later ("Beta item 1 A: the output owner": "Release 0.1.4", 0.1.4 released and merged, spike 5, the 9b table, the first build's 403, the Audio Pro's faces named right; "Release steps", lessons 4 and 5). Previously 2026-11-27 ("Beta item 1 A: the output owner": F7, the F6 review's triage, 0.1.4 and the order after it; "Release steps", lesson 3). Previously 2026-11-23, latest ("Beta item 1 A: the output owner": F6, the code review of merge A and the generation invariant). Previously 2026-11-23 ("Beta item 1 A: the output owner": D5, the fresh wait is the jack's alone, after the AirPlay controls; the Audio Pro's two faces). Previously 2026-11-19 ("Beta item 1 A: the output owner" after "M5e1: media keys and Now Playing": F9, decisions D1–D4, the Step 0 of 2026-11-11/19, the owner's design, the stack row). Previously 2026-11-09 ("Release 0.1.3" after "M5e1: media keys and Now Playing": 0.1.3 released and merged, spike 5, the 9b table, G as read, G-a and G-b, RUSTSEC-2026-0459 and `fab9b9b`; two lessons for the release steps). Previously 2026-11-06 ("M5e1: media keys and Now Playing" after "0.1.2: decisions": decisions 1–7 and A1–A4, Part 0's sleep assertion and the output close, the buy-before-build row, the by-hand checks, G read from the unified log and G1–G3, the Xrun table). Previously 2026-11-03 ("Release 0.1.2" after "0.1.2: decisions": 0.1.2 released and merged, spike 5, test A on the dev and release builds, the known gap, the underrun instrument checked in the log file, the two OCR triages; the dSYM zip and its private Drive copy in "0.1.1: release symbols"). Previously 2026-10-30 (0.1.2 scoped and decided on branch `v0.1.2`: "0.1.2: decisions" after "Release 0.1.1", with the buy-before-build entries; the SRV verdict re-decided in "Buy before build"). Previously 2026-10-27, latest ("Release 0.1.1" after "0.1.1: release symbols": 0.1.1 released and merged, spike 5, the installed size explained (0.1.0's 10 880 KiB was a pre-release build; the shipped 0.1.0 was 11 960); the window-vibrancy 0.8.1 corners closed; F1 and F2 status; the dSYM path `ondar-<version>.dSYM`). Previously 2026-10-27 (0.1.1: 7d's stall count runs only while playing, in "0.1.1: F1's instruments"; the release build fixed and linted in CI, see "Repo tooling"; Error states logged at WARN and "0.1.1: release symbols", after "0.1.1: F1's instruments"). Previously 2026-10-26, latest (0.1.1 on branch `v0.1.1`: "0.1.1: F1's instruments" after "Release 0.1.0"; "B5 explained" in M4c Step 0; "The 750 cap explained" in M3a). Previously 2026-10-26, later (the Audio row's chain, the Log file row's filter, the advisory rule in "Repo tooling"; `1bc53ec` the lockfile answer). Previously 2026-10-26 (the drift audit of 2026-10-26: cargo deny's CI binary, the CI order, symbols cited for line numbers, the stack table's Shell row and a new Updater row, `window-vibrancy` dated, Product shape's pan/zoom bullet, 0.1.1 not started). Previously 2026-10-19 (M5 re-cut into five phases, 0.1.1 scoped — see "M5 re-cut (2026-10-19)"; the tray animate-vs-redesign item closed). Previously 2026-10-17/19 (the lints: pedantic at deny, the toolchain pinned, cargo deny in CI — see "Repo tooling"). Previously 2026-10-16, later (the buy-before-build rule and the audit's verdicts — see "Buy before build"). Previously 2026-10-16 (M6-lite merged to `main`, `cb6610f`; exit pending testers — see "Milestones"). Previously 2026-10-14, latest (M6-lite: **0.1.0 released**, tag `v0.1.0`, on CrabNebula Cloud — see "Release 0.1.0"). Previously 2026-10-14, later (tauri 2.12.3, the updater — see "Updater"). Previously 2026-10-14 (spike 1 accepted and the `.app` stapled, spike 2 complete; the log file plain and info-level — see "Signing and notarisation", "Log file").
+*Last updated: 2026-12-13 ("M5a part 1" complete: commits 7 to 9, `9e5e84f`, the code review triaged, B3 after the fix, F3's wording; M5d dropped, the stack's Equalizer and Spectrum rows, the product shape's spectrum strip, the milestone list). Previously 2026-12-11 ("M5a part 1" after "Beta item 1 A: the output owner": the decisions of 2026-11-27, 11-30, 12-02 and 12-11, the fold, the buy-before-build rows (folding, virtualisation, the registrable domain), the bulk import of 2026-12-01, the placeholder rule and what it cuts, the gather near-linear, the bars as re-set and measured, `1483e01`; the stack's list-virtualisation row; the 20.7 % figure dated; the 750 cap lifted; rodio's `Drop for Player` re-read at 0.23.0; from the drift audit of 2026-12-07). Previously 2026-11-30 (the drift audit of 2026-11-30: fifteen fixes across ONDAR.md, CLAUDE.md, README.md, BUILD_PLAN, audio.md and rust.md; "Milestones" gains 0.1.4 and beta item 1 A; "Release steps", lesson 6; the API etiquette names `getaddrinfo`). Previously 2026-11-27, later ("Beta item 1 A: the output owner": "Release 0.1.4", 0.1.4 released and merged, spike 5, the 9b table, the first build's 403, the Audio Pro's faces named right; "Release steps", lessons 4 and 5). Previously 2026-11-27 ("Beta item 1 A: the output owner": F7, the F6 review's triage, 0.1.4 and the order after it; "Release steps", lesson 3). Previously 2026-11-23, latest ("Beta item 1 A: the output owner": F6, the code review of merge A and the generation invariant). Previously 2026-11-23 ("Beta item 1 A: the output owner": D5, the fresh wait is the jack's alone, after the AirPlay controls; the Audio Pro's two faces). Previously 2026-11-19 ("Beta item 1 A: the output owner" after "M5e1: media keys and Now Playing": F9, decisions D1–D4, the Step 0 of 2026-11-11/19, the owner's design, the stack row). Previously 2026-11-09 ("Release 0.1.3" after "M5e1: media keys and Now Playing": 0.1.3 released and merged, spike 5, the 9b table, G as read, G-a and G-b, RUSTSEC-2026-0459 and `fab9b9b`; two lessons for the release steps). Previously 2026-11-06 ("M5e1: media keys and Now Playing" after "0.1.2: decisions": decisions 1–7 and A1–A4, Part 0's sleep assertion and the output close, the buy-before-build row, the by-hand checks, G read from the unified log and G1–G3, the Xrun table). Previously 2026-11-03 ("Release 0.1.2" after "0.1.2: decisions": 0.1.2 released and merged, spike 5, test A on the dev and release builds, the known gap, the underrun instrument checked in the log file, the two OCR triages; the dSYM zip and its private Drive copy in "0.1.1: release symbols"). Previously 2026-10-30 (0.1.2 scoped and decided on branch `v0.1.2`: "0.1.2: decisions" after "Release 0.1.1", with the buy-before-build entries; the SRV verdict re-decided in "Buy before build"). Previously 2026-10-27, latest ("Release 0.1.1" after "0.1.1: release symbols": 0.1.1 released and merged, spike 5, the installed size explained (0.1.0's 10 880 KiB was a pre-release build; the shipped 0.1.0 was 11 960); the window-vibrancy 0.8.1 corners closed; F1 and F2 status; the dSYM path `ondar-<version>.dSYM`). Previously 2026-10-27 (0.1.1: 7d's stall count runs only while playing, in "0.1.1: F1's instruments"; the release build fixed and linted in CI, see "Repo tooling"; Error states logged at WARN and "0.1.1: release symbols", after "0.1.1: F1's instruments"). Previously 2026-10-26, latest (0.1.1 on branch `v0.1.1`: "0.1.1: F1's instruments" after "Release 0.1.0"; "B5 explained" in M4c Step 0; "The 750 cap explained" in M3a). Previously 2026-10-26, later (the Audio row's chain, the Log file row's filter, the advisory rule in "Repo tooling"; `1bc53ec` the lockfile answer). Previously 2026-10-26 (the drift audit of 2026-10-26: cargo deny's CI binary, the CI order, symbols cited for line numbers, the stack table's Shell row and a new Updater row, `window-vibrancy` dated, Product shape's pan/zoom bullet, 0.1.1 not started). Previously 2026-10-19 (M5 re-cut into five phases, 0.1.1 scoped — see "M5 re-cut (2026-10-19)"; the tray animate-vs-redesign item closed). Previously 2026-10-17/19 (the lints: pedantic at deny, the toolchain pinned, cargo deny in CI — see "Repo tooling"). Previously 2026-10-16, later (the buy-before-build rule and the audit's verdicts — see "Buy before build"). Previously 2026-10-16 (M6-lite merged to `main`, `cb6610f`; exit pending testers — see "Milestones"). Previously 2026-10-14, latest (M6-lite: **0.1.0 released**, tag `v0.1.0`, on CrabNebula Cloud — see "Release 0.1.0"). Previously 2026-10-14, later (tauri 2.12.3, the updater — see "Updater"). Previously 2026-10-14 (spike 1 accepted and the `.app` stapled, spike 2 complete; the log file plain and info-level — see "Signing and notarisation", "Log file").
 Previously 2026-10-13 (M6-lite Step 0: signing recorded, notarisation submitted and pending Apple, the release log path observed — see "M6-lite before M5", "Signing and notarisation").
 Previously 2026-10-12, latest (the plan change: M6-lite before M5 — see "M6-lite before M5"; Product shape's dot click and the six-rung ladder; instrument instance twenty).
 Previously 2026-10-12, later (M4c merged `d431568`, `m4c-done`; M4 complete). Previously 2026-10-12 (M4c built and measured: the decisions as built, the acceptance figures,
@@ -75,7 +75,7 @@ boundary", choose the Rust.
 - Now Playing: station name, country flag, bitrate/codec, live ICY title when available
 - Transport: play/pause, volume, favourite
 - Country dropdown (searchable) → station list for that country
-- Small level meter / spectrum strip
+- ~~Small level meter / spectrum strip~~ (dropped with M5d, 2026-12-13)
 - Expand affordance
 
 **Expanded popover** (~360×720 nominal, **subject to the D1 cap** — the height is capped to the
@@ -139,8 +139,8 @@ tester notices the playing state — see "M5 re-cut (2026-10-19)".
 | Map rendering | **Inline SVG in the webview, drawing exactly the paths Rust sends** | Projection (spherical LAEA, authalic radius), framing, insets, level choice, clipping, station gathering and hit-testing all run in Rust (`ondar-map`); the webview is a renderer. Leaflet and the tile pyramid are gone (2026-09-24/30). |
 | Map data | **Natural Earth 10m admin 0 + admin 1, tag v5.1.2, pinned by SHA-256**, built at build time into one bundled resource (a global scale ladder of six rungs, 1.5/3/6/12/24/48 km/pt (48 since M4c, neighbours only), each unit once per level, simplified to a measured ≤ 0.25 pt) | Public domain, offline, no API key. Credited in About anyway. Station coordinates are radio-browser's `geo` only (decision M2, 2026-09-30); no city set in M4. |
 | Audio | **Rust**: `stream-download` (`on_progress` → `Arrivals`, the arrival clock) → `ClockedReader` (the decoder's first-byte stamp) → `IcyReader` → [`AdtsReader`, HTTP `audio/aac*` and `audio/x-aac*` only] → `rodio 0.23.0` `Decoder` (Symphonia inside) → **`rtrb` ring buffer** → per-session converter to the sink's rate and channels (rodio's `UniformSourceIterator`; defect A, 2026-09-24) → EQ `Source` adapter → `Player` → `MixerDeviceSink` (**the output pinned by UID**, cpal 0.18.2's `HalOutput` unit through `device_by_id` + `from_device`; our own follow through a 100 ms watcher thread and the pure `decide_output`; beta item 1 A, 2026-11-19) | Real EQ, ICY metadata, no CORS, survives webview reload. rodio 0.23.0 terms: *Sink→Player*, *OutputStream→MixerDeviceSink*. Symphonia is rodio's default decoder, not a separate stage. **Decoding happens on its own thread** and blocks on a stalled read, so buffering supervision lives on the engine thread (100 ms poll of shared `RingStats`, not the decode loop). Stall recovery is layered: `stream-download` re-requests after `retry_timeout` (default 5 s — set explicitly, do not rely on the default) of no new data; the `reqwest` `read_timeout` (20 s) is a backstop for a reconnect that connects and then hangs; the session-level `Backoff` covers failed connects. **`read_timeout` must stay > `retry_timeout`** — see "Reconnect ownership and stream timeouts". Resume hysteresis is measured as of 2026-09-11: the dwell is latched on entry to `Buffering` (it was previously being cancelled mid-wait), and an engine-level watchdog bounds `Buffering` with no decode progress. HLS (ADTS-AAC media playlists, M3c) enters as its own source, `HlsSource`, the stream `stream-download` reads. `.claude/rules/audio.md` carries the authoritative chain. |
-| Equalizer | **Rust**, `biquad` peaking filters as a `rodio::Source` adapter | Genuine DSP; unit-testable without audio hardware |
-| Spectrum | **Rust**, `rustfft`, pushed to UI as events | UI never touches audio |
+| Equalizer | **Rust**, `biquad` peaking filters as a `rodio::Source` adapter, **at flat gains, with no UI** (the UI, M5d, dropped 2026-12-13; the adapter and its soft-clip stage stay in the chain, no removal commit) | Genuine DSP; unit-testable without audio hardware |
+| Spectrum | **Dropped 2026-12-13** with M5d (never built; it was to be Rust, `rustfft`, pushed to the UI as events) | — |
 | Station API | **Rust** `reqwest` client for radio-browser.info; **`dns-lookup`** 4.0.2 for discovery (`getaddrinfo` + `getnameinfo` of `all.api.radio-browser.info`, through macOS) | radio-browser's primary documented method; std has only the forward half. Replaced `hickory-resolver` in 0.1.2, which queried DNS servers itself (F3); see "0.1.2: decisions", 6 |
 | Cache | **SQLite** (`rusqlite`, bundled) | Offline country/station lists, favourites, recents |
 | Log file | **`tracing-appender`** 0.2.5 | The daily file sink under the app log dir, plain text. It shares the global filter, `info,ondar_audio=debug` by default, so the engine's DEBUG lines reach the file. See "Log file". |
@@ -1412,7 +1412,7 @@ build), the instrument defined before any bar, an exit, `/code-review` before th
 M5d audio UI → M5c the map at zoom → M5e system integration and states**. If only three fit before
 audio work: search, the cap, favourites. M5d before M5c because M1's EQ exit criterion 4 has been
 open since September and no tester has mentioned the map; the phases are independent and Martín
-may swap c and d. The six decisions:
+may swap c and d. (M5d was dropped on 2026-12-13: "M5a part 1", the decisions.) The six decisions:
 
 1. **D-search: local first, global on an explicit action.** Martín: across all countries if
    possible. The box searches the selected country's full cached list as you type, with folded
@@ -2425,19 +2425,25 @@ the checks; spike 5 from the installed 0.1.3).
   while the AirPlay route holds it. The 11-23 results stand (3 of 3 heard on both builds); the name
   was wrong.
 
-### M5a part 1: the list, the dots, the placeholder points (2026-11-27 to 2026-12-11)
+### M5a part 1: the list, the dots, the placeholder points (2026-11-27 to 2026-12-13)
 
 Branch `m5a` off `main` `1231c8f`. Records in `_handover/`: Step 0 `m5a-step0-report-2026-11-27.md`
 with its addenda (2026-11-30, Part A, the dots measured, A1 to A6; 2026-12-02, Part A2, rule 2
-probed), the plan `m5a-plan.md`, the day reports `last-report-2026-12-02.md` (sections 1 to 5) and
-`last-report-2026-12-11.md` (sections 1 to 4), raw records in `m5a-part1/`.
+probed), the plan `m5a-plan.md`, the day reports `last-report-2026-12-02.md` (sections 1 to 5),
+`last-report-2026-12-11.md` (sections 1 to 4), `last-report-2026-12-12.md` and
+`last-report-2026-12-13.md`, the code review `m5a-code-review-2026-12-13.md`, raw records in
+`m5a-part1/` and `v0.1.5/`.
 
-**Commits so far**, each pushed alone, CI success: `247c528` the fold, `080f781` the perf harness,
-`8238944` the virtualised list, `c8d2cbf` the dots thinned per view (rule 2), `a3faf9d` the cap
-lifted, `1483e01` the lockfile (below), `de0fead` `search_country`, `4a512ec` placeholder points
-are no coordinates, `90ea5b8` the gather near-linear, `5cc852c` an audio test's log-read race fixed
-(test only: it read the log before the WARN was written; CI run 48833531847). Commit 7 (the
-search's UI) is next.
+**Complete 2026-12-13; ships as 0.1.5.** The commits, each pushed alone, CI success: `247c528` the
+fold, `080f781` the perf harness, `8238944` the virtualised list, `c8d2cbf` the dots thinned per
+view (rule 2), `a3faf9d` the cap lifted, `1483e01` the lockfile (below), `de0fead`
+`search_country`, `4a512ec` placeholder points are no coordinates, `90ea5b8` the gather
+near-linear, `5cc852c` an audio test's log-read race fixed (test only: it read the log before the
+WARN was written; CI run 48833531847), `c61e152` the drift fixes of the 2026-12-07 audit (docs),
+`a710fb9` the search behind the magnifier (commit 7), `15b1d26` the star in Now Playing (commit 8),
+`98f9296` `#![deny(missing_docs)]` on `ondar-stations` (commit 9), `9e5e84f` the review's F1 and
+F2 (below), and the docs commit `docs: M5a part 1 complete, M5d dropped, the 0.1.5 tester notes`.
+Martín's by-hand checks 1 to 10 of `m5a-plan.md` passed on the commit-9 bundle (2026-12-13).
 
 **Decisions.**
 - **2026-11-27 (Martín).** Two releases: 0.1.5, the cap and the search within the country; then
@@ -2466,6 +2472,14 @@ search's UI) is next.
   recorded; B6 dropped as a bar (the DB thread, off the screen's path), `write_ms` recorded per
   row. B2, B3 and B5 unchanged (BUILD_PLAN, M5a, "The bars": each with its reason and what fails
   it).
+- **2026-12-13 (Martín).** (1) Opening the search turns the ★ toggle off (Code's choice at commit 7,
+  accepted: the search is the country's). (2) **M5d dropped from the roadmap**: no equaliser UI,
+  no presets, no spectrum strip. The EQ code already in the chain (the biquad `Source` adapter at
+  flat gains, with its soft-clip stage) stays as it is; no removal commit. M1's exit criterion 4
+  (the EQ heard by hand) is closed as dropped, not met. The chat raised the trade-off, the
+  apprenticeship's showcase that BUILD_PLAN's M5d opened with, and Martín accepted it. (3) The
+  code review triaged by the blocking rule (below); the order after it: **0.1.5 → M5a part 2 →
+  merge B → M5b**.
 
 **The fold** (`247c528`): `filter::fold` trims, lower-cases, decomposes (NFD, `icu_normalizer`),
 drops U+0300 to U+036F, folds `’` to `'` and NBSP to a space: the dedupe key and the search's key,
@@ -2545,6 +2559,39 @@ without it; Q4's form was 195 ms for the gather alone at 6 838 points).
 | `write_ms`, 12 204 rows (recorded) | 46 to 60 (probe) | 52 to 69 | 54 to 60 | (B6 dropped) |
 
 The before-the-rule B1 render is commit 5's (1 + 1 ms at 11 997 rows).
+
+**B3 at "r"** (8 164 of 12 204 on the pinned list): medians 21 and 18 ms at commit 7 (2026-12-12,
+under a full-screen game's load), **17 and 22 ms after `9e5e84f`** (2026-12-13, two runs of five,
+`v0.1.5/p0/`). Bar ≤ 50 ms.
+
+**The code review** (`/code-review 1231c8f..98f9296`, 2026-12-13, `m5a-code-review-2026-12-13.md`;
+not verified by the review; the chat checked F1 and F2 at `StationList.tsx:349`, `:366`, `:523`),
+triaged by the blocking rule (Martín, 2026-11-23: playing in silence, a state stuck for ever, a
+crash or a lost pause; and for this phase, a list or search showing wrong stations, a keyboard
+trap, a crash in the map):
+
+| # | Finding | Verdict |
+|---|---|---|
+| F1 | `hitSet` checked only `hits.key`: a `landed` reload filtered the new list by the old list's hits, and the empty line named the query typed, not the query whose result was shown | **Fixed**, `9e5e84f` |
+| F2 | A rejected `search_country` rendered as `No stations match "…"` | **Fixed**, `9e5e84f` (known risk 3) |
+| F3 | At the 1.5 km/pt floor, dots closer than r1 + r2 are cut at every zoom | **Backlog, decided in M5c** (its finer levels move the floor) |
+| F4 | A stale `pendingFocus` after Home on row 0 or End on the last row | Backlog, M5a part 2 |
+| F5 | `focusedIndex` is an index, rows are keyed by uuid | Backlog, M5a part 2 |
+| F6 | No scroll reset when the search or the dot filter narrows | Backlog, M5a part 2 (part 2 reworks this display path) |
+| F7 | The folded-name index is never evicted (~1 MB at the US) | Backlog |
+| F8 | `.claude/rules/ipc.md` not updated for the Esc order and the second narrowing | Fixed in the docs commit |
+| F9 | `LIST_ROW_PITCH = 24` copied in `src/test-setup.ts` | Backlog |
+
+- **F1's display rule** (the chat's, not the review's: the review's `hits.query === q` would show
+  the whole list between each keystroke and its reply, 12 204 US rows for ~20 ms per key). A
+  result narrows the list only if it is for this source and this list (`hits.gen === shown.gen`),
+  so a reload shows whole until its own reply lands. While typing, the last result for the list
+  stays shown and the page names that result's own query (`No stations match "${hits.query}"`);
+  the count line counts the rows shown, unchanged. A failed search shows no rows and
+  `Could not search: <error>`. Tests S6 to S8 failed first on `98f9296`; three mutations killed.
+- **F3, the dots rule as it stands:** a zoom step in brings more dots, but dots whose centres lie
+  closer than r1 + r2 at the 1.5 km/pt floor stay hidden at every zoom; their stations are in the
+  list. Decided in M5c.
 
 **`1483e01`, the lockfile.** `cargo deny` failed on the unchanged lockfile on 2026-12-11:
 RUSTSEC-2026-0649, -0650 and -0659 on serde_json 1.0.151, and serde 1.0.229 and pin-project-lite
@@ -4720,15 +4767,16 @@ to path-scoped `.claude/rules/*.md`, loaded only when a matching file is read or
    **0.1.4 released 2026-11-27** (Cloud release `01M8EJ63XDKTGHTAR6JQ74HDN7`, tag `v0.1.4`), merged
    to `main` the same day (`cdf4d34`, tag `beta1a-done`); see "Release 0.1.4".
 5. **M5 — re-cut 2026-10-19 into five phases**, in order: M5a the list (cap + search), M5b one
-   row per station, M5d audio UI (EQ, presets, spectrum), M5c the map at zoom, M5e system
-   integration and states. Tray animation, onboarding and coordinate inference parked — see
+   row per station, M5d audio UI (EQ, presets, spectrum; **dropped 2026-12-13**), M5c the map at
+   zoom, M5e system integration and states. Tray animation, onboarding and coordinate inference parked — see
    "M5 re-cut (2026-10-19)" and BUILD_PLAN.
    **M5e1** (media keys play/pause, Now Playing, the output close) pulled forward 2026-11-04, built
    on `m5e1` 2026-11-05/06, shipped as 0.1.3 and merged 2026-11-09 (`m5e1-done`); see "M5e1:
    media keys and Now Playing". **Beta cut 2026-11-06:**
    strangers through a public link; M5d out (BUILD_PLAN, "Beta"). **Beta item 1 A, the output
    owner, done** (F9; `beta1a-done`, 0.1.4, 2026-11-27); the Beta re-ordered 2026-11-23:
-   **M5a next**, then B, the pause rules; see "Beta item 1 A: the output owner".
+   **M5a next**, then B, the pause rules; see "Beta item 1 A: the output owner". **M5a part 1
+   complete** (2026-12-13), shipping as 0.1.5; then M5a part 2, merge B, M5b; see "M5a part 1".
 6. **M6 — Signing, notarisation, DMG.**
 
 ## Principle: verify the instrument before trusting a surprising measurement
