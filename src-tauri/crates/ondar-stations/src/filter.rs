@@ -1,27 +1,30 @@
-//! Filter, dedupe, sort, cap — the one place a station is dropped or ordered (G1: locally,
-//! never by the server's `limit`, which would cap before the filter).
+//! Filter, dedupe, sort — the one place a station is dropped or ordered (G1: locally, never by
+//! the server's `limit`, which would cap before the filter) — and `fold`, the one fold of a
+//! station's name (the dedupe key; the search's key in M5a). No cap since M5a (2026-12-02): a
+//! country's list is stored and listed whole; it was 750 from M3 to 0.1.4 (ONDAR.md, "M3 Step 0:
+//! the live data, measured"). At the pinned US list (12 204 rows, 2026-12-11, the optimised
+//! bundle) a fresh mount is 58 to 60 ms median: the reply 56 to 57 (the 5.6 MB list; recorded,
+//! not a bar), the commit 1 and the paint 1, against B1's render bar of ≤ 10 ms (commit + paint)
+//! at any list size.
 
 use std::collections::HashMap;
 
+use icu_normalizer::DecomposingNormalizerBorrowed;
+
 use crate::model::Station;
 
-/// Per-country cap, decided 2026-09-21 by Martín from the census's coverage curve: 750 keeps
-/// 56.9 % (US) to 100 % (PT) of a country's clicks — ONDAR.md, "M3 Step 0: the live data,
-/// measured".
-pub const CAP: usize = 750;
-
-/// Drop what cannot play, merge duplicates, order, cap.
+/// Drop what cannot play, merge duplicates, order.
 ///
 /// - drop `!last_check_ok` (8.7 % of the census; belt and braces — the request already sends
 ///   `hidebroken=true`);
 /// - drop an empty `url` (210 of 25 236 — nothing to play);
-/// - dedupe on (case-folded trimmed name, url), keeping the higher-votes row (1–22 % per
-///   country; FR 832 rows, mostly the same stream under name variants);
+/// - dedupe on (folded name, url), keeping the higher-votes row (1–22 % per country; FR 832
+///   rows, mostly the same stream under name variants); the fold is [`fold`]: trimmed, NFD with
+///   the marks dropped, `’` and NBSP folded, lower-cased (M5a, 2026-12-02; it was trim + lower);
 /// - sort by votes desc, then **known bitrate before unknown** (a zero bitrate is unknown, not
 ///   broken — kept and sorted last, decided 2026-09-21), then click trend desc, then uuid for a
-///   stable order;
-/// - truncate to `cap`.
-pub fn rank(stations: Vec<Station>, cap: usize) -> Vec<Station> {
+///   stable order.
+pub fn rank(stations: Vec<Station>) -> Vec<Station> {
     let mut best: HashMap<(String, String), Station> = HashMap::new();
     for s in stations {
         if !s.last_check_ok || s.url.is_empty() {
@@ -43,14 +46,27 @@ pub fn rank(stations: Vec<Station>, cap: usize) -> Vec<Station> {
             .then_with(|| b.click_trend.cmp(&a.click_trend))
             .then_with(|| a.uuid.cmp(&b.uuid))
     });
-    out.truncate(cap);
     out
 }
 
-/// The dedupe key's name half: trimmed, Unicode-lowercased. `Rádio` and `RÁDIO` fold together,
-/// which is what the census's duplicate pairs look like.
-fn fold(name: &str) -> String {
-    name.trim().to_lowercase()
+/// The one fold of a station's name: trimmed, canonically decomposed (NFD, `icu_normalizer`
+/// 2.3.0, already a dependency for `country_table::sort_key`), the combining marks U+0300 to
+/// U+036F dropped (where NFD puts every accent of a Latin letter), `’` (U+2019) folded to `'`,
+/// NBSP (U+00A0) to a space, then Unicode-lowercased. The dedupe key's name half here, the
+/// search's key in M5a: `Rádio`, `RÁDIO` and `radio` fold together, as do `l’électro` and
+/// `l'electro`, which is what the census's duplicate pairs and a typed query look like.
+pub(crate) fn fold(name: &str) -> String {
+    DecomposingNormalizerBorrowed::new_nfd()
+        .normalize(name.trim())
+        .chars()
+        .filter(|c| !('\u{0300}'..='\u{036F}').contains(c))
+        .map(|c| match c {
+            '\u{2019}' => '\'',
+            '\u{a0}' => ' ',
+            c => c,
+        })
+        .collect::<String>()
+        .to_lowercase()
 }
 
 #[cfg(test)]
@@ -91,25 +107,19 @@ mod tests {
     fn bitrate_zero_sorts_last_among_equal_votes() {
         // Equal votes, the unknown-bitrate row must come second. Fails if `Option` ordering puts
         // `None` first (its natural `Ord` does) or bitrate is not a sort key at all.
-        let out = rank(
-            vec![
-                st("a", "A", "http://a", 10, None, 99),
-                st("b", "B", "http://b", 10, Some(128), 0),
-            ],
-            CAP,
-        );
+        let out = rank(vec![
+            st("a", "A", "http://a", 10, None, 99),
+            st("b", "B", "http://b", 10, Some(128), 0),
+        ]);
         assert_eq!(
             out.iter().map(|s| s.uuid.as_str()).collect::<Vec<_>>(),
             ["b", "a"]
         );
         // …but votes still win over bitrate.
-        let out = rank(
-            vec![
-                st("a", "A", "http://a", 11, None, 0),
-                st("b", "B", "http://b", 10, Some(128), 0),
-            ],
-            CAP,
-        );
+        let out = rank(vec![
+            st("a", "A", "http://a", 11, None, 0),
+            st("b", "B", "http://b", 10, Some(128), 0),
+        ]);
         assert_eq!(out[0].uuid, "a");
     }
 
@@ -118,23 +128,17 @@ mod tests {
         // Same stream, name differing in case and whitespace: one row, the higher votes — even
         // when the lower-votes row comes first. Fails if the key is not folded or the kept row is
         // the first seen.
-        let out = rank(
-            vec![
-                st("first", " Rádio X ", "http://x", 3, Some(128), 0),
-                st("second", "RÁDIO X", "http://x", 9, Some(128), 0),
-            ],
-            CAP,
-        );
+        let out = rank(vec![
+            st("first", " Rádio X ", "http://x", 3, Some(128), 0),
+            st("second", "RÁDIO X", "http://x", 9, Some(128), 0),
+        ]);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].uuid, "second");
         // A different url is a different station, whatever the name.
-        let out = rank(
-            vec![
-                st("a", "Same", "http://a", 1, None, 0),
-                st("b", "same", "http://b", 1, None, 0),
-            ],
-            CAP,
-        );
+        let out = rank(vec![
+            st("a", "Same", "http://a", 1, None, 0),
+            st("b", "same", "http://b", 1, None, 0),
+        ]);
         assert_eq!(out.len(), 2);
     }
 
@@ -145,17 +149,18 @@ mod tests {
         broken.last_check_ok = false;
         let empty = st("y", "Y", "", 100, Some(128), 0);
         let ok = st("z", "Z", "http://z", 1, Some(128), 0);
-        let out = rank(vec![broken, empty, ok], CAP);
+        let out = rank(vec![broken, empty, ok]);
         assert_eq!(
             out.iter().map(|s| s.uuid.as_str()).collect::<Vec<_>>(),
             ["z"]
         );
     }
 
-    /// The cap cuts after sorting: 900 rows truncate to `CAP`, the highest votes first and the
-    /// cut at the bottom.
+    /// No cap (M5a, 2026-12-02; it was 750 from M3 to 0.1.4): 900 distinct playable rows rank
+    /// to 900, the highest votes first and the lowest last. Fails with a truncation anywhere
+    /// in `rank` (the unfixed code answered 750).
     #[test]
-    fn the_cap_truncates_after_sorting() {
+    fn rank_keeps_every_playable_row() {
         let many: Vec<Station> = (0..900)
             .map(|i| {
                 st(
@@ -168,10 +173,36 @@ mod tests {
                 )
             })
             .collect();
-        let out = rank(many, CAP);
-        assert_eq!(out.len(), CAP);
-        assert_eq!(out[0].votes, 899, "highest votes first, then cut");
-        assert_eq!(out[CAP - 1].votes, 899 - (CAP as i64 - 1));
+        let out = rank(many);
+        assert_eq!(out.len(), 900);
+        assert_eq!(out[0].votes, 899, "highest votes first");
+        assert_eq!(out[899].votes, 0, "the lowest last, kept");
+    }
+
+    /// The one fold (the dedupe key here, the search's key in M5a): `Rádio` and `radio`,
+    /// `l’électro` and `l'electro`, an NBSP and a space are the same name. Fails if the
+    /// combining marks are kept (the unfixed fold answered `rádio comercial` on the left), if
+    /// `’` (U+2019) is not folded to `'`, or NBSP (U+00A0) to a space.
+    #[test]
+    fn fold_drops_accents_apostrophes_and_nbsp() {
+        assert_eq!(fold("Rádio Comercial"), fold("radio comercial"));
+        assert_eq!(
+            fold("FIP autour de l’électro"),
+            fold("fip autour de l'electro")
+        );
+        assert_eq!(fold("La Grosse Radio\u{a0}Métal"), "la grosse radio metal");
+    }
+
+    /// Two rows of one stream whose names differ by an accent rank to one row, the higher votes
+    /// kept. Fails if the dedupe key stops folding the marks (two rows) or keeps the first seen.
+    #[test]
+    fn dedupe_folds_accented_variants() {
+        let out = rank(vec![
+            st("plain", "Radio X", "http://x", 3, Some(128), 0),
+            st("accented", "Rádio X", "http://x", 9, Some(128), 0),
+        ]);
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].uuid, "accented");
     }
 
     #[test]
@@ -179,7 +210,7 @@ mod tests {
         let ss = crate::normalise::stations(include_bytes!("../fixtures/stations-PT-60.json"))
             .expect("parses");
         assert_eq!(ss.len(), 56);
-        let out = rank(ss, CAP);
+        let out = rank(ss);
         // Pinned by an independent Python pass over the fixture (2026-09-22): 56 rows, 6
         // broken (the empty-url row is one of them), 50 playable, 44 distinct
         // (folded name, url) keys among the playable. A drop rule that stops firing, or a dedupe

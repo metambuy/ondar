@@ -5,8 +5,10 @@ use serde::Deserialize;
 
 use crate::model::{Codec, Country, CountryGroup, Station};
 
+/// Why a radio-browser answer could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum ParseError {
+    /// The body is not the JSON array the endpoint answers.
     #[error("radio-browser JSON: {0}")]
     Json(#[from] serde_json::Error),
 }
@@ -306,7 +308,7 @@ mod tests {
                 "{cc}"
             );
             assert_eq!(
-                crate::filter::rank(ss, crate::filter::CAP).len(),
+                crate::filter::rank(ss).len(),
                 rows,
                 "{cc}: rank drops nothing"
             );

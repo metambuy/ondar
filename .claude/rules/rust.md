@@ -11,8 +11,11 @@ paths:
   `panic`, `todo`, `unimplemented`, `dbg_macro`, `print_stdout`, `print_stderr` and `pedantic`
   (five allows, each with its reason in that table; `clippy.toml` holds only `msrv`). Two
   exemptions: a `Mutex` is locked through the crate's `sync::lock` (poison propagation, the one
-  `unwrap` in each crate), and `expect()` on thread spawn and tokio runtime construction (the OS
-  refused a thread; the app cannot run). The decode thread spawns per `play`, not only at startup.
+  `unwrap` in each crate; in the shell, two sites recover poison instead, on purpose, with
+  `PoisonError::into_inner`: `updater.rs`'s `UpdateState::take`/`put` and `log_rate_limit.rs`'s
+  admit path, which must not panic; `sync.rs`'s module doc says why), and `expect()` on thread
+  spawn and tokio runtime construction (the OS refused a thread; the app cannot run). The decode
+  thread spawns per `play`, not only at startup.
 - **Every exempt site carries `#[allow(clippy::expect_used, reason = "…")]`**, the reason being
   the attribute: `rg -U 'allow\(\s*clippy::expect_used' src-tauri` lists them; rustfmt wraps the
   attribute, so the pattern spans lines. They are the thread and runtime spawns, and the four

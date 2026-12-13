@@ -20,6 +20,17 @@ paths:
   truncation guard; an empty countries answer is an error.
 - **The cache** (rusqlite, bundled): `user_version` migrations, idempotent; expired lists are kept
   with their age; a corrupt database is moved aside and recreated, and the app launches regardless.
-- **Ranking is Rust's:** drop broken and empty-url rows, dedupe, sort votes → known bitrate first →
-  clicktrend, cap 750. The page never fetches, filters or ranks.
+- **Ranking is Rust's:** drop broken and empty-url rows, dedupe on the folded name + url (the one
+  fold, `filter::fold`: trimmed, lower-cased, NFD with the marks dropped, `’` and NBSP folded),
+  sort votes → known bitrate first → clicktrend; **no cap** (M5a, 2026-12-02: the list is stored
+  and listed whole; it was 750 from M3 to 0.1.4). The page never fetches, filters or ranks.
+- **The search within a country is Rust's** (M5a): `search_country(cc, query)` answers the uuids
+  of the stored list's rows whose folded name holds the folded query (`filter::fold`, the one
+  fold), in rank order, every match, with the total; the service keeps the folded names of the
+  last list it answered or landed per country and reads the cache only for a country not yet
+  listed; never a fetch. The page narrows its list to the uuids, as it does for a map dot.
+- **The placeholder rule is the map's alone** (M5a, `placeholder::map_geo`): the stored list,
+  `list_stations` and `search_country` keep every station with its `geo`; only the map's points
+  drop a placeholder point's. `psl` is pinned exact; a list refresh is a version bump, its own
+  commit.
 - With the measurement harness active the click is suppressed and the recent still recorded.

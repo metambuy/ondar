@@ -1,10 +1,10 @@
 # Ondar, test build
 
-Thanks for trying this. Ondar is a small radio player that lives in the menu bar: pick a country, pick a station, listen. It is a project by Martín Vieira, built during an apprenticeship at CrabNebula. This is the first build outside my own Mac, so your job is to use it like a normal app and tell me what is awkward, broken or missing.
+Thanks for trying this. Ondar is a small radio player that lives in the menu bar: pick a country, pick a station, listen. It is a project by Martín Vieira, built during an apprenticeship at CrabNebula. This is an early test build, so your job is to use it like a normal app and tell me what is awkward, broken or missing.
 
 ## What you need
 
-A Mac with Apple Silicon (M1 or later) running macOS 12 or newer. Intel Macs are not supported in this build.
+A Mac with Apple Silicon (M1 or later) running macOS 12 or newer. Intel Macs are not supported in this build. To check, open the Apple menu and choose About This Mac: it should say Chip: Apple M1 (or M2, M3, M4).
 
 ## Install
 
@@ -14,11 +14,11 @@ A Mac with Apple Silicon (M1 or later) running macOS 12 or newer. Intel Macs are
 
 ## What works
 
-Country list with search, station list, play and pause, volume, favourites and recents, the live track title when the station sends one, and an expanded view with a map of the selected country showing where stations are. Click a dot on the map to filter the list to that place. The play/pause media key and Control Centre work once you have played a station since opening Ondar.
+Country list, station list with search, play and pause, volume, favourites and recents, the live track title when the station sends one, and an expanded view with a map of the selected country showing where stations are. To search the stations of the selected country, click the magnifier beside the country, or just start typing; Esc closes the search. The star beside the playing station's name marks it as a favourite. Click a dot on the map to filter the list to that place. The play/pause media key and Control Centre work once you have played a station since opening Ondar.
 
 ## What is not there yet (no need to report these)
 
-No equalizer controls or spectrum display. The next and previous media keys do nothing yet, and the volume keys change the Mac's volume, not Ondar's slider. If a Bluetooth speaker or headphones lose their connection, Ondar may keep playing through the Mac's speakers; a fix is planned. Plugging headphones into the jack while playing pauses the sound for about three seconds, then it continues in them. No sleep timer. The menu bar icon does not animate while playing. Some streams will not play: HE-AAC v2 and Opus streams, and some stations whose stream is simply down. When a stream fails, the app says so; if it does not, tell me.
+Search looks only inside the selected country; searching across countries comes next. On small countries (Belgium, Switzerland, Malta, most islands) the map's zoom buttons do nothing yet. The next and previous media keys do nothing yet, and the volume keys change the Mac's volume, not Ondar's slider. If a Bluetooth speaker or headphones lose their connection, Ondar may keep playing through the Mac's speakers; a fix is planned. Plugging headphones into the jack while playing pauses the sound for about three seconds, then it continues in them. No sleep timer. The menu bar icon does not animate while playing. Some streams will not play: HE-AAC v2 and Opus streams, and some stations whose stream is simply down. When a stream fails, the app says so; if it does not, tell me.
 
 ## What I want to hear
 
@@ -26,11 +26,11 @@ Anything that confused you, anything that broke, anything you expected and did n
 
 ## The log file
 
-When something goes wrong, attach today's log: in Finder press Cmd+Shift+G and paste `~/Library/Logs/eu.ondar.radio/`. The file is named `ondar.<date>.log`. It contains station names and stream addresses and nothing else about you.
+Only if I ask for it, or if something broke badly, attach today's log: in Finder press Cmd+Shift+G and paste `~/Library/Logs/eu.ondar.radio/`. The file is named `ondar.<date>.log`. It contains station names and stream addresses and nothing else about you.
 
 ## Updates
 
-When a new version is ready, a line appears at the bottom of the popover. On the version you are running now it is grey text, "Ondar 0.1.2 available · Update", and you click Update; from 0.1.2 on it is a blue button in the same place, "Update to" and the new version. Either way the app replaces itself and relaunches, and either way it only works if Ondar is in Applications (step 2).
+When a new version is ready, a blue button appears at the bottom of the popover: "Update to" and the new version. Click it; the app replaces itself and relaunches. This only works if Ondar is in Applications (step 2). On builds older than 0.1.2 it is a line of grey text ending in "Update" instead.
 
 ## Privacy
 

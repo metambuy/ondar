@@ -1,4 +1,11 @@
-//! The one place a `Mutex` is locked.
+//! The one place a `Mutex` is locked with poison propagated.
+//!
+//! Two locks in the shell recover poison instead, on purpose, with `.lock()` and
+//! `PoisonError::into_inner` (since `944aec9`; recorded by the drift audit of 2026-12-07):
+//! `updater.rs`'s `UpdateState::take` and `put`, whose state is one `Option` that a failed
+//! holder cannot leave half-written, and `log_rate_limit.rs`'s admit path, which runs inside the
+//! tracing subscriber, where a panic would be raised from inside logging itself. Neither path may
+//! panic; neither uses `lock` below.
 
 use std::sync::{Mutex, MutexGuard};
 

@@ -5,11 +5,23 @@ import type { Country } from "./Country";
 /**
  * The countries list with its provenance.
  */
-export type ListedCountries = { items: Array<Country>, 
+export type ListedCountries = { 
+/**
+ * The countries, sorted and grouped as the select shows them.
+ */
+items: Array<Country>, 
 /**
  * Unix seconds when the network answered.
  */
-fetched_at: number, age_secs: number, source: CacheSource, 
+fetched_at: number, 
+/**
+ * The list's age, seconds.
+ */
+age_secs: number, 
+/**
+ * Whether it was fetched for this request or served from the cache.
+ */
+source: CacheSource, 
 /**
  * A background refresh is in flight for this list (stale-while-revalidate); a
  * `stations:updated` event follows when it lands.

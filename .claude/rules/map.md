@@ -56,9 +56,19 @@ The decisions and figures: ONDAR.md, "M4: the drawn map", the M4a and M4b sectio
   reply is drawn only if its `seq` is newer than the frame on screen.
 - **The bar:** a country change from idle to the painted frame ≤ 100 ms p90 at 178 and 300 (RU, US,
   PT, AQ). RU at 300 reads 80 / 81 ms md / p90 on 60 runs since M4c's rebuild (83 / 96 on the
-  M4b file, the same session, 2026-10-08). Measure it after any change to the frame, the payload
-  or the page.
-- **Station coordinates are radio-browser's `geo` only.**
+  M4b file, the same session, 2026-10-08); at M5a commit 4 (2026-12-02) US at 300 read 33/45 and
+  RU 50/64. Measure it after any change to the frame, the payload or the page. The frame comes
+  first and never waits for the dots; **the dots have their own bar, B4** (Martín, 2026-12-11): a
+  select to the first dots painted ≤ 100 ms p90 at the US on the pinned list
+  (`ranked-US-2026-12-11.json`, 12 204 stations), every dot recorded. It read 278/286 before the
+  placeholder rule and the near-linear gather (the quadratic gather at 6 838 located points),
+  112/112 with the rule alone, **78/83 with both** (every dot 94/95; 2026-12-11).
+- **Station coordinates are radio-browser's `geo` only, and a placeholder point is none** (M5a,
+  2026-12-11, `ondar_stations::placeholder::map_geo`, read by the shell's `points_of`): a point
+  (an identical `geo`) holding 3 or more stations whose largest broadcaster holds fewer than 9 in
+  10 gives its stations no dot; two stations are one broadcaster when their homepages' or their
+  stream urls' registrable domains (`psl`) match. They count in `stations_total` only, never in
+  `stations_located` or `dots_outside`, and stay in the list and the search.
 - **Stations on the map (M4c, `ondar_map::gather`):** Q4's gathering at 10 km (densest first,
   ties to the lowest uuid, the dot at the members' unit-vector centroid, `place` their majority
   non-empty `state`); each dot, not each station, is located once against its country's own parts
@@ -66,5 +76,19 @@ The decisions and figures: ONDAR.md, "M4: the drawn map", the M4a and M4b sectio
   than 25 km outside every part is not drawn and its stations count in `dots_outside` (R6).
   `Store::frame_dots` places the dots: an inset's in its box at the fit, hidden and counted
   (`dots_hidden`) when the box is not drawn or a main-projection dot falls under a drawn box;
-  `r = min(6, 2.5 + 0.6 ln n)`. The slices' counts are pinned in `tests/dots.rs`; timing:
-  `cargo run -p ondar-map --example dots_bench --release`.
+  `r = min(6, 2.5 + 0.6 ln n)`. **The dots are thinned per view** (M5a, rule 2, Martín
+  2026-12-02): in the gather's order a dot is kept unless its centre, where it is drawn (the box's
+  projection for an inset's dot at the fit), lies closer than `r1 + r2` to a dot kept before it,
+  judged over every dot of the country at the view's scale before the pane test, so a pan never
+  changes the set and a zoom step in brings more; the cut are counted in `dots_capped`, never
+  shown; a kept dot's count, radius, plate and click filter are its own; no dot is cut where the
+  fit has no zoom range. Elsewhere, dots whose centres lie closer than `r1 + r2` at the 1.5 km/pt
+  floor stay hidden at every zoom; their stations are in the list (review F3, 2026-12-13; decided
+  in M5c, whose finer levels move the floor). **The locate runs in two passes** (`Locator::gather_first` at
+  `LOCATE_FIRST` 400 groups, then `locate_more`): the shell installs and emits `map:changed`
+  once, or twice when the gather yields more than `LOCATE_FIRST` groups; the first pass's drawn
+  set is a subset of the second's. The gather and the locate are near-linear since 2026-12-11
+  (`90ea5b8`: a grid for the 10 km neighbours, kept counts for the pick, three exact shortcuts in
+  the locate) and answer Q4's and S3's results bit for bit (the tests keep the old code as the
+  reference). The slices' counts are pinned in
+  `tests/dots.rs`; timing: `cargo run -p ondar-map --example dots_bench --release`.

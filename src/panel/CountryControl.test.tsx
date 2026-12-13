@@ -1,7 +1,8 @@
 // The country select's groups (0.1.2, F4) — vitest under jsdom, `pnpm test`. `../api` is mocked:
 // the list is what Rust would send, already sorted and grouped; the page must keep that order,
 // put the main list first with no heading, and head the other two groups.
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Country, ListedCountries } from "../api";
 import CountryControl from "./CountryControl";
@@ -32,8 +33,13 @@ vi.mock("../api", () => ({
 
 afterEach(cleanup);
 
-async function renderControl(onSelect = vi.fn()) {
-  render(
+// The control with the search's state held as `Panel` holds it (M5a commit 7): open, the query,
+// and whether there is a list to search. `queries` records every `onQuery`.
+const queries: string[] = [];
+function Harness({ onSelect, searchDisabled = false }: { onSelect: (cc: string) => void; searchDisabled?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState("");
+  return (
     <CountryControl
       country="PT"
       onSelect={onSelect}
@@ -41,13 +47,32 @@ async function renderControl(onSelect = vi.fn()) {
       onToggleMine={() => {}}
       showGeneration={0}
       onCountries={() => {}}
-    />,
+      searchOpen={open}
+      query={query}
+      searchDisabled={searchDisabled}
+      onOpenSearch={() => setOpen(true)}
+      onQuery={(q) => {
+        queries.push(q);
+        setQuery(q);
+      }}
+      onCloseSearch={() => {
+        setOpen(false);
+        setQuery("");
+      }}
+    />
   );
-  await screen.findByRole("option", { name: "Portugal (371)" });
+}
+
+async function renderControl(onSelect = vi.fn(), searchDisabled = false) {
+  queries.length = 0;
+  render(<Harness onSelect={onSelect} searchDisabled={searchDisabled} />);
+  await screen.findByRole("option", { name: "Portugal" });
   return onSelect;
 }
 
 describe("the country select's groups", () => {
+  // M5a commit 7 (Martín, 2026-11-27): the options carry the name alone, no count; the station
+  // count is the list's line, which counts the kept rows. Fails on `Portugal (371)`.
   // Fails if the page sorts on its own (a byte-wise sort puts "Romania" before "Réunion", which
   // Rust's accent-folded order does not: the plant `_handover/v012/plants/f4-page-sorts.patch`),
   // drops a group, or shows a heading over the main list.
@@ -60,12 +85,12 @@ describe("the country select's groups", () => {
         : (el.textContent ?? ""),
     );
     expect(children).toEqual([
-      "Afghanistan (2)",
-      "Portugal (371)",
-      "Réunion (47)",
-      "Romania (120)",
-      "[Small states] Andorra (9), Monaco (11)",
-      "[Territories] Åland Islands (3), Guadeloupe (17)",
+      "Afghanistan",
+      "Portugal",
+      "Réunion",
+      "Romania",
+      "[Small states] Andorra, Monaco",
+      "[Territories] Åland Islands, Guadeloupe",
     ]);
   });
 
@@ -83,5 +108,48 @@ describe("the country select's groups", () => {
     expect(screen.queryByRole("group", { name: "Territories" })).toBeNull();
     expect(screen.getByRole("group", { name: "Small states" })).toBeTruthy();
     reply.items = sent;
+  });
+});
+
+// M5a commit 7: the search behind the magnifier. The open state and the query are `Panel`'s; the
+// control renders them and reports.
+describe("the search behind the magnifier", () => {
+  const magnifier = () => screen.getByRole("button", { name: "Search stations" });
+
+  // The magnifier follows the ★ toggle in the country row. Fails with no magnifier, or one
+  // before the toggle or outside the row.
+  it("puts the magnifier after the favourites toggle, in the row", async () => {
+    await renderControl();
+    const star = screen.getByRole("button", { name: "Favourites and recents" });
+    expect(star.nextElementSibling).toBe(magnifier());
+    expect(magnifier().parentElement).toBe(document.querySelector("[data-measure='country_row']"));
+  });
+
+  // Open: the row is the field, focused, labelled with the country; each keystroke reports the
+  // query; the close button restores the row with the select. Fails if the field is not focused,
+  // if a keystroke reports nothing, or if close leaves the field.
+  it("opens to a focused field that reports each keystroke, and closes back to the row", async () => {
+    await renderControl();
+    act(() => fireEvent.click(magnifier()));
+    const field = screen.getByRole("searchbox", { name: "Search in Portugal" }) as HTMLInputElement;
+    expect(document.activeElement).toBe(field);
+    expect(screen.queryByRole("combobox")).toBeNull();
+    fireEvent.change(field, { target: { value: "r" } });
+    fireEvent.change(field, { target: { value: "ra" } });
+    expect(queries).toEqual(["r", "ra"]);
+    expect(field.value).toBe("ra");
+    act(() => fireEvent.click(screen.getByRole("button", { name: "Close search" })));
+    expect(screen.queryByRole("searchbox")).toBeNull();
+    expect(screen.getByRole("combobox")).toBeTruthy();
+  });
+
+  // With no list to search (offline, nothing cached) the field opens disabled and says so.
+  // Fails if it can be typed into, or gives no reason.
+  it("opens disabled, saying why, when there is nothing to search", async () => {
+    await renderControl(vi.fn(), true);
+    act(() => fireEvent.click(magnifier()));
+    const field = screen.getByRole("searchbox") as HTMLInputElement;
+    expect(field.disabled).toBe(true);
+    expect(field.placeholder).toBe("Nothing to search yet");
   });
 });

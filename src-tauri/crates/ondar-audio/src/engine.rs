@@ -3582,7 +3582,11 @@ mod session_tests {
     /// owner's `Waiting { retry }`, beta item 1; three opens in all). **Fails if** the failed
     /// reopen leaves the state `Playing` (the F1 shape: silence with a playing state), if it
     /// retries without end (a fourth open), or if it never retries (two opens): on the plant
-    /// `f1-loss-ignored.patch` no Error arrives.
+    /// `f1-loss-ignored.patch` no Error arrives. The WARN is written after the Error event is
+    /// sent (`Shared::write_with` logs once the session lock is released), so the test waits for
+    /// the line rather than reading the log on the event: read at once, a slow runner saw none
+    /// (CI run 48833531847, 2026-12-11; a 300 ms delay planted before the WARN failed the
+    /// read-at-once form 3 of 3).
     #[test]
     fn a_lost_output_that_cannot_reopen_ends_in_a_device_error() {
         capture_logs();
@@ -3609,6 +3613,11 @@ mod session_tests {
                 })
             )),
             "no Device error after a loss with no output to reopen"
+        );
+        assert!(
+            eventually(GUARD, || !lines_containing("playback error", "st-f1-noout")
+                .is_empty()),
+            "no playback error line after the Device error"
         );
         let lines = lines_containing("playback error", "st-f1-noout");
         assert_eq!(lines.len(), 1, "{lines:?}");

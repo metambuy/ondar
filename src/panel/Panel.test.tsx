@@ -58,6 +58,8 @@ let stationReply: Station | null = null;
 let stationRejects = false;
 let stationListener: ((s: Station) => void) | null = null;
 const stateListeners: ((s: unknown) => void)[] = [];
+// M5a commit 7: what `search_country` answers.
+let searchReply = { uuids: [] as string[], total: 0 };
 
 vi.mock("../api", () => {
   const listener = () => Promise.resolve(() => {});
@@ -110,6 +112,7 @@ vi.mock("../api", () => {
       listRecents: () => Promise.resolve([]),
       addFavourite: () => Promise.resolve(),
       removeFavourite: () => Promise.resolve(true),
+      searchCountry: () => Promise.resolve(searchReply),
     },
     onState: (cb: (s: unknown) => void) => {
       stateListeners.push(cb);
@@ -136,6 +139,7 @@ beforeEach(() => {
   stationRejects = false;
   stationListener = null;
   stateListeners.length = 0;
+  searchReply = { uuids: [], total: 0 };
 });
 afterEach(() => {
   cleanup();
@@ -180,6 +184,8 @@ describe("Panel offline", () => {
     const row = document.querySelector("[data-measure='country_row']");
     expect(star.parentElement).toBe(row);
     expect(star.previousElementSibling?.contains(select)).toBe(true);
+    // M5a commit 7: the magnifier follows the toggle.
+    expect(star.nextElementSibling).toBe(screen.getByRole("button", { name: "Search stations" }));
   });
 
   // M4b commit 7: with no band in the layout no map pane is mounted, and with a band the platter
@@ -281,10 +287,11 @@ describe("Panel's dot filter", () => {
     expect(rows()).toEqual(["A", "B", "C"]);
     return r;
   }
-  // a click on the map: press and release in place, answered by `hitReply`
+  // a click on the map: press and release in place, answered by `hitReply`. The map's own `svg`
+  // (`role="img"`), not the first in the page: since M5a commit 7 the magnifier's icon comes first.
   async function clickMap(hit: MapHit) {
     hitReply = hit;
-    const svg = document.querySelector("svg")!;
+    const svg = screen.getByRole("img", { name: /^Map of / }) as unknown as SVGSVGElement;
     svg.setPointerCapture = () => {};
     fireEvent.pointerDown(svg, { button: 0, buttons: 1, clientX: 50, clientY: 50, pointerId: 1 });
     fireEvent.pointerUp(svg, { clientX: 50, clientY: 50, pointerId: 1 });
@@ -361,6 +368,73 @@ describe("Panel's dot filter", () => {
     expect(rows()).toEqual(["B"]);
   });
 
+  // ---- M5a commit 7: the search, one narrowing at a time, the Esc order, typing opens ----
+
+  const magnifier = () => screen.getByRole("button", { name: "Search stations" });
+  const field = () => screen.queryByRole("searchbox") as HTMLInputElement | null;
+
+  // S1. Esc with the search open closes it and reaches neither a filter nor Rust: the next Esc
+  //     hides. Fails if Esc hides the panel with the search open, or if it needs two presses.
+  it("S1. Esc closes an open search first, then hides", async () => {
+    await expandedWithPT();
+    act(() => fireEvent.click(magnifier()));
+    fireEvent.change(field()!, { target: { value: "a" } });
+    await settle();
+    esc();
+    await settle();
+    expect(field()).toBeNull();
+    expect(escapes).toBe(0);
+    expect(rows()).toEqual(["A", "B", "C"]);
+    esc();
+    await settle();
+    expect(escapes).toBe(1);
+  });
+
+  // S2. Typing opens: a printable key with a row focused opens the field seeded with it, focused.
+  //     Fails if a keystroke outside a field does nothing, or if the key is lost.
+  it("S2. typing j with a row focused opens the field with j", async () => {
+    await expandedWithPT();
+    const rowButton = screen.getByRole("button", { name: "Play A" });
+    act(() => rowButton.focus());
+    fireEvent.keyDown(rowButton, { key: "j" });
+    await settle();
+    expect(field()!.value).toBe("j");
+    expect(document.activeElement).toBe(field());
+  });
+
+  // S3. Typing with the country select focused is the select's (its type-ahead), and Space or a
+  //     modified key never opens the field. Fails if the select loses its type-ahead, if Space
+  //     (a row's activation) opens the search, or if ⌘K does.
+  it("S3. typing with the select focused, Space or a modifier does not open the field", async () => {
+    await expandedWithPT();
+    const select = screen.getByRole("combobox");
+    act(() => select.focus());
+    fireEvent.keyDown(select, { key: "j" });
+    const rowButton = screen.getByRole("button", { name: "Play A" });
+    act(() => rowButton.focus());
+    fireEvent.keyDown(rowButton, { key: " " });
+    fireEvent.keyDown(rowButton, { key: "k", metaKey: true });
+    await settle();
+    expect(field()).toBeNull();
+  });
+
+  // S4. One narrowing at a time, both ways: opening the search clears a dot filter; a dot hit
+  //     with the search open closes it and filters. Fails if the chip outlives the opened
+  //     search, or if the hit leaves the field open over the chip.
+  it("S4. opening the search clears a dot filter; a hit closes the search", async () => {
+    await expandedWithPT();
+    await clickMap(hitB);
+    expect(chip()).not.toBeNull();
+    act(() => fireEvent.click(magnifier()));
+    await settle();
+    expect(chip()).toBeNull();
+    expect(field()).not.toBeNull();
+    await clickMap(hitB);
+    expect(field()).toBeNull();
+    expect(chip()).not.toBeNull();
+    expect(rows()).toEqual(["B"]);
+  });
+
   // 8. MT's line names the country, not its code: `Panel` passes the countries list's name.
   //    Fails if the pane shows the code.
   it("8. the map pane is given the country's name", async () => {
@@ -402,7 +476,7 @@ describe("Panel mirrors Rust's station", () => {
   });
 
   // (ii) A `playback:station` event with no click (a media key's play) names the station in
-  //     Now Playing and in the transport's ★ (ORBITAL is a favourite). Fails with no listener
+  //     Now Playing and in its ★ (ORBITAL is a favourite). Fails with no listener
   //     (`e2c1813`).
   it("(ii) a playback:station event alone names the station", async () => {
     await withPT();
@@ -410,6 +484,17 @@ describe("Panel mirrors Rust's station", () => {
     expect(nowPlayingName()).toBe("ORBITAL");
     expect(favourite().disabled).toBe(false);
     expect(favourite().getAttribute("aria-pressed")).toBe("true");
+  });
+
+  // (v) M5a commit 8: the star is Now Playing's, not the transport's: one favourite toggle on the
+  //     page, inside the Now Playing section. Fails before the commit (the star in Transport).
+  it("(v) the favourite star is in Now Playing, and only there", async () => {
+    stationReply = orbital;
+    await withPT();
+    const stars = screen.getAllByRole("button", { name: /favourites$/ });
+    expect(stars).toHaveLength(1);
+    expect(screen.getByRole("region", { name: "Now Playing" }).contains(stars[0])).toBe(true);
+    expect(screen.getByRole("region", { name: "Transport" }).contains(stars[0])).toBe(false);
   });
 
   // (iii) The getter on mount names it: an event emitted before the listener existed is lost,

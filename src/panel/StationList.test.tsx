@@ -43,6 +43,7 @@ const mock = vi.hoisted(() => {
     listStations: (countryCode: string) => defer(`cc:${countryCode}`),
     listFavourites: () => defer("favourites"),
     listRecents: () => defer("recents"),
+    searchCountry: (countryCode: string, query: string) => defer(`search:${countryCode}:${query}`),
     onStationsUpdated: (cb: (u: unknown) => void) => {
       stationsListeners.push(cb);
       return Promise.resolve(() => {});
@@ -59,6 +60,7 @@ vi.mock("../api", () => ({
     listStations: mock.listStations,
     listFavourites: mock.listFavourites,
     listRecents: mock.listRecents,
+    searchCountry: mock.searchCountry,
   },
   audio: { play: mock.play, resume: mock.resume },
   onStationsUpdated: mock.onStationsUpdated,
@@ -110,21 +112,30 @@ const emit = (u: StationsUpdated) => act(async () => mock.stationsListeners.forE
 const emitRecents = () => act(async () => mock.recentsListeners.forEach((cb) => cb()));
 const emitState = (kind: string) => act(async () => mock.stateListeners.forEach((cb) => cb({ kind })));
 let cleared = 0;
+// What the list last reported about its search field (M5a commit 7: no list to search).
+let listFailed: boolean | null = null;
+const countryNames: Record<string, string> = { PT: "Portugal", FR: "France", US: "United States" };
 const list = (
   source: ListSource,
   showGeneration = 0,
   storeGeneration = 0,
   playingUuid: string | null = null,
   filter: MapHit | null = null,
+  query = "",
 ) => (
   <StationList
     source={source}
+    countryName={source.kind === "country" ? (countryNames[source.cc] ?? source.cc) : ""}
     showGeneration={showGeneration}
     storeGeneration={storeGeneration}
     playingUuid={playingUuid}
     filter={filter}
     onClearFilter={() => {
       cleared += 1;
+    }}
+    query={query}
+    onListFailed={(f) => {
+      listFailed = f;
     }}
   />
 );
@@ -137,6 +148,7 @@ afterEach(() => {
   mock.stateListeners.length = 0;
   mock.plays.length = 0;
   cleared = 0;
+  listFailed = null;
 });
 
 describe("StationList", () => {
@@ -170,14 +182,15 @@ describe("StationList", () => {
     expect(screen.queryByText(/refreshing…/)).toBeNull();
   });
 
-  // 3. `stations:updated` failed → `refreshing…` clears and nothing is requested. Fails if the
-  //    flag stays, or if a request follows.
+  // 3. `stations:updated` failed → `refreshing…` clears, the line says the refresh failed (M5a
+  //    commit 7: `· could not refresh`), and nothing is requested. Fails if the flag stays, if
+  //    the failure is not said, or if a request follows.
   it("clears the refreshing flag on a failed refresh without asking again", async () => {
     render(list(country("FR")));
     await resolve(requests()[0], listed("FR", ["FIP"], true));
     expect(screen.getByText(/cached 60 min ago · refreshing…/)).toBeTruthy();
     await emit({ country_code: "FR", outcome: "failed" });
-    expect(screen.getByText(/cached 60 min ago$/)).toBeTruthy();
+    expect(screen.getByText(/cached 60 min ago · could not refresh$/)).toBeTruthy();
     expect(screen.queryByText(/refreshing…/)).toBeNull();
     expect(requests()).toHaveLength(1);
   });
@@ -332,6 +345,83 @@ describe("StationList", () => {
       .map((b) => b.getAttribute("aria-label")!.slice("Play ".length));
   const chip = () => screen.queryByRole("button", { name: "Show all stations" });
 
+  // ---- M5a commit 3: the list is virtualised ----
+
+  const rendered = () => Array.from(document.querySelectorAll<HTMLElement>("li[data-index]"));
+  const focusedName = () => document.activeElement?.getAttribute("aria-label");
+  const key = (k: string) => {
+    const el = document.activeElement;
+    if (el !== null) fireEvent.keyDown(el, { key: k });
+  };
+
+  // V1. Only the rows in the viewport plus the overscan exist: the setup file gives the list's
+  //     viewport 196 px and the pitch 24, so the window is 9 rows and the overscan 8 each side.
+  //     Fails on the plain list (7 169 `li`), on a virtualiser without a window (`overscan`
+  //     wide open), and if the window is empty (the lower bound: a 0-size viewport renders none).
+  it("V1. 7 169 rows render at most the window plus overscan", async () => {
+    render(list(country("US")));
+    const names = Array.from({ length: 7169 }, (_, i) => `S${i}`);
+    await resolve(requests()[0], listed("US", names));
+    expect(rowNames().length).toBeGreaterThanOrEqual(9);
+    expect(rowNames().length).toBeLessThanOrEqual(9 + 16);
+    expect(rowNames()[0]).toBe("S0");
+    expect(rendered()[0].getAttribute("aria-setsize")).toBe("7169");
+  });
+
+  // V2. VoiceOver is told the position and the total of every rendered row (`aria-setsize`,
+  //     `aria-posinset` on the `listitem`), so a row reads "12 of 7 169" though only the window
+  //     exists. Fails if either attribute is missing or off by one.
+  it("V2. rows carry aria-setsize and aria-posinset", async () => {
+    render(list(country("PT")));
+    await resolve(requests()[0], listed("PT", ["A", "B", "C"]));
+    expect(rendered().map((li) => [li.getAttribute("aria-posinset"), li.getAttribute("aria-setsize")])).toEqual([
+      ["1", "3"],
+      ["2", "3"],
+      ["3", "3"],
+    ]);
+  });
+
+  // V3. The keyboard reaches every row: ArrowDown moves focus to the next row, which exists
+  //     though it is far outside the window; Home and End to the first and last; ArrowUp back.
+  //     Fails if the arrows do nothing (Tab reaches only the rendered rows), or if the target row
+  //     is not in the DOM when focus is moved to it.
+  it("V3. ArrowDown moves focus to the next row and brings an off-window row into the DOM", async () => {
+    render(list(country("US")));
+    const names = Array.from({ length: 100 }, (_, i) => `S${i}`);
+    await resolve(requests()[0], listed("US", names));
+    act(() => screen.getByRole("button", { name: "Play S0" }).focus());
+    for (let i = 0; i < 40; i++) act(() => key("ArrowDown"));
+    expect(focusedName()).toBe("Play S40");
+    expect(document.querySelector('li[data-index="40"]')).not.toBeNull();
+    act(() => key("End"));
+    expect(focusedName()).toBe("Play S99");
+    act(() => key("ArrowUp"));
+    expect(focusedName()).toBe("Play S98");
+    act(() => key("Home"));
+    expect(focusedName()).toBe("Play S0");
+    act(() => key("ArrowUp"));
+    expect(focusedName()).toBe("Play S0");
+  });
+
+  // V4. A focused row stays mounted when the list scrolls it out of the window (brief 2026-12-02,
+  //     amendment a): removed, it would drop focus to the body. The viewport is scrolled 500 rows
+  //     down (jsdom keeps the `scrollTop` it is given; the virtualiser reads it on `scroll`).
+  //     Fails if the range is the window alone: row 3 unmounts and `activeElement` is the body.
+  it("V4. a focused row stays mounted when scrolled out of the window", async () => {
+    render(list(country("US")));
+    const names = Array.from({ length: 7169 }, (_, i) => `S${i}`);
+    await resolve(requests()[0], listed("US", names));
+    act(() => screen.getByRole("button", { name: "Play S3" }).focus());
+    const viewport = document.querySelector<HTMLElement>('[data-measure="list_viewport"]')!;
+    viewport.scrollTop = 500 * 24;
+    act(() => {
+      fireEvent.scroll(viewport);
+    });
+    expect(rowNames()).toContain("S500");
+    expect(focusedName()).toBe("Play S3");
+    expect(rendered().filter((li) => li.getAttribute("data-index") === "3")).toHaveLength(1);
+  });
+
   // 13. A filter shows its stations only, in the list's order — not the hit's: `map_hit` answers
   //     list order, but the page must not depend on it. Fails if the filter is ignored, or if the
   //     rows follow the filter's order.
@@ -393,5 +483,139 @@ describe("StationList", () => {
     expect(rowNames()).toEqual([]);
     expect(chip()).not.toBeNull();
     expect(screen.getByText("No stations for PT after filtering.")).toBeTruthy();
+  });
+
+  // ---- M5a commit 7: the search ----
+
+  const line = () => document.querySelector("[data-measure='stations_provenance']")!.textContent;
+  const hits = (uuids: string[]) => ({ uuids, total: uuids.length });
+
+  // S1. The count line counts the kept rows and names the country (the dropdown no longer
+  //     counts): loading, the list, a search with matches, a search with none (the body names the
+  //     query and the country), and a failed refresh. Fails on the old line (`3 stations ·
+  //     cached …`, no country), if a search does not say how many of how many, or if the empty
+  //     text is the dot filter's.
+  it("S1. the count line: loading, the list, matches, none, a failed refresh", async () => {
+    const view = render(list(country("FR")));
+    expect(line()).toBe("loading…");
+    await resolve(requests()[0], listed("FR", ["FIP", "France Inter", "Radio Nova"]));
+    expect(line()).toBe("3 stations in France · cached 60 min ago");
+    view.rerender(list(country("FR"), 0, 0, null, null, "fi"));
+    expect(whats()).toEqual(["cc:FR", "search:FR:fi"]);
+    await resolve(requests()[1], hits(["FR-FIP"]));
+    expect(line()).toBe("1 of 3 stations in France");
+    expect(rowNames()).toEqual(["FIP"]);
+    view.rerender(list(country("FR"), 0, 0, null, null, "xyz"));
+    await resolve(requests()[2], hits([]));
+    expect(line()).toBe("0 of 3 stations in France");
+    expect(rowNames()).toEqual([]);
+    expect(screen.getByText('No stations match "xyz" in France.')).toBeTruthy();
+    view.rerender(list(country("FR")));
+    await emit({ country_code: "FR", outcome: "failed" });
+    expect(line()).toBe("3 stations in France · cached 60 min ago · could not refresh");
+  });
+
+  // S2. A count groups its thousands with a no-break space ("7 169", never broken between its
+  //     digits). Fails on a bare `1234` or a breaking space.
+  it("S2. the count groups thousands with a no-break space", async () => {
+    render(list(country("US")));
+    await resolve(requests()[0], listed("US", Array.from({ length: 1234 }, (_, i) => `S${i}`)));
+    expect(line()).toBe("1\u00a0234 stations in United States · cached 60 min ago");
+  });
+
+  // S3. The search narrows to the hits in the list's order, not the reply's; a blank query
+  //     narrows nothing and asks nothing. Fails if the reply's order is used, or if a blank
+  //     query is sent (Rust refuses it).
+  it("S3. the search narrows in list order; a blank query asks nothing", async () => {
+    const view = render(list(country("PT"), 0, 0, null, null, "   "));
+    await resolve(requests()[0], listed("PT", ["A", "B", "C", "D"]));
+    expect(whats()).toEqual(["cc:PT"]);
+    expect(rowNames()).toEqual(["A", "B", "C", "D"]);
+    view.rerender(list(country("PT"), 0, 0, null, null, "x"));
+    await resolve(requests()[1], hits(["PT-D", "PT-B"]));
+    expect(rowNames()).toEqual(["B", "D"]);
+  });
+
+  // S4. One search in flight, the latest wins: while "r" is out, "ra" and "rad" ask nothing;
+  //     "r"'s reply lands late and is dropped, and the latest query ("rad") is asked then and
+  //     applied. Fails if each keystroke sends (three requests at once), or if a late reply for
+  //     an older query narrows the list.
+  it("S4. a late reply for an older query is dropped; the latest is asked once it lands", async () => {
+    const view = render(list(country("PT")));
+    await resolve(requests()[0], listed("PT", ["Radar", "Rádio Comercial", "RFM"]));
+    view.rerender(list(country("PT"), 0, 0, null, null, "r"));
+    view.rerender(list(country("PT"), 0, 0, null, null, "ra"));
+    view.rerender(list(country("PT"), 0, 0, null, null, "rad"));
+    expect(whats()).toEqual(["cc:PT", "search:PT:r"]);
+    await resolve(requests()[1], hits(["PT-Radar", "PT-Rádio Comercial", "PT-RFM"]));
+    expect(whats()).toEqual(["cc:PT", "search:PT:r", "search:PT:rad"]);
+    expect(line()).not.toBe("3 of 3 stations in Portugal");
+    await resolve(requests()[2], hits(["PT-Radar", "PT-Rádio Comercial"]));
+    expect(rowNames()).toEqual(["Radar", "Rádio Comercial"]);
+    expect(line()).toBe("2 of 3 stations in Portugal");
+  });
+
+  // S5. Offline with nothing cached the line is the error, and the list reports that there is
+  //     nothing to search (`Panel` disables the field); a list landing reports it searchable.
+  //     Fails if the field is never told, or told before the list's fate is known.
+  it("S5. no list to search reports the field disabled; a landed list enables it", async () => {
+    render(list(country("FR")));
+    expect(listFailed).not.toBe(true);
+    await reject(requests()[0], offline);
+    expect(line()).toMatch(/radio-browser unreachable/);
+    expect(listFailed).toBe(true);
+    await emit({ country_code: "FR", outcome: "landed" });
+    await resolve(requests()[1], listed("FR", ["FIP"]));
+    expect(listFailed).toBe(false);
+  });
+
+  // ---- 0.1.5 Part 0: the search shows the result it holds (review F1, F2, 2026-12-13) ----
+
+  // S6. While a query's reply is held, the last result for this list stays shown and the page
+  //     names that result's own query: "zz" matched nothing, "z" is typed and still out, so the
+  //     empty line says "zz", never "z" (a "z" that matched nothing was never answered). Fails
+  //     if the empty line reads the typed query (`q`) instead of the result's (`hits.query`).
+  it("S6. a held reply: the empty line names the query whose result is shown", async () => {
+    const view = render(list(country("PT")));
+    await resolve(requests()[0], listed("PT", ["Radar", "RFM"]));
+    view.rerender(list(country("PT"), 0, 0, null, null, "zz"));
+    await resolve(requests()[1], hits([]));
+    expect(screen.getByText('No stations match "zz" in Portugal.')).toBeTruthy();
+    view.rerender(list(country("PT"), 0, 0, null, null, "z"));
+    expect(whats()).toEqual(["cc:PT", "search:PT:zz", "search:PT:z"]);
+    expect(screen.getByText('No stations match "zz" in Portugal.')).toBeTruthy();
+    expect(screen.queryByText('No stations match "z" in Portugal.')).toBeNull();
+  });
+
+  // S7. A `landed` reload while searching: the result was for the old list, so it narrows
+  //     nothing on the new one; the new list shows whole until its own search answers, then
+  //     narrows to that. Fails if a result for an older list (`hits.gen`) narrows the new list
+  //     (the old code showed ["A"], the old hits over the new rows, with "1 of 4").
+  it("S7. a landed reload while searching shows the new list whole until its reply lands", async () => {
+    render(list(country("PT"), 0, 0, null, null, "a"));
+    await resolve(requests()[0], listed("PT", ["A", "B", "C"]));
+    await resolve(requests()[1], hits(["PT-A"]));
+    expect(rowNames()).toEqual(["A"]);
+    await emit({ country_code: "PT", outcome: "landed" });
+    await resolve(requests()[2], listed("PT", ["A", "B", "C", "D"]));
+    expect(whats()).toEqual(["cc:PT", "search:PT:a", "cc:PT", "search:PT:a"]);
+    expect(rowNames()).toEqual(["A", "B", "C", "D"]);
+    expect(line()).toBe("4 stations in Portugal · cached 60 min ago");
+    await resolve(requests()[3], hits(["PT-A", "PT-D"]));
+    expect(rowNames()).toEqual(["A", "D"]);
+    expect(line()).toBe("2 of 4 stations in Portugal");
+  });
+
+  // S8. A failed search is said, not shown as no match: no rows, and the line in the list reads
+  //     `Could not search: <the error>`. Fails if the rejection is rendered as an empty result
+  //     ("No stations match …"), or if the error's text is dropped.
+  it("S8. a failed search says so; never 'No stations match'", async () => {
+    const view = render(list(country("FR")));
+    await resolve(requests()[0], listed("FR", ["FIP", "France Inter", "Radio Nova"]));
+    view.rerender(list(country("FR"), 0, 0, null, null, "fi"));
+    await reject(requests()[1], { code: "cache", message: "database is locked" });
+    expect(rowNames()).toEqual([]);
+    expect(screen.getByText("Could not search: cache: database is locked")).toBeTruthy();
+    expect(screen.queryByText(/No stations match/)).toBeNull();
   });
 });

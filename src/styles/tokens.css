@@ -59,6 +59,11 @@
   --space-2: 8px;
   --space-3: 16px;
   --space-4: 24px;
+  /* The station list's row pitch: the body line height (16) plus `--space-2` (8), the gap the
+     list's rows had between them; measured as the pitch of every row at every fit run
+     (`reportList`: row_height 16, pitch 24 uniform; M3b, and 2026-11-30 at 7 169 rows). The
+     virtualised list (M5a) places its rows at it, so it is a token, not a flex gap. */
+  --list-row-pitch: 24px;
   /* DECISION: separators are one CSS px (= 1 pt), the thinnest line the webview draws crisply
      at 1x; the system's own separators read the same. */
   --hairline: 1px;
@@ -112,6 +117,17 @@
   --chip-fg: rgb(0 0 0 / 0.847);
   --chip-radius: 4px;
   --chip-padding: 1px 6px;
+  /* The magnifier in the country row (M5a commit 7): a line icon in the button's own text
+     colour, the size of the ★ glyph beside it at the body font. DECISION, not a measurement. */
+  --icon-size: 12px;
+  --icon-stroke: 1.5px;
+  /* The favourite star in Now Playing (M5a commit 8, Martín 2026-11-30, decision 3): the glyph at
+     20/24, an outline in the secondary label tone, filled amber when the station is a favourite.
+     DECISION, not a measurement: #C8860A as mocked, 3.06:1 on white and 2.73:1 on #F2F2F2 (the
+     chat's reading); #B07408 is the fallback if by-hand check 5 reads it badly on the material. */
+  --text-star: 400 20px/24px var(--font-system);
+  --star-outline: var(--color-label-secondary);
+  --star-fill: #C8860A;
 }
 
 /* The system accent keyword where WebKit has it (16.4+); the literal above otherwise. A custom
@@ -133,6 +149,8 @@
     --color-label-secondary: rgb(255 255 255 / 0.549);
     --color-label-tertiary: rgb(255 255 255 / 0.247);
     --color-label-quaternary: rgb(255 255 255 / 0.098);
+    /* The star's fill in Dark (M5a commit 8, decision 3): the lighter amber the mock gave. */
+    --star-fill: #F3C77A;
     --color-separator: rgb(255 255 255 / 0.098);
     --color-accent: rgb(0 122 255);
 

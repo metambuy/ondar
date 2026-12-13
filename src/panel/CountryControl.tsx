@@ -12,6 +12,12 @@
 // `landed`; a `failed` refresh clears the flag without asking again (an offline page would
 // otherwise loop fetch → fail → event → fetch).
 //
+// The search (M5a commit 7, Martín 2026-11-27: the mock's option B): a magnifier after the ★
+// toggle; open, the row is the field and a close button. The open state and the query are
+// `Panel`'s (Esc and a dot hit close it; the list narrows by it); this renders them and reports.
+// The options carry the country's name alone: the station count is the list's line, which counts
+// the kept rows (radio-browser's `stationcount` counted broken rows too).
+//
 // Groups (0.1.2, F4): Rust sends the list sorted and grouped (`Country.group`, CLDR names); the
 // page renders it in that order and sorts nothing. The main list comes first with no heading,
 // then "Small states" and "Territories" as `<optgroup>`s (Martín, 2026-10-30): a heading says
@@ -34,6 +40,18 @@ type Props = {
   showGeneration: number;
   /** The list landed: `Panel` takes the names (the map names the country). Stable identity. */
   onCountries: (items: Country[]) => void;
+  /** Whether the search is open: the row is the field. `Panel`'s. */
+  searchOpen: boolean;
+  /** The search field's text. `Panel`'s. */
+  query: string;
+  /** Nothing to search (no list for the country, offline): the field opens disabled. */
+  searchDisabled: boolean;
+  /** The magnifier was pressed. */
+  onOpenSearch: () => void;
+  /** A keystroke in the field: its whole text. */
+  onQuery: (query: string) => void;
+  /** The close button was pressed. */
+  onCloseSearch: () => void;
 };
 
 /** The headed groups, in the order Rust sorts them; `main` comes before them, unheaded. */
@@ -42,7 +60,30 @@ const HEADED: { group: CountryGroup; label: string }[] = [
   { group: "territory", label: "Territories" },
 ];
 
-export default function CountryControl({ country, onSelect, mine, onToggleMine, showGeneration, onCountries }: Props) {
+/** The magnifier: drawn in the button's text colour at the icon size (`tokens.css`). */
+function MagnifierIcon() {
+  return (
+    <svg className={styles.icon} viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+      <circle cx="6.5" cy="6.5" r="4.5" />
+      <line x1="10" y1="10" x2="14" y2="14" />
+    </svg>
+  );
+}
+
+export default function CountryControl({
+  country,
+  onSelect,
+  mine,
+  onToggleMine,
+  showGeneration,
+  onCountries,
+  searchOpen,
+  query,
+  searchDisabled,
+  onOpenSearch,
+  onQuery,
+  onCloseSearch,
+}: Props) {
   const [countries, setCountries] = useState<ListedCountries | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -79,14 +120,37 @@ export default function CountryControl({ country, onSelect, mine, onToggleMine, 
   const items: Country[] = countries?.items ?? [{ code: country, name: country, group: "main", station_count: 0 }];
   const option = (c: Country) => (
     <option key={c.code} value={c.code}>
-      {countries ? `${c.name} (${c.station_count})` : c.name}
+      {c.name}
     </option>
   );
+  const name = items.find((c) => c.code === country)?.name ?? country;
   // An error has no countries to describe, and can be a sentence long: it takes a line of its
   // own under the row, wrapped and clamped to three lines, so the select keeps its width (on
   // the row, `nowrap`, it pushed the control off the panel — item 9). The row keeps the short
   // provenance or `loading…`.
   const failed = countries === null && error !== null;
+  if (searchOpen) {
+    return (
+      <div className={styles.stack}>
+        <div className={styles.row} data-measure="country_row">
+          <input
+            type="search"
+            className={styles.grow}
+            data-measure="search_field"
+            aria-label={`Search in ${name}`}
+            autoFocus
+            value={query}
+            disabled={searchDisabled}
+            placeholder={searchDisabled ? "Nothing to search yet" : undefined}
+            onChange={(e) => onQuery(e.target.value)}
+          />
+          <button type="button" aria-label="Close search" title="Close search" onClick={onCloseSearch}>
+            ✕
+          </button>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className={styles.stack}>
       <div className={styles.row} data-measure="country_row">
@@ -116,6 +180,9 @@ export default function CountryControl({ country, onSelect, mine, onToggleMine, 
           onClick={onToggleMine}
         >
           {mine ? "★" : "☆"}
+        </button>
+        <button type="button" aria-label="Search stations" title="Search stations" onClick={onOpenSearch}>
+          <MagnifierIcon />
         </button>
         {!failed && (
           <span className={`${styles.muted} ${styles.nowrap}`} data-measure="countries_provenance">

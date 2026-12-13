@@ -34,8 +34,8 @@
 use ondar_map::format::{Role, Store};
 use ondar_map::frame::{Frame, Lookup, View, dot_radius};
 use ondar_map::gather::{GATHER_KM, Gathered, GroundDot, OUTSIDE_KM, PartRef, Point, gather};
-use ondar_map::laea::{Laea, haversine_km};
-use ondar_map::rules::Pane;
+use ondar_map::laea::{Laea, R_AUTHALIC_KM, haversine_km};
+use ondar_map::rules::{FLOOR_KM_PER_PT, Pane};
 use std::sync::OnceLock;
 
 fn store() -> &'static Store {
@@ -166,7 +166,7 @@ fn an_inset_s_dots_follow_its_box_honolulu() {
     assert!(f.insets.iter().all(|i| i.label != "Hawaii"));
     assert_eq!(f.stats.dots_hidden, 1);
     assert_eq!(drawn(&f), None);
-    assert_eq!(f.dots.len(), g.dots.len() - 1);
+    assert_eq!(f.dots.len() + f.stats.dots_capped, g.dots.len() - 1);
     let f = fit_frame("US", 300, &g);
     assert_eq!(f.stats.dots_hidden, 0);
     let [x, y, w, h] = f.insets.iter().find(|i| i.label == "Hawaii").unwrap().rect;
@@ -227,16 +227,22 @@ fn a_dot_under_a_drawn_box_at_the_fit_is_hidden_and_counted() {
     );
 }
 
-/// PT at the fit (300): its 28 located dots are all drawn, none hidden, the Azores' and
-/// Madeira's inside their boxes, the frame's stats carry the gathering's counts, and the dots
-/// keep the gathering's order (larger first). Fails if an inset's dot is projected with the
-/// view, if the counts are not carried, or if the frame reorders the dots.
+/// PT at the fit (300): of its 28 located dots 25 are drawn, none hidden and 3 cut by the
+/// thinning (M5a commit 4, re-pinned 2026-12-02: a one-station dot under Lisbon's 28, one under
+/// Porto's 6, one under Madeira's 2 in its box; 28 drawn before the rule), the Azores' and
+/// Madeira's inside their boxes, the frame's stats carry the gathering's counts, and the drawn
+/// dots keep the gathering's order (larger first). Fails if an inset's dot is projected with
+/// the view, if the counts are not carried, if the frame reorders the dots, or if the thinning
+/// cuts a different number.
 #[test]
 fn pt_s_dots_at_the_fit() {
     let pts = points("PT");
     let g = store().gather_dots(c("PT"), &pts);
     let f = fit_frame("PT", 300, &g);
-    assert_eq!((f.dots.len(), f.stats.dots_hidden), (28, 0));
+    assert_eq!(
+        (f.dots.len(), f.stats.dots_hidden, f.stats.dots_capped),
+        (25, 0, 3)
+    );
     assert_eq!(
         (
             f.stats.dots_outside,
@@ -245,8 +251,13 @@ fn pt_s_dots_at_the_fit() {
         ),
         (3, 65, 68)
     );
-    let order: Vec<&Vec<String>> = g.dots.iter().map(|d| &d.ids).collect();
     let drawn: Vec<&Vec<String>> = f.dots.iter().map(|d| &d.uuids).collect();
+    let order: Vec<&Vec<String>> = g
+        .dots
+        .iter()
+        .map(|d| &d.ids)
+        .filter(|ids| drawn.contains(ids))
+        .collect();
     assert_eq!(drawn, order);
     assert!(f.dots.windows(2).all(|w| w[0].n >= w[1].n));
     for label in ["Azores", "Madeira"] {
@@ -258,13 +269,18 @@ fn pt_s_dots_at_the_fit() {
             .filter(|d| d.part.role == Role::Inset(i))
             .collect();
         assert!(!mine.is_empty(), "{label} has dots");
-        for gd in mine {
-            let d = f.dots.iter().find(|d| d.uuids == gd.ids).unwrap();
-            assert!(
-                d.x >= x && d.x <= x + w && d.y >= y && d.y <= y + h,
-                "{label} {d:?}"
-            );
-        }
+        // the cut one (Madeira's one-station dot) is not drawn; every drawn one is in its box
+        let drawn_in_box = mine
+            .iter()
+            .filter_map(|gd| f.dots.iter().find(|d| d.uuids == gd.ids))
+            .inspect(|d| {
+                assert!(
+                    d.x >= x && d.x <= x + w && d.y >= y && d.y <= y + h,
+                    "{label} {d:?}"
+                );
+            })
+            .count();
+        assert!(drawn_in_box >= 1, "{label} draws a dot");
     }
 }
 
@@ -284,5 +300,298 @@ fn radius_formula() {
         let want = (dot_radius(d.uuids.len()) * 100.0).round() / 100.0;
         assert_eq!(f64::from(d.r), f64::from(want as f32));
         assert_eq!(d.n as usize, d.uuids.len());
+    }
+}
+
+// ---- M5a commit 4: the dots thinned per view, larger first, no overlap (rule 2, Sum) ----
+
+/// Degrees of latitude for `km` on the ground (the authalic sphere's meridian).
+fn dlat(km: f64) -> f64 {
+    (km / R_AUTHALIC_KM).to_degrees()
+}
+
+/// A synthetic located dot of `n` stations on country `code`'s first part (role `Frame`), at
+/// (lat, lon); its ids `<tag>-0..n`.
+fn dot(code: &str, tag: &str, n: usize, lat: f64, lon: f64) -> GroundDot {
+    let unit = store().countries[c(code)].units[0];
+    GroundDot {
+        lat,
+        lon,
+        ids: (0..n).map(|i| format!("{tag}-{i}")).collect(),
+        place: String::new(),
+        part: PartRef {
+            unit,
+            part: 0,
+            role: Role::Frame,
+        },
+    }
+}
+
+fn gathered(dots: Vec<GroundDot>) -> Gathered {
+    let located = dots.iter().map(|d| d.ids.len()).sum();
+    Gathered {
+        dots,
+        outside: 0,
+        located,
+        total: located,
+    }
+}
+
+fn frame_at(code: &str, h: u32, view: View, g: &Gathered) -> Frame {
+    store()
+        .frame_dots(c(code), &Pane::band(h), view, g)
+        .unwrap()
+}
+
+fn fit(code: &str, h: u32) -> View {
+    store().fit(c(code), &Pane::band(h)).unwrap()
+}
+
+/// Drawn uuids' first members, in the frame's order.
+fn firsts(f: &Frame) -> Vec<String> {
+    f.dots.iter().map(|d| d.uuids[0].clone()).collect()
+}
+
+/// Two dots on PT's mainland whose discs would overlap at the fit (1 km apart, 0.2 pt at PT's
+/// 300 fit) keep the larger (5 stations) and cut the one (1 station), counted in `dots_capped`;
+/// the cut dot's stations stay in `stations_located`. Fails on the unthinned frame (2 drawn,
+/// `dots_capped` 0), if the smaller is kept instead, or if the cut is not counted.
+#[test]
+fn two_overlapping_dots_keep_the_larger_and_count_the_cut() {
+    let g = gathered(vec![
+        dot("PT", "big", 5, 39.5, -8.0),
+        dot("PT", "small", 1, 39.5 + dlat(1.0), -8.0),
+    ]);
+    let f = frame_at("PT", 300, fit("PT", 300), &g);
+    assert_eq!(firsts(&f), ["big-0"]);
+    assert_eq!(f.stats.dots_capped, 1);
+    assert_eq!(f.stats.stations_located, 6);
+}
+
+/// A tie (two one-station dots 1 km apart) keeps the gather's first, whichever way round the
+/// `Gathered` holds them. Fails if the second is kept or both are.
+#[test]
+fn a_tie_keeps_the_gathers_first() {
+    let a = dot("PT", "a", 1, 39.5, -8.0);
+    let b = dot("PT", "b", 1, 39.5 + dlat(1.0), -8.0);
+    let f = frame_at(
+        "PT",
+        300,
+        fit("PT", 300),
+        &gathered(vec![a.clone(), b.clone()]),
+    );
+    assert_eq!(firsts(&f), ["a-0"]);
+    let f = frame_at("PT", 300, fit("PT", 300), &gathered(vec![b, a]));
+    assert_eq!(firsts(&f), ["b-0"]);
+}
+
+/// The rule runs over every dot of the country, never only those on the pane, so a pan at one
+/// scale changes nothing: at one zoom step in from PT's fit, a 5-station dot A 4.5 pt off the
+/// pane's left edge (beyond its radius: not drawn) and a 1-station dot B 4 pt east of it, 0.5 pt
+/// inside (their discs would overlap: r 3.47 + 2.5). B is cut (`dots_capped` 1, nothing drawn):
+/// A holds its place from off the pane. Panned 10 pt left, both are on the pane: A drawn, B
+/// still cut. Fails with the rule applied to the dots on the pane only (B drawn in the first
+/// view), the property the N rule lacked (addendum A2.1).
+#[test]
+fn the_kept_set_is_the_same_before_and_after_a_pan() {
+    let pane = Pane::band(300);
+    let f0 = fit("PT", 300);
+    let scale = (f0.scale / 2.0).max(FLOOR_KM_PER_PT);
+    let view = store()
+        .clamp_view(
+            c("PT"),
+            &pane,
+            View {
+                centre: f0.centre,
+                scale,
+            },
+        )
+        .unwrap();
+    assert_eq!(view.scale, scale, "the zoomed scale survives the clamp");
+    let at = |x: f64| {
+        store()
+            .unproject(c("PT"), &pane, &view, x, pane.height / 2.0)
+            .unwrap()
+    };
+    let (alon, alat) = at(-4.5);
+    let (blon, blat) = at(-0.5);
+    let g = gathered(vec![
+        dot("PT", "a", 5, alat, alon),
+        dot("PT", "b", 1, blat, blon),
+    ]);
+    let f = frame_at("PT", 300, view, &g);
+    assert_eq!((f.dots.len(), f.stats.dots_capped), (0, 1));
+    let panned = store()
+        .clamp_view(
+            c("PT"),
+            &pane,
+            View {
+                centre: [view.centre[0] - 10.0 * scale, view.centre[1]],
+                scale,
+            },
+        )
+        .unwrap();
+    assert_eq!(panned.scale, scale);
+    assert!(
+        panned.centre[0] < view.centre[0],
+        "the pan was not clamped away"
+    );
+    let f = frame_at("PT", 300, panned, &g);
+    assert_eq!(
+        (firsts(&f), f.stats.dots_capped),
+        (vec!["a-0".to_string()], 1)
+    );
+}
+
+/// A zoom step in keeps a dot the fit cut: two dots 0.8 × (r1 + r2) pt apart at PT's fit scale
+/// overlap there (one cut) and, one step in (half the scale, 1.6 × the threshold apart), do not
+/// (both drawn, `dots_capped` 0). Fails if the threshold is not in the view's points.
+#[test]
+fn a_zoom_step_in_keeps_a_dot_the_fit_cut() {
+    let f0 = fit("PT", 300);
+    let threshold_km = (dot_radius(5) + dot_radius(1)) * f0.scale;
+    let g = gathered(vec![
+        dot("PT", "a", 5, 39.5, -8.0),
+        dot("PT", "b", 1, 39.5 + dlat(0.8 * threshold_km), -8.0),
+    ]);
+    let f = frame_at("PT", 300, f0, &g);
+    assert_eq!((f.dots.len(), f.stats.dots_capped), (1, 1));
+    let zoomed = store()
+        .clamp_view(
+            c("PT"),
+            &Pane::band(300),
+            View {
+                centre: f0.centre,
+                scale: f0.scale / 2.0,
+            },
+        )
+        .unwrap();
+    let f = frame_at("PT", 300, zoomed, &g);
+    assert_eq!((f.dots.len(), f.stats.dots_capped), (2, 0));
+}
+
+/// Where the fit has no zoom range (NL at 300: the fit's scale is the 1.5 km/pt floor) no dot is
+/// cut, since a cut dot could never appear: two dots 1 km apart are both drawn. Fails without
+/// the clause.
+#[test]
+fn no_dot_is_cut_where_the_fit_has_no_zoom_range() {
+    let f0 = fit("NL", 300);
+    assert!(
+        f0.scale <= FLOOR_KM_PER_PT,
+        "NL has no zoom range at 300: {}",
+        f0.scale
+    );
+    let g = gathered(vec![
+        dot("NL", "a", 5, 52.1, 5.1),
+        dot("NL", "b", 1, 52.1 + dlat(1.0), 5.1),
+    ]);
+    let f = frame_at("NL", 300, f0, &g);
+    assert_eq!((f.dots.len(), f.stats.dots_capped), (2, 0));
+}
+
+/// An inset's dots are judged where they are drawn, in the box's projection at the fit (Martín,
+/// 2026-12-02, decision 2). Hawaii's box at the US's 300 fit is coarser than the main map (32.6
+/// km/pt against 15.95): two synthetic Hawaii dots (5 and 1 stations), Honolulu and a point east
+/// of it at 0.8 × (r1 + r2) × the box's scale, overlap in the box (one drawn, `dots_capped` 1)
+/// while in the main projection they would be apart, which the test checks from the projections
+/// themselves. Fails with the overlap judged in the main projection for inset dots (both drawn).
+#[test]
+fn inset_dots_are_judged_in_the_box_at_the_fit() {
+    let hawaii = inset_index("US", "Hawaii");
+    let unit = store().countries[c("US")].units[0];
+    let hi = |tag: &str, n: usize, lat: f64, lon: f64| GroundDot {
+        lat,
+        lon,
+        ids: (0..n).map(|i| format!("{tag}-{i}")).collect(),
+        place: String::new(),
+        part: PartRef {
+            unit,
+            part: 0,
+            role: Role::Inset(hawaii),
+        },
+    };
+    let pane = Pane::band(300);
+    let f0 = fit("US", 300);
+    let rect =
+        store().inset_boxes(c("US"), &pane)[usize::from(hawaii)].expect("Hawaii's box at 300");
+    let ins = &store().countries[c("US")].insets[usize::from(hawaii)];
+    let box_scale = ondar_map::frame::inset_projection(ins, rect).unwrap().scale;
+    assert!(
+        box_scale > f0.scale / 0.8,
+        "the box is coarser than the main map: {box_scale} vs {}",
+        f0.scale
+    );
+    let apart_km = 0.8 * (dot_radius(5) + dot_radius(1)) * box_scale;
+    let (lat, lon) = (21.31, -157.86);
+    let l = Laea::new(
+        store().countries[c("US")].lat0,
+        store().countries[c("US")].lon0,
+    );
+    let [hx, hy] = l.fwd(lon, lat).unwrap();
+    let (lon2, lat2) = l.inv(hx + apart_km, hy).unwrap();
+    let g = gathered(vec![hi("hon", 5, lat, lon), hi("east", 1, lat2, lon2)]);
+    let main = |la: f64, lo: f64| store().project(c("US"), &pane, &f0, lo, la).unwrap();
+    let [x1, y1] = main(lat, lon);
+    let [x2, y2] = main(lat2, lon2);
+    let d_main = ((x1 - x2).powi(2) + (y1 - y2).powi(2)).sqrt();
+    assert!(
+        d_main >= dot_radius(5) + dot_radius(1),
+        "apart in the main projection: {d_main}"
+    );
+    let f = frame_at("US", 300, f0, &g);
+    assert!(
+        f.insets.iter().any(|i| i.label == "Hawaii"),
+        "the box is drawn at 300"
+    );
+    assert_eq!(
+        (firsts(&f), f.stats.dots_capped, f.stats.dots_hidden),
+        (vec!["hon-0".to_string()], 1, 0)
+    );
+}
+
+/// The two-pass locate: the first pass's decisions stand. The US slice gathered with the first
+/// 10 groups located (`gather_first`), framed at the fit; then the rest located
+/// (`locate_more`) and framed again: every first-pass dot drawn before is drawn after, and no
+/// first-pass dot cut before is drawn after (a later, smaller dot never un-keeps an earlier
+/// one). The full pass equals `gather_dots`. Fails if the second pass re-sorts the dots or the
+/// rule reads anything but the order.
+#[test]
+fn the_first_pass_s_decisions_stand_in_the_second() {
+    let pts = points("US");
+    let loc = store().locator(c("US"));
+    let (first, rest) = loc.gather_first(&pts, 10);
+    assert_eq!((first.dots.len() <= 10, rest.is_empty()), (true, false));
+    let f1 = frame_at("US", 300, fit("US", 300), &first);
+    let drawn1: Vec<String> = firsts(&f1);
+    let mut full = first.clone();
+    loc.locate_more(&mut full, rest);
+    assert_eq!(full, store().gather_dots(c("US"), &pts));
+    let f2 = frame_at("US", 300, fit("US", 300), &full);
+    let drawn2: Vec<String> = firsts(&f2);
+    let first_ids: Vec<String> = first.dots.iter().map(|d| d.ids[0].clone()).collect();
+    let of_first: Vec<String> = drawn2
+        .iter()
+        .filter(|u| first_ids.contains(u))
+        .cloned()
+        .collect();
+    assert_eq!(of_first, drawn1);
+}
+
+/// Every located dot is drawn, cut or hidden at the fit: the three counts add up to the dots,
+/// at 300 and 178, for the four slices. Fails if a cut dot is also counted hidden, or dropped
+/// uncounted.
+#[test]
+fn the_fit_accounts_for_every_dot() {
+    for cc in ["PT", "US", "BR", "RU"] {
+        let g = store().gather_dots(c(cc), &points(cc));
+        for h in [300, 178] {
+            let f = fit_frame(cc, h, &g);
+            assert_eq!(
+                f.dots.len() + f.stats.dots_capped + f.stats.dots_hidden,
+                g.dots.len(),
+                "{cc} at {h}: {:?}",
+                f.stats
+            );
+        }
     }
 }

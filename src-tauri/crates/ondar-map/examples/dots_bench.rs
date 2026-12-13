@@ -1,8 +1,10 @@
 //! M4c S3: `gather` and the per-dot `locate` timed on the four geo slices, release build. Per
 //! country, 10 warm-ups + 100 runs of each stage, median / p90 ms: `locator` (the country's rings
 //! decoded once), `gather` (Q4), `locate` (every group against the locator) and `all`
-//! (`Store::gather_dots`, the three together, as `map_select`'s task will run it). S3's budget:
-//! each under 10 ms p90. Then the counts, and the fit frame's dot stats at 300 and 178.
+//! (`Store::gather_dots`, the three together, as `map_select`'s task will run it) and `first
+//! pass` (`gather_first` at `LOCATE_FIRST`, the shell's first install since M5a commit 4). S3's
+//! budget: each under 10 ms p90. Then the counts, and the fit frame's dot stats at 300 and 178
+//! with `frame_dots`' own time (the thinning included).
 //!
 //! cargo run -p ondar-map --example `dots_bench` --release [-- PATH]
 //! PATH defaults to src-tauri/resources/map/world.ondarmap. The slices are
@@ -35,7 +37,7 @@
 
 use ondar_map::format::Store;
 use ondar_map::frame::Lookup;
-use ondar_map::gather::{GATHER_KM, Point, gather};
+use ondar_map::gather::{GATHER_KM, LOCATE_FIRST, Point, gather};
 use ondar_map::rules::Pane;
 use std::time::Instant;
 
@@ -102,10 +104,11 @@ fn main() {
                 .sum::<f64>()
         });
         let t_all = stats(|| s.gather_dots(c, &pts));
+        let t_first = stats(|| s.locator(c).gather_first(&pts, LOCATE_FIRST));
         let g = s.gather_dots(c, &pts);
         println!(
-            "{cc} locator {:.3} / {:.3}  gather {:.3} / {:.3}  locate {:.3} / {:.3}  all {:.3} / {:.3}",
-            t_loc.0, t_loc.1, t_g.0, t_g.1, t_l.0, t_l.1, t_all.0, t_all.1
+            "{cc} locator {:.3} / {:.3}  gather {:.3} / {:.3}  locate {:.3} / {:.3}  all {:.3} / {:.3}  first pass (locator + gather + locate {LOCATE_FIRST}) {:.3} / {:.3}",
+            t_loc.0, t_loc.1, t_g.0, t_g.1, t_l.0, t_l.1, t_all.0, t_all.1, t_first.0, t_first.1
         );
         println!(
             "{cc} stations {} groups {} dots {} located {} outside {} (in {} groups)",
@@ -120,15 +123,19 @@ fn main() {
             let pane = Pane::band(h);
             let fit = s.fit(c, &pane).expect("fit");
             let f = s.frame_dots(c, &pane, fit, &g).expect("frame");
+            let t_frame = stats(|| s.frame_dots(c, &pane, fit, &g));
             println!(
-                "{cc} fit at {h}: drawn {} hidden {} (stats {:?})",
+                "{cc} fit at {h}: drawn {} cut {} hidden {} (stats {:?}); frame_dots {:.3} / {:.3} ms",
                 f.dots.len(),
+                f.stats.dots_capped,
                 f.stats.dots_hidden,
                 (
                     f.stats.dots_outside,
                     f.stats.stations_located,
                     f.stats.stations_total
-                )
+                ),
+                t_frame.0,
+                t_frame.1
             );
         }
     }

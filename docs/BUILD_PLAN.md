@@ -4,9 +4,10 @@ Sequence and milestone numbering follow **ONDAR.md** (the tags follow it too —
 M1, not M0). This file exists for exit criteria, the verification ritual, and open questions;
 decisions, versions, and findings live in ONDAR.md — see that file first if the two disagree.
 
-**Ordering logic:** shell + audio → tray/popover → station data → map → spectrum/EQ UI/polish
-→ signing. Audio comes before the popover chrome deliberately: it is the hardest, most
-Rust-heavy part and the thing that makes the app a radio rather than a picture of one.
+**Ordering logic:** shell + audio → tray/popover → station data → map → polish → signing (the
+spectrum/EQ UI was in this line until it was dropped, 2026-12-13: "M5d — dropped"). Audio comes
+before the popover chrome deliberately: it is the hardest, most Rust-heavy part and the thing that
+makes the app a radio rather than a picture of one.
 
 One milestone per session. Do not start the next milestone's work before the previous one's
 exit criteria pass.
@@ -29,7 +30,9 @@ at M2c), no tray.
 4. EQ sliders audibly change the sound; `cargo test -p ondar-audio` passes. *(Since M2c the
    bench is gone and the popover's dev transport carries no EQ sliders, so this criterion is
    **unexercisable by hand until M5** brings the EQ UI. The engine-side claim is held by
-   `eq::tests` and `examples/eq_headroom_sweep.rs` in the meantime.)*
+   `eq::tests` and `examples/eq_headroom_sweep.rs` in the meantime.)* **Closed as dropped, not
+   met** (Martín, 2026-12-13): the EQ UI (M5d) is dropped, so no slider will exercise it; the EQ
+   stays in the chain at flat gains.
 5. Switching stations silences the old station immediately.
 
 CI (fmt/clippy/test/typecheck in GitHub Actions) was not part of this milestone — a separate,
@@ -270,19 +273,22 @@ size is recorded in ONDAR.md — **met**:
 
 ---
 
-## M5 — the five phases (re-cut 2026-10-19)
+## M5 — the phases (re-cut 2026-10-19 into five; M5d dropped 2026-12-13)
 
-**Goal:** the list finds any station and shows one row per station; the audio UI exists; the map
-feels like a map at zoom; the app behaves on the system. Re-cut 2026-10-19 at the ranking session
-(record `_handover/m5-ranking-2026-10-19.md`; decisions in ONDAR.md, "M5 re-cut (2026-10-19)").
-No tester evidence yet, so Martín's list led: if only three fit before audio work, search, the cap,
-favourites. Order: **M5a → M5b → M5d → M5c → M5e**; one phase per session. M5d before M5c because
-M1's EQ exit criterion 4 has been open since September; when the order was set no tester had
+**Goal:** the list finds any station and shows one row per station; the map feels like a map at
+zoom; the app behaves on the system (the audio UI was in this goal until M5d was dropped,
+2026-12-13). Re-cut 2026-10-19 at the ranking session (record `_handover/m5-ranking-2026-10-19.md`;
+decisions in ONDAR.md, "M5 re-cut (2026-10-19)"). No tester evidence yet, so Martín's list led: if
+only three fit before audio work, search, the cap, favourites. Order as set: **M5a → M5b → M5d →
+M5c → M5e** (now M5a → M5b → M5c → M5e); one phase per session. M5d before M5c because M1's EQ
+exit criterion 4 had been open since September; when the order was set no tester had
 mentioned the map (F7 did on 2026-11-04: zoom does nothing on the Faroe Islands). Martín may swap
 c and d, the phases are independent. **M5e1 pulled forward 2026-11-04** (F5's play/pause).
 **Beta cut 2026-11-06:** M5e1, then the lost-device pause, then M5a and M5b; M5d out (see "Beta",
 below). **Re-ordered 2026-11-23** (Martín, after merge A's F6 review): **0.1.4 (merge A) → M5a →
 merge B (the lost-device pause and the pause rules) → M5b**; B still lands before the strangers' beta.
+**M5d dropped 2026-12-13** (Martín; "M5d — dropped", below): four phases remain, **M5a, M5b, M5c,
+M5e**. **Re-ordered 2026-12-13:** **0.1.5 (M5a part 1) → M5a part 2 → merge B → M5b**.
 
 **Every phase:** Step 0 with the buy-before-build paragraph — the crates and OS facilities checked,
 each with name, version, what it covers, what it misses against our use, why not (ONDAR.md, "Buy
@@ -308,19 +314,72 @@ France. **The cap and search are one decision** (D-cap, D-search).
   at the largest country's full count. **Instrument:** list render time and map gather time versus
   row count on the current build, USA (the largest by radio-browser's count) and France; with the
   full list's SQLite size and fetch time. The bar is set from the measurement, then the cap goes.
-- [ ] Lift the cap, after the measurement, never blind.
-- [ ] Local search with folding ("rádio" = "radio"), debounced, over the selected country's full
-      cached list as you type.
+- [x] Lift the cap, after the measurement, never blind. Done 2026-12-02 (M5a commit 5), after Step
+      0's measurement and the virtualised list (commit 3) and the dots' thinning (commit 4).
+      Measured at the live US list that day (12 013 fetched, 11 997 kept): B1 47 and 51 ms (the
+      reply 45 and 49 of it), B2 4, **B4 278/279 (failed: the quadratic gather at 6 783 located
+      points)**, B5 0 dropped, B6 75 ms (failed); the bars were then re-set (below). On the pinned
+      list (12 204 stations, 2026-12-11) after the two commits below: B1's render 2 ms (the reply
+      55 to 57 ms, 5.7 MB, recorded), B2 5, **B4 78/83** (every dot 94/95), B5 0 of 361, the write
+      54 to 60 ms: every bar passes.
+- [x] Placeholder points are no coordinates (Martín 2026-12-11, `4a512ec`): a point holding 3 or
+      more stations whose largest broadcaster (homepage or stream-url registrable domain, either
+      joins) holds fewer than 9 in 10 gives its stations no dot; they stay in the list and the
+      search. 1.46 % of the pre-import located stations lose their dot, 0.41 % of the import's
+      piled ones keep one (ONDAR.md, "M5a part 1", names what is cut).
+- [x] The gather near-linear and the locate's exact shortcuts (`90ea5b8`, Martín's decision 2 of
+      2026-12-11: only if B4 still failed after the rule; it read 112/112): Q4's and S3's answers
+      bit for bit, the old code kept in the tests as the reference. The two-pass locate stays.
+- [x] Local search with folding ("rádio" = "radio") over the selected country's full cached list
+      as you type: Rust's `search_country` (`de0fead`), the field behind the magnifier (commit 7,
+      `a710fb9`); not debounced: one request in flight, the latest wins (B3 17 and 22 ms at "r"
+      after `9e5e84f`, 2026-12-13).
 - [ ] "Search all countries" (a row, or Enter) via the API's search endpoint, debounced; results in
       the same list with the country flag; offline, that row is disabled with a state and local
       search still works.
-- [ ] Favourites: the star to the right of the country dropdown (0.1.1 ships it as a hypothesis;
-      M5a keeps or moves it on the testers' word).
-- [ ] `missing_docs` flip: `ondar-stations`.
+- [x] Favourites: the star moved into Now Playing beside the station's name, outline or filled
+      amber (Martín 2026-11-27; commit 8, `15b1d26`).
+- [x] `missing_docs` flip: `ondar-stations`. Done 2026-12-12 (M5a commit 9): 89 public items
+      documented, `#![deny(missing_docs)]` at the crate root.
+- [x] **Part 1 complete** (2026-12-13; ONDAR.md, "M5a part 1"): the cap lifted, the search within
+      the country, the dots thinned, the placeholder rule, the gather near-linear, the star; the
+      code review's F1 and F2 fixed (`9e5e84f`). Ships as 0.1.5. **Part 2** next, after 0.1.5:
+      the search across countries (the box below), and the review's backlog for this display
+      path:
+  - F4: a stale `pendingFocus` after Home on row 0 or End on the last row (the next render
+    focuses a row the user did not choose).
+  - F5: `focusedIndex` is an index while rows are keyed by uuid (a reload can unmount the
+    focused row).
+  - F6: no scroll reset when the search or the dot filter narrows (the best matches can be off
+    screen).
 
-**Exit:** France selected, "rádio" and "radio" return the same stations from all 3690 within the
-measured bound; the largest country renders and gathers within its bar; "BBC" with France selected
-reaches BBC stations in one action; offline, the global row says so and local search still works.
+**The bars** (re-set 2026-12-11, Martín; each with its reason and what fails it):
+
+- **B1** the list's render, commit + paint, **≤ 10 ms median at any list size**; the reply's time and
+  size are recorded, not a bar. Why: the reply grows with radio-browser's directory (the US went
+  from 7 169 to 12 204 rows in two weeks), which a rendering bar must not track; the virtualised
+  render does not grow. Fails: a render in proportion to the rows (no window, a measuring pass over
+  every row: commit 81 + paint 264 ms plain at 7 169).
+- **B2** a show with the list mounted ≤ 25 ms median (M3b rule (i)), unchanged. Fails: a show
+  re-rendering every row.
+- **B3** a keystroke → the narrowed list painted, at `r`, ≤ 50 ms median, measured at commit 7,
+  unchanged. Fails: the search answering full rows, the page re-rendering every match, a debounce
+  longer than the budget.
+- **B4** a select → **the first dots painted ≤ 100 ms p90**, at the US on the pinned list
+  (`_handover/m5a-part1/ranked-US-2026-12-11.json`) after the placeholder rule; the time to every
+  dot recorded. Why: the first dots are what the user waits on, and a pinned list holds the input
+  still while radio-browser's moves (the bulk import of 2026-12-01). Fails: a gather or locate
+  that is quadratic again (278/286 with Q4's form and the import's piles), the first install
+  waiting for every locate.
+- **B5** scroll, 6 s at the US, 0 dropped frames, unchanged. Fails: layout from thousands of
+  `<li>`.
+- **B6 dropped as a bar** (2026-12-11): the cache write runs on the DB thread, off the screen's
+  path. `write_ms` is recorded per row: 54 to 60 ms at 12 204 rows, ~4.5 µs a row.
+
+**Exit:** France selected, "rádio" and "radio" return the same stations from all 3690 within B3;
+the largest country renders within B1, B2 and B5, and its first dots are painted within B4 on the
+pinned list; "BBC" with France selected reaches BBC stations in one action; offline, the global
+row says so and local search still works.
 
 ### M5b — one row per station
 
@@ -342,7 +401,17 @@ chosen, fail-over to the next — not data cleaning. It changes the list's data 
 mp3 128k with no user action; existing favourites survive (test); no group mixes homepages in the
 five-country sample, or the rule says what happens when one does.
 
-### M5d — audio UI
+### M5d — dropped (Martín, 2026-12-13)
+
+No equaliser UI, no presets, no spectrum strip. The beta had already left M5d out (2026-11-06);
+on 2026-12-13 Martín dropped it from the roadmap. The EQ code stays in the chain as it is (the
+biquad `Source` adapter at flat gains, with its soft-clip stage); no removal commit. M1's exit
+criterion 4 is closed as dropped, not met. The trade-off the section's first line named, the
+apprenticeship's showcase, was raised by the chat and accepted. The `ondar-audio` `missing_docs`
+flip goes with the next phase that touches the crate ("Every phase", above). The plan as it
+stood, for the record:
+
+<details><summary>M5d as planned (2026-10-19 to 2026-12-13)</summary>
 
 The apprenticeship's showcase: a built feature nobody can use since M2c retired the bench.
 
@@ -367,6 +436,8 @@ The apprenticeship's showcase: a built feature nobody can use since M2c retired 
 
 **Exit:** moving a slider changes the sound immediately and silently; the spectrum reacts to
 music; CPU within the bar set from the instrument.
+
+</details>
 
 ### M5c — the map at zoom
 
@@ -394,6 +465,9 @@ feel more like a map; rivers too (D-map).
 - [ ] The B5 fix.
 - [ ] Finer levels for frames finer than 1.5 km/pt (F7, 2026-11-04), the floor set from Natural
       Earth 10m's measured vertex spacing; the zoom controls show their limits.
+- [ ] **Review F3 of M5a part 1** (2026-12-13), decided here: dots whose centres lie closer than
+      r1 + r2 at the 1.5 km/pt floor are cut at every zoom (their stations are in the list). The
+      finer levels move the floor; decide then whether the cut stays or the floor keeps them.
 - [ ] Format v4, if the lines need it.
 - [ ] `missing_docs` flip: `ondar-map` and `ondar-map-build`; `laea.rs:1-4` if not already done
       (re-dated in the 2026-10-19 docs commit).
@@ -438,12 +512,18 @@ state has a test.
 
 ### Parked (2026-10-19)
 
+- **The "unchanged" list answer per show** (M5a Step 0's recommendation; Martín 2026-11-30,
+  decision 1): a show re-requests the list and re-sends every row (the pinned US list's 5.7 MB
+  reply, 55 to 57 ms, 2026-12-11; it was 3.2 MB and 24 ms at the capped list); a `list_stations`
+  answer of "unchanged since generation N" would save it. Not in part 1; the show is 5 ms median
+  at the US without it (B2, the virtualised list, 2026-12-11).
 - **Tray animation** — neither animate nor redesign until a tester notices the playing state
   (D-tray; Martín: testers will not notice).
 - **Onboarding** (first launch picks a country from the locale and plays a top station) — until a
   tester reports the first launch as confusing.
-- **Coordinate inference** for the stations without `geo` (20.7 %, 2026-09-21; the `cities.js`
-  reservation) — measured in M5c's Step 0 as a read-only agent task, decided after; no reopening
+- **Coordinate inference** for the stations without `geo` (20.7 % had coordinates, 2026-09-21,
+  eight countries; over the same eight on 2026-12-11, 42.3 % after radio-browser's import of
+  2026-12-01, **16.8 % after the placeholder rule**; the `cities.js` reservation) — measured in M5c's Step 0 as a read-only agent task, decided after; no reopening
   of M2 without that number (D-coordinates).
 - **The update button in the user's own accent** (0.1.2 review, 2026-10-30): WebKit's
   `AccentColor` is a fixed `rgb(0 122 255)` in WKWebView, never the user's choice; following it needs
@@ -478,6 +558,14 @@ state has a test.
   Under merge B: the F6 review's finding 3 (Reconnecting → Pause → Resume writes `Playing` with no
   ring).
 
+- **M5a part 1's review backlog** (2026-12-13, `_handover/m5a-code-review-2026-12-13.md`; F3 under
+  M5c, F4 to F6 under M5a part 2):
+  - F7: the search's folded-name index (`folded`, one per country listed in the process, ~1 MB at
+    the US) is never evicted; the cache fallback in `search_country` would cover a miss.
+  - F9: `src/test-setup.ts` copies the 24 px row pitch (`LIST_ROW_PITCH`) instead of reading
+    `--list-row-pitch` from `tokens.css`, so a token change would leave the list tests on the old
+    pitch.
+
 ### Beta (decided 2026-11-06)
 
 **Audience:** strangers, through a public link. Apple Silicon only.
@@ -489,7 +577,8 @@ with the state `Playing`; the output opened pinned by UID, our own follow, a 3 s
 that just appeared, the session re-attached without a reconnect; exit: heard within 4 s, 4 of 4,
 never `Playing` in silence; built 2026-11-19 on `lost-device`, hardened by F4–F7 after two code
 reviews (2026-11-23/27), **released as 0.1.4 on 2026-11-27 and merged, tag `beta1a-done`**; ONDAR.md,
-"Release 0.1.4"); then **M5a, next**; then **B, the pause rules**: Ondar pausing
+"Release 0.1.4"); then **M5a**, part 1 complete on `m5a` (2026-12-13; ONDAR.md, "M5a part 1"), shipping as **0.1.5**,
+then **M5a part 2** (the search across countries); then **B, the pause rules**: Ondar pausing
 itself when the previous output device no longer exists, on every output type, a manual switch
 playing on (the Step 0 of 2026-11-09: the device list is current at the change, 14 of 14 losses), a
 pause from any source in any state with a session, and with it the M5e1 review's findings 1, 2, 4,
@@ -502,7 +591,7 @@ periodic update check and page-error forwarding (from M6); zoom controls that sh
 Natural Earth and radio-browser.info, licence, privacy, how to report a problem); a `LICENSE` file
 and third-party licence notices.
 
-**Out, after the beta:** M5d; M5c; the rest of M5e; the universal binary, DMG art and CI release
+**Out, after the beta:** M5c; the rest of M5e; the universal binary, DMG art and CI release
 workflow.
 
 **Open, each decided before the beta:** the licence (`src-tauri/Cargo.toml` says MIT and the repo

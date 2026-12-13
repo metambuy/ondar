@@ -333,6 +333,7 @@ pub fn run() {
             commands::stations::list_countries,
             commands::stations::list_stations,
             commands::stations::search_stations,
+            commands::stations::search_country,
             commands::stations::list_favourites,
             commands::stations::add_favourite,
             commands::stations::remove_favourite,

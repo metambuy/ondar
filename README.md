@@ -46,8 +46,8 @@ Icons are generated from `src-tauri/icons/ondar-icon-master.svg` — regenerate 
    or `error [network]` after 5 attempts (1+2+4+8+16 s).
 4. EQ sliders audibly change the sound, and the output stays bounded below ±1.0 however
    far a band is boosted; `cargo test -p ondar-audio` passes. *(Unexercisable by hand since
-   M2c retired the bench and until M5 brings the EQ UI; `eq::tests` and
-   `examples/eq_headroom_sweep.rs` hold the engine-side claim.)*
+   M2c retired the bench; closed as dropped, not met, on 2026-12-13, when the EQ UI (M5d) was
+   dropped; `eq::tests` and `examples/eq_headroom_sweep.rs` hold the engine-side claim.)*
 5. Switching stations silences the old one immediately.
 
 ## Layout

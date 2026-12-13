@@ -157,18 +157,33 @@
   white-space: nowrap;
 }
 
-/* The station list: the scrolling band. One row per `<li>`, one gap between rows, so the row
-   pitch is the row's line height plus `--space-2`. */
+/* The station list, virtualised (M5a commit 3). `.list` is the scrolling band, the viewport the
+   harness reports as `list_viewport`. `.listRows` is the `<ul>`, as tall as every row at the
+   pitch: `--list-total` is the row count, set by `StationList` through a ref as `Panel` sets
+   `--panel-height`. Only the rows in the window plus an overscan exist; each `.listRow` is placed
+   at its index times the pitch (`--row-index`, set the same way). The pitch, `--list-row-pitch`,
+   is the row's line height plus the rhythm's gap, the flex gap this list had before: measured
+   uniform at every fit run (row 16, pitch 24). The CSS does the arithmetic; no inline style. */
 .list {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+}
+
+.listRows {
   margin: 0;
   padding: 0;
   list-style: none;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
+  position: relative;
+  height: calc(var(--list-total, 0) * var(--list-row-pitch));
+}
+
+.listRow {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  transform: translateY(calc(var(--row-index, 0) * var(--list-row-pitch)));
 }
 
 /* A station row is a button (keyboard reachable, labelled) drawn as a line of text, not as a
@@ -394,4 +409,48 @@
   color: var(--map-controls-fg);
   border: var(--map-stroke) solid var(--map-controls-stroke);
   border-radius: var(--map-inset-radius);
+}
+
+/* The magnifier (M5a commit 7): a line drawing in the button's text colour, so both appearances
+   and the disabled state follow the native button. */
+.icon {
+  display: block;
+  width: var(--icon-size);
+  height: var(--icon-size);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--icon-stroke);
+  stroke-linecap: round;
+}
+
+/* Now Playing's first line: the name, clamped, and the favourite star right of it (M5a commit 8). */
+.nameRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+/* The favourite star: a glyph, not a push button; an outline by default, filled when the station
+   is a favourite (`tokens.css`, `--star-*`). Disabled, the native button greys it. */
+.star {
+  appearance: none;
+  -webkit-appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 0;
+  background: none;
+  font: var(--text-star);
+  color: var(--star-outline);
+}
+
+.starFilled {
+  color: var(--star-fill);
+}
+
+.star:disabled {
+  color: var(--color-label-tertiary);
+}
+
+.star:focus-visible {
+  outline: var(--hairline) solid var(--color-accent);
 }

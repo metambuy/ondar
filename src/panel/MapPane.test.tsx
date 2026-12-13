@@ -64,6 +64,7 @@ const frame = (n: number): Frame => ({
     missing_blobs: 0,
     insets_dropped: 0,
     dots_hidden: 0,
+  dots_capped: 0,
     dots_outside: 0,
     stations_located: 0,
     stations_total: 0,

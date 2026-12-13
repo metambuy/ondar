@@ -37,8 +37,10 @@ completes a show or resize only when the page reports the generation; a 250 ms f
 `trigger=fallback` on a healthy page is a defect), `panel_view_back`, `get_panel_layout`.
 
 **Stations** (`commands/stations.rs`), all `async` messages to the service's DB thread:
-`list_countries`, `list_stations`, `search_stations`, `list_favourites`, `add_favourite`,
-`remove_favourite`, `list_recents`. Lists carry provenance (`source`, `fetched_at`, `age_secs`,
+`list_countries`, `list_stations`, `search_stations`, `search_country` (M5a: the uuids of the
+selected country's stored rows whose folded name holds the folded query, in rank order, every
+match, with the total; never a fetch), `list_favourites`, `add_favourite`, `remove_favourite`,
+`list_recents`. Lists carry provenance (`source`, `fetched_at`, `age_secs`,
 `refreshing`); an expired list is served at once while Rust refreshes it, and only a missing one
 waits, bounded by the client's 200 s budget. Errors are `{ code: "stations", message }` (nothing
 cached, a truncated list, a cache failure, the directory unavailable) or `invalid_argument`. Rust
@@ -52,9 +54,11 @@ stored list (`cached_stations`, never a fetch) is gathered in a spawned task tha
 selection under the session lock, installs the dots and emits `map:changed` (no payload; the page
 pulls, the view is kept); a `stations:updated` `landed` for the selected country does the same.
 `map_hit(pt)` answers the newest frame's nearest dot within `r + 2` pt (`MapHit`) or `null`; a click
-never plays. The page narrows the list to the hit's uuids (`Panel`'s `dotFilter`, view state): the
-one filter the page applies, to rows Rust ranked. **Esc** clears that filter if one is set (transport
-pane), otherwise calls `panel_escape`; `panel_escape` itself is unchanged.
+never plays. The page narrows the list to the hit's uuids (`Panel`'s `dotFilter`, view state), to rows Rust
+ranked; the search (`search_country`'s uuids, M5a) is the page's other narrowing, and the two are
+applied one at a time, never together: opening the search clears the dot filter, a dot click
+closes the search. **Esc** closes the search if it is open, otherwise clears the dot filter if one
+is set (transport pane), otherwise calls `panel_escape`; `panel_escape` itself is unchanged.
 
 **Updater** (`commands/updater.rs`): `update_install`, `async`, no arguments. Rust holds the update
 its launch check found; a success never answers (the app restarts), a failure is

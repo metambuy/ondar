@@ -11,6 +11,12 @@
 // The pane draws them, marks the one holding the playing station, labels the one under the
 // pointer, and turns a click into `map.hit`, whose answer goes to `Panel` as the list's filter.
 // The map never plays. Dots are not keyboard-reachable (decision 6): the list is the route.
+// M5a: Rust thins the dots per view (larger first, no overlap at the view's scale; more appear
+// on zooming in, except dots whose centres lie closer than r1 + r2 at the 1.5 km/pt floor, which
+// stay hidden at every zoom, their stations in the list; decided in M5c) and installs them once,
+// or in two passes when the gather yields more than `LOCATE_FIRST` (400) groups, so
+// `map:changed` arrives once or twice per select; the pane pulls on each, as on any other, and
+// draws what the frame holds.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { map, onMapChanged } from "../api";
 import type { Dot, Frame, MapBand, MapHit, MapInputs, MapReply, MapStatus, Shape } from "../api";

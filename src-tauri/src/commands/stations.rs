@@ -6,7 +6,7 @@
 
 use tauri::State;
 
-use ondar_stations::{ListedCountries, ListedStations, Station};
+use ondar_stations::{ListedCountries, ListedStations, SearchHits, Station};
 
 use crate::AppState;
 use crate::error::OndarError;
@@ -35,6 +35,18 @@ pub async fn search_stations(
         return Err(OndarError::InvalidArgument("query is empty".into()));
     }
     Ok(state.stations.search_stations(&query).await?)
+}
+
+/// The search within one country (M5a): the uuids of the stored list's rows whose folded name
+/// holds the folded query, in rank order, every match, and their count; never a fetch. A blank
+/// query or a bad code is `invalid_argument`.
+#[tauri::command]
+pub async fn search_country(
+    state: State<'_, AppState>,
+    country_code: String,
+    query: String,
+) -> Result<SearchHits, OndarError> {
+    Ok(state.stations.search_country(&country_code, &query).await?)
 }
 
 #[tauri::command]

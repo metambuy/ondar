@@ -28,6 +28,13 @@ dns-lookup = "4.0.2"
 # The country list's sort key (0.1.2, F4): NFD, to drop the accents a Latin letter carries. 2.3.0,
 # already in the tree (url → idna → idna_adapter); no new package.
 icu_normalizer = { version = "2.3", default-features = false, features = ["compiled_data"] }
+# The registrable domain (eTLD+1) for the map's placeholder rule (M5a, `placeholder.rs`): the
+# Public Suffix List compiled into a match, no_std, no unsafe, one dependency (psl-types). Pinned
+# exact: each release is one list (2.1.276, 2026-12-09, carries the list of 2026-12-08_20-45-04_UTC,
+# 10 575 rules, checked equal to publicsuffix.org's that day); a refresh is a version bump in its
+# own commit. Buy before build in ONDAR.md (M5a part 1): `publicsuffix` 2.3.0 parses a list we
+# would ship and refresh as a file; `addr` 0.15.6 wraps `psl` with parsers we do not need.
+psl = "=2.1.276"
 # The service's fetch runtime (multi-thread, two workers), the retry backoff sleeps, and the
 # discovery's `spawn_blocking` + `timeout` (`rt` is in `rt-multi-thread`).
 tokio = { version = "1.52", features = ["rt-multi-thread", "time", "sync"] }
