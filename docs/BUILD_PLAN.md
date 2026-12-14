@@ -395,7 +395,7 @@ chosen, fail-over to the next — not data cleaning. It changes the list's data 
 - [ ] Group; best stream = highest bitrate, codec tie-break; fail-over to the next stream on
       error, on the reconnect path (a first-class feature already).
 - [ ] Favourites keep storing a stream uuid, displayed by station; migration test.
-- [ ] `missing_docs` flip: `ondar-stations`.
+- [x] `missing_docs` flip: `ondar-stations`. Done at M5a commit 9 (2026-12-12), ahead of this phase.
 
 **Exit:** France Info appears once and plays aac 192k; a test double that kills that URL falls to
 mp3 128k with no user action; existing favourites survive (test); no group mixes homepages in the

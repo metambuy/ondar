@@ -44,7 +44,8 @@ match, with the total; never a fetch), `list_favourites`, `add_favourite`, `remo
 `refreshing`); an expired list is served at once while Rust refreshes it, and only a missing one
 waits, bounded by the client's 200 s budget. Errors are `{ code: "stations", message }` (nothing
 cached, a truncated list, a cache failure, the directory unavailable) or `invalid_argument`. Rust
-records a play itself; the page never fetches, filters or ranks.
+records a play itself; the page never fetches or ranks, and filters only by a uuid set Rust answered
+(the dot filter and the search, below).
 
 **Map** (`commands/map.rs`): `map_select(code)`, `map_pull(inputs)` and `map_hit(pt)`. Replies, not
 events; every reply carries `seq`, and the page draws one only if it is newer than the frame on

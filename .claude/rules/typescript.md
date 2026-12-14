@@ -31,6 +31,13 @@ paths:
   `src/test-setup.ts` gives the list's viewport its measured size and sets the pitch on the root,
   scoped to `[data-measure="list_viewport"]`: a stub that changes what another test measures is
   an instrument fault.
+- **The search's display rule** (M5a, review F1, `9e5e84f`): one `search_country` in flight, the
+  latest wins; a result narrows the list only when it is for this source and this list
+  (`hits.gen === shown.gen`), so a reload shows whole until its own reply lands, and the empty line
+  names the shown result's query (`No stations match "${hits.query}"`), never the query being
+  typed; the review's `hits.query === q` would flash the whole list between every keystroke and its
+  reply. A failed search shows no rows and `Could not search: <error>`. The search and the dot
+  filter narrow one at a time, never together (`.claude/rules/ipc.md`).
 - `measure.ts` and the `?measure=` drivers are debug-only and must stay inert otherwise; the
   release binary's `strings` carries no `measure[`.
 - `vite.config.ts` builds the one entry, `panel.html`; its explicit input map is what ships it.

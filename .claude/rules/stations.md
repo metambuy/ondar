@@ -23,7 +23,8 @@ paths:
 - **Ranking is Rust's:** drop broken and empty-url rows, dedupe on the folded name + url (the one
   fold, `filter::fold`: trimmed, lower-cased, NFD with the marks dropped, `’` and NBSP folded),
   sort votes → known bitrate first → clicktrend; **no cap** (M5a, 2026-12-02: the list is stored
-  and listed whole; it was 750 from M3 to 0.1.4). The page never fetches, filters or ranks.
+  and listed whole; it was 750 from M3 to 0.1.4). The page never fetches, ranks, or filters by a rule of its own: its two narrowings (a dot's uuids,
+  the search's) are sets Rust computed.
 - **The search within a country is Rust's** (M5a): `search_country(cc, query)` answers the uuids
   of the stored list's rows whose folded name holds the folded query (`filter::fold`, the one
   fold), in rank order, every match, with the total; the service keeps the folded names of the

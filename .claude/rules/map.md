@@ -49,8 +49,9 @@ The decisions and figures: ONDAR.md, "M4: the drawn map", the M4a and M4b sectio
   land, down to 28 × 12 pt of land, else it is dropped at that band. The tool computes the scales
   and stores them; the frame reads them (`Store::inset_boxes`) and never searches. Hawaii alone may
   drop at 178. The tool refuses a label wider than its box at 178 or 300.
-- **The page draws three layers and nothing else:** neighbours; the land, one flat tone per theme
-  with its hairline on the same path; subdivisions above; then the insets with whole labels. No
+- **The base map is three layers and nothing else:** neighbours; the land, one flat tone per theme
+  with its hairline on the same path; subdivisions above; then the insets with whole labels. The dots, the playing ring, the hover
+  plate and the filter chip are drawn above it (below). No
   filter, no opacity, no `<use>` (WebKit styles a `<use>` clone as the original). Every colour and
   width is a token. One `map_pull` in flight, once per animation frame while input is pending; a
   reply is drawn only if its `seq` is newer than the frame on screen.

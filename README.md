@@ -2,7 +2,7 @@
 
 macOS menu bar radio player. Tauri v2 + Rust core. See `ONDAR.md` for the project document.
 
-## Status: M1 to M4 done (`m4c-done`); M5e1 done; beta item 1 A done; 0.1.4 released 2026-11-27
+## Status: M1 to M4 done (`m4c-done`); M5e1 done; beta item 1 A done; M5a part 1 done (`m5a1-done`); 0.1.5 released 2026-12-13
 
 M1 (scaffold + audio engine), M2 (tray + NSPanel popover, merged 2026-09-21 at `m2d-done`), M3
 (stations, `defect-b-done`) and M4 (the drawn map, `m4c-done`) are done. 0.1.0, signed and
@@ -11,9 +11,9 @@ the popover, the expanded height capped to the display the tray icon is on (598 
 display, 720 pt where it fits), resized and repositioned in one frame change after the page has
 committed the new layout. The M1 bench window retired at M2c into the popover;
 since M3b the popover is the product's collapsed view: Now Playing (name, the live ICY title,
-flag · codec · bitrate), the transport row (play/pause, stop, ★ favourite, volume), the country
+flag · codec · bitrate), the transport row (play/pause, stop, volume) with the ★ favourite beside the station's name in Now Playing (M5a, 0.1.5), the country
 select with a ★ toggle beside it for favourites and recents, and the station list — eight rows
-of the selected country's ranked list, scrolling. No EQ sliders until M5.
+of the selected country's ranked list, scrolling. A search within the selected country, behind the magnifier in the country row or opened by typing (M5a, 0.1.5). No EQ sliders, ever: M5d was dropped 2026-12-13 (exit criterion 4 below).
 
 ## Prerequisites (macOS, Apple Silicon)
 

@@ -110,9 +110,14 @@ lines: `cargo fmt`, the clippy line, `cargo test --workspace`, `cargo deny check
 known kinds, matched by module and message (any other WARN fails the gate):
 `stream_download::http: content length header missing` (a server without `Content-Length`,
 2026-11-02), `symphonia_bundle_mp3::layer3: mpa: invalid main_data_begin, underflow by N bytes`
-(the MP3 decoder joining a live stream mid-reservoir, inferred; 2026-11-02) and
+(the MP3 decoder joining a live stream mid-reservoir, inferred; 2026-11-02),
 `ondar_audio::engine: output stream error: Xrun: A buffer underrun or overrun occurred.` (cpal's
-output callback missed a deadline; 2026-11-06, open as F8, logged at WARN, not filtered). CI is judged by `gh run view <id> --json conclusion` (`success`), never by
+output callback missed a deadline; 2026-11-06, open as F8, logged at WARN, not filtered) and
+`symphonia_bundle_mp3::demuxer: skipping junk at N bytes` (junk before the first frame of a real mp3
+stream, which then plays; 0.1.5's check U, 2026-12-13). **This one is also defect B's signature**
+(ONDAR.md, "Defect B", Step 0: a false MP3 marker and the demuxer's unbounded junk-skipping left 4 of
+22 AAC streams stuck in `Connecting`): harmless only while it is bounded and audio follows; repeating
+without end, with the state stuck at `Connecting`, it fails the gate. CI is judged by `gh run view <id> --json conclusion` (`success`), never by
 reading the log. The toolchain is pinned
 (`rust-toolchain.toml` at the root; `rustup` follows the file, CI names no version), so the gates
 here and in CI run the same compiler; a bump is its own commit (ONDAR.md, "Repo tooling").
