@@ -6,8 +6,12 @@
 //! `hidebroken=true` is the broken filter, no compression, DNS inside `connect_timeout`.
 //! Network I/O goes through [`Transport`] and time through [`Timing`], so the tests inject
 //! both.
+//!
+//! The station lists (a country's, the directory) are parsed as their bodies arrive
+//! ([`read_rows`], B8, 2026-12-15): the directory's 80.9 MB never sits in memory whole.
 
 use std::future::Future;
+use std::io::{BufReader, Read};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
@@ -115,10 +119,149 @@ impl Request {
     }
 }
 
+/// A body still arriving, read chunk by chunk.
+pub trait Body: Send {
+    /// The next bytes, or `None` at the body's end; an error is the transport's text (a cut
+    /// connection, `READ_TIMEOUT` without a byte, the request's total).
+    fn chunk(&mut self) -> BoxFuture<'_, Result<Option<Vec<u8>>, String>>;
+}
+
+/// An answer whose head has arrived and whose body has not been read.
+pub struct Incoming {
+    /// The HTTP status, redirects already followed.
+    pub status: u16,
+    /// The `ETag` header, when the server sent one.
+    pub etag: Option<String>,
+    /// The body.
+    pub body: Box<dyn Body>,
+}
+
 /// HTTP GET, bounded by `total`. Implemented by reqwest and by the tests' fake.
 pub trait Transport: Send + Sync {
-    /// GET `req.url`, the whole exchange bounded by `total`; an error is the transport's text.
-    fn get(&self, req: Request, total: Duration) -> BoxFuture<'_, Result<Response, String>>;
+    /// GET `req.url` up to the answer's head. `total` bounds the whole exchange, the body's
+    /// chunks included; an error is the transport's text.
+    fn open(&self, req: Request, total: Duration) -> BoxFuture<'_, Result<Incoming, String>>;
+
+    /// [`Transport::open`], with the whole body read: for the small answers.
+    fn get(&self, req: Request, total: Duration) -> BoxFuture<'_, Result<Response, String>> {
+        let opened = self.open(req, total);
+        Box::pin(async move {
+            let incoming = opened.await?;
+            let (status, etag) = (incoming.status, incoming.etag);
+            let body = read_whole(incoming.body).await?;
+            Ok(Response { status, body, etag })
+        })
+    }
+}
+
+async fn read_whole(mut body: Box<dyn Body>) -> Result<Vec<u8>, String> {
+    let mut whole = Vec::new();
+    while let Some(chunk) = body.chunk().await? {
+        whole.extend_from_slice(&chunk);
+    }
+    Ok(whole)
+}
+
+/// The chunks that may wait between the download and the parser: a slow parser holds the
+/// download back (the async side awaits, so no runtime worker blocks) instead of the body
+/// piling up in memory.
+const BODY_CHUNKS: usize = 4;
+/// The parser's read buffer: `serde_json` reads a byte at a time.
+const PARSE_BUFFER: usize = 64 * 1024;
+
+/// Why an answer with a good status gave nothing.
+enum ReadError {
+    /// The body did not arrive whole: the attempt failed, and is retried like a refused connect.
+    Transport(String),
+    /// The body is not what the endpoint answers: returned at once, never retried.
+    Answer(ClientError),
+}
+
+/// A station list parsed as it arrived.
+struct ParsedRows {
+    stations: Vec<Station>,
+    /// The parser's own time, without its waits for bytes.
+    parse: Duration,
+    /// From the body's last byte to the parser's end.
+    tail: Duration,
+}
+
+/// The parser's end of the chunk channel, as a [`Read`].
+struct ChunkReader {
+    chunks: tokio::sync::mpsc::Receiver<Vec<u8>>,
+    current: std::io::Cursor<Vec<u8>>,
+    waited: Duration,
+}
+
+impl Read for ChunkReader {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        loop {
+            let n = self.current.read(buf)?;
+            if n > 0 || buf.is_empty() {
+                return Ok(n);
+            }
+            let t = Instant::now();
+            let next = self.chunks.blocking_recv();
+            self.waited += t.elapsed();
+            match next {
+                Some(chunk) => self.current = std::io::Cursor::new(chunk),
+                None => return Ok(0),
+            }
+        }
+    }
+}
+
+/// Parse a station list while it downloads (B8): the chunks go through a channel of
+/// [`BODY_CHUNKS`] to [`normalise::stations_reader`] on a blocking thread, so neither the body
+/// nor a second copy of it is ever held. A body that breaks off is a transport failure whatever
+/// the parser made of its start, and its rows are dropped here; a parser that refuses the bytes
+/// ends the download. Returns only once the parser has ended, so a retry never runs beside it.
+async fn read_rows(mut body: Box<dyn Body>, expected: usize) -> Result<ParsedRows, ReadError> {
+    let (tx, rx) = tokio::sync::mpsc::channel(BODY_CHUNKS);
+    let parser = tokio::task::spawn_blocking(move || {
+        let start = Instant::now();
+        let mut reader = ChunkReader {
+            chunks: rx,
+            current: std::io::Cursor::default(),
+            waited: Duration::ZERO,
+        };
+        let rows = normalise::stations_reader(
+            BufReader::with_capacity(PARSE_BUFFER, &mut reader),
+            expected,
+        );
+        (rows, start.elapsed().saturating_sub(reader.waited))
+    });
+    let mut broke_off = None;
+    loop {
+        match body.chunk().await {
+            Ok(Some(chunk)) => {
+                if tx.send(chunk).await.is_err() {
+                    break; // the parser refused the bytes and ended
+                }
+            }
+            Ok(None) => break,
+            Err(e) => {
+                broke_off = Some(e);
+                break;
+            }
+        }
+    }
+    drop(tx);
+    let last_byte = Instant::now();
+    let joined = parser.await;
+    if let Some(e) = broke_off {
+        return Err(ReadError::Transport(e));
+    }
+    let (rows, parse) = joined.map_err(|e| {
+        ReadError::Answer(ClientError::Parse(format!(
+            "the station list's parse did not finish: {e}"
+        )))
+    })?;
+    Ok(ParsedRows {
+        stations: rows.map_err(|e| ReadError::Answer(e.into()))?,
+        parse,
+        tail: last_byte.elapsed(),
+    })
 }
 
 /// The hosts to try, re-resolved between attempts 1 and 2. Implemented by [`crate::discover`] and by
@@ -291,7 +434,8 @@ pub struct DirectoryRows {
     pub stats_stations: u32,
     /// The stats request and the directory request, start to last byte.
     pub fetch: Duration,
-    /// The parse, on a blocking thread.
+    /// The parser's own time, without its waits for bytes. The rows are parsed as they arrive, so
+    /// it overlaps `fetch`: the two do not add up to the request's wall time.
     pub parse: Duration,
 }
 
@@ -387,10 +531,17 @@ impl Client {
         cc: &str,
         expected: Option<u32>,
     ) -> Result<Vec<Station>, ClientError> {
-        let body = self
-            .fetch_with_retries(&stations_path(cc), TOTAL_LIST, self.budget)
-            .await?;
-        let rows = normalise::stations(&body)?;
+        let hint = expected.map_or(0, |e| e as usize);
+        let rows = self
+            .fetch(
+                &stations_path(cc),
+                TOTAL_LIST,
+                self.budget,
+                None,
+                |incoming| read_rows(incoming.body, hint),
+            )
+            .await?
+            .stations;
         check_complete(rows.len(), STATIONS_LIMIT, expected)?;
         Ok(rows)
     }
@@ -414,9 +565,9 @@ impl Client {
 
     /// The whole directory (M5a part 2, P3): `/json/stats`, then `/json/stations?limit=<L>`
     /// with `L = max(100 000, 2 × stats)`, under `TOTAL_DIRECTORY` and `DIRECTORY_BUDGET`, with
-    /// `If-None-Match` when `etag` is given (a 304 is [`DirectoryFetch::NotModified`]). The body
-    /// is parsed on a blocking thread and dropped there; the rows are checked by
-    /// [`check_complete`] against `L` and the stats count. Not ranked: the service ranks.
+    /// `If-None-Match` when `etag` is given (a 304 is [`DirectoryFetch::NotModified`]). The rows
+    /// are parsed as the body arrives ([`read_rows`]) and checked by [`check_complete`] against
+    /// `L` and the stats count. Not ranked: the service ranks.
     pub async fn directory(&self, etag: Option<String>) -> Result<DirectoryFetch, ClientError> {
         let start = self.timing.now();
         let stats = self
@@ -424,26 +575,35 @@ impl Client {
             .await?;
         let stats_stations = normalise::stats_stations(&stats)?;
         let limit = directory_limit(stats_stations);
-        let response = self
-            .fetch_response(
+        let hint = stats_stations as usize;
+        let answer = self
+            .fetch(
                 &directory_path(limit),
                 TOTAL_DIRECTORY,
                 DIRECTORY_BUDGET,
                 etag,
+                |incoming| async move {
+                    if incoming.status == 304 {
+                        return Ok(None);
+                    }
+                    let rows = read_rows(incoming.body, hint).await?;
+                    Ok(Some((rows, incoming.etag)))
+                },
             )
             .await?;
-        let fetch = self.timing.now().saturating_duration_since(start);
-        if response.status == 304 {
+        let Some((rows, etag)) = answer else {
             return Ok(DirectoryFetch::NotModified);
-        }
-        let Response { body, etag, .. } = response;
-        let parse_start = Instant::now();
-        let stations = tokio::task::spawn_blocking(move || normalise::stations(&body))
-            .await
-            .map_err(|e| {
-                ClientError::Parse(format!("the directory parse did not finish: {e}"))
-            })??;
-        let parse = parse_start.elapsed();
+        };
+        let ParsedRows {
+            stations,
+            parse,
+            tail,
+        } = rows;
+        let fetch = self
+            .timing
+            .now()
+            .saturating_duration_since(start)
+            .saturating_sub(tail);
         check_complete(stations.len(), limit, Some(stats_stations))?;
         Ok(DirectoryFetch::Rows(DirectoryRows {
             stations,
@@ -489,28 +649,38 @@ impl Client {
 
     /// G3 + F5: `ATTEMPTS` on the same host with `BACKOFF` between them, the host list
     /// re-resolved before attempt 2, the whole sequence stopped when the next attempt could not
-    /// finish inside `budget`. A 4xx other than 429 is returned at once, not retried.
+    /// finish inside `budget`. A 4xx other than 429 is returned at once, not retried. Answers the
+    /// whole body: for the small requests.
     pub async fn fetch_with_retries(
         &self,
         path_query: &str,
         total: Duration,
         budget: Duration,
     ) -> Result<Vec<u8>, ClientError> {
-        self.fetch_response(path_query, total, budget, None)
-            .await
-            .map(|r| r.body)
+        self.fetch(path_query, total, budget, None, |incoming| async move {
+            read_whole(incoming.body)
+                .await
+                .map_err(ReadError::Transport)
+        })
+        .await
     }
 
-    /// [`Client::fetch_with_retries`], answering the whole [`Response`]. With `if_none_match`
-    /// set, a 304 is a success (the caller's copy is current); without it, a 304 is an error
-    /// like any other 3xx that redirects did not resolve.
-    async fn fetch_response(
+    /// The retry loop of [`Client::fetch_with_retries`], each good answer handed to `read`. A
+    /// body that does not arrive whole ([`ReadError::Transport`]) fails its attempt like a
+    /// refused connect; an answer `read` refuses is returned at once. With `if_none_match` set, a
+    /// 304 is a good answer (the caller's copy is current); without it, a 304 is an error like
+    /// any other 3xx that redirects did not resolve. Only a good answer's body is read.
+    async fn fetch<T, F>(
         &self,
         path_query: &str,
         total: Duration,
         budget: Duration,
         if_none_match: Option<String>,
-    ) -> Result<Response, ClientError> {
+        read: impl Fn(Incoming) -> F + Send + Sync,
+    ) -> Result<T, ClientError>
+    where
+        F: Future<Output = Result<T, ReadError>> + Send,
+    {
         let conditional = if_none_match.is_some();
         let start = self.timing.now();
         let mut last = String::new();
@@ -534,9 +704,16 @@ impl Client {
                 url,
                 if_none_match: if_none_match.clone(),
             };
-            match self.transport.get(req, total).await {
+            match self.transport.open(req, total).await {
                 Ok(r) if (200..300).contains(&r.status) || (conditional && r.status == 304) => {
-                    return Ok(r);
+                    match read(r).await {
+                        Ok(answer) => return Ok(answer),
+                        Err(ReadError::Answer(e)) => return Err(e),
+                        Err(ReadError::Transport(e)) => {
+                            last = e;
+                            log::warn!("stations fetch {path_query} attempt {attempt}: {last}");
+                        }
+                    }
                 }
                 Ok(r) if r.status == 429 || r.status >= 500 => {
                     last = format!("HTTP {}", r.status);
@@ -584,7 +761,7 @@ impl ReqwestTransport {
 }
 
 impl Transport for ReqwestTransport {
-    fn get(&self, req: Request, total: Duration) -> BoxFuture<'_, Result<Response, String>> {
+    fn open(&self, req: Request, total: Duration) -> BoxFuture<'_, Result<Incoming, String>> {
         Box::pin(async move {
             let mut builder = self.client.get(&req.url).timeout(total);
             if let Some(tag) = &req.if_none_match {
@@ -597,8 +774,23 @@ impl Transport for ReqwestTransport {
                 .get(reqwest::header::ETAG)
                 .and_then(|v| v.to_str().ok())
                 .map(ToString::to_string);
-            let body = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
-            Ok(Response { status, body, etag })
+            Ok(Incoming {
+                status,
+                etag,
+                body: Box::new(ReqwestBody(resp)),
+            })
+        })
+    }
+}
+
+/// reqwest's body: its read timeout and the request's total cover every chunk.
+struct ReqwestBody(reqwest::Response);
+
+impl Body for ReqwestBody {
+    fn chunk(&mut self) -> BoxFuture<'_, Result<Option<Vec<u8>>, String>> {
+        Box::pin(async move {
+            let chunk = self.0.chunk().await.map_err(|e| e.to_string())?;
+            Ok(chunk.map(|bytes| bytes.to_vec()))
         })
     }
 }
@@ -744,7 +936,7 @@ pub(crate) mod fakes {
     }
 
     impl Transport for FakeTransport {
-        fn get(&self, req: Request, total: Duration) -> BoxFuture<'_, Result<Response, String>> {
+        fn open(&self, req: Request, total: Duration) -> BoxFuture<'_, Result<Incoming, String>> {
             self.urls.lock().unwrap().push(req.url);
             self.if_none_match.lock().unwrap().push(req.if_none_match);
             self.totals.lock().unwrap().push(total);
@@ -764,7 +956,84 @@ pub(crate) mod fakes {
                 if let Some(g) = gate {
                     g.acquire().await.expect("gate open").forget();
                 }
-                answer
+                let Response { status, body, etag } = answer?;
+                Ok(Incoming {
+                    status,
+                    etag,
+                    body: Chunks::boxed(vec![Ok(body)], Arc::default()),
+                })
+            })
+        }
+    }
+
+    /// A body's chunks in order; an `Err` breaks it off.
+    pub type ChunkList = Vec<Result<Vec<u8>, String>>;
+
+    /// A body given chunk by chunk, an `Err` breaking it off; counts the chunks taken from it.
+    pub struct Chunks {
+        pub left: std::vec::IntoIter<Result<Vec<u8>, String>>,
+        pub taken: Arc<std::sync::atomic::AtomicUsize>,
+    }
+
+    impl Chunks {
+        pub fn boxed(
+            chunks: ChunkList,
+            taken: Arc<std::sync::atomic::AtomicUsize>,
+        ) -> Box<dyn Body> {
+            Box::new(Chunks {
+                left: chunks.into_iter(),
+                taken,
+            })
+        }
+    }
+
+    impl Body for Chunks {
+        fn chunk(&mut self) -> BoxFuture<'_, Result<Option<Vec<u8>>, String>> {
+            let next = self.left.next().transpose();
+            if matches!(next, Ok(Some(_))) {
+                self.taken.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            }
+            Box::pin(async move { next })
+        }
+    }
+
+    /// Answers 200 with each scripted body in turn, chunk by chunk, after `/json/stats`' count
+    /// when one is given; records the chunks taken and the list requests made.
+    pub struct ChunkedTransport {
+        pub stats: Option<u32>,
+        pub bodies: Mutex<std::collections::VecDeque<ChunkList>>,
+        pub taken: Arc<std::sync::atomic::AtomicUsize>,
+        pub lists: Mutex<u32>,
+    }
+
+    impl ChunkedTransport {
+        pub fn new(stats: Option<u32>, bodies: Vec<ChunkList>) -> Arc<ChunkedTransport> {
+            Arc::new(ChunkedTransport {
+                stats,
+                bodies: Mutex::new(bodies.into()),
+                taken: Arc::default(),
+                lists: Mutex::new(0),
+            })
+        }
+    }
+
+    impl Transport for ChunkedTransport {
+        fn open(&self, req: Request, _: Duration) -> BoxFuture<'_, Result<Incoming, String>> {
+            let body = if req.url.ends_with("/json/stats") {
+                let n = self.stats.expect("a stats count");
+                let json = format!(r#"{{"stations":{n}}}"#).into_bytes();
+                Chunks::boxed(vec![Ok(json)], Arc::default())
+            } else {
+                *self.lists.lock().unwrap() += 1;
+                let next = self.bodies.lock().unwrap().pop_front();
+                Chunks::boxed(next.expect("a scripted body"), self.taken.clone())
+            };
+            Box::pin(async move {
+                Ok(Incoming {
+                    status: 200,
+                    etag: None,
+                    body,
+                })
             })
         }
     }
@@ -1156,7 +1425,7 @@ mod tests {
     }
 
     /// A 304 nobody asked for (no `If-None-Match`) is not success: an empty body must never
-    /// read as a list. Fails if `fetch_response` accepts 304 unconditionally.
+    /// read as a list. Fails if `Client::fetch` accepts 304 unconditionally.
     #[test]
     fn an_unconditional_304_is_an_error() {
         let transport = FakeTransport::new(vec![status(304)]);
@@ -1197,6 +1466,177 @@ mod tests {
             ),
             "{err:?}"
         );
+    }
+
+    fn in_chunks(body: &[u8], size: usize) -> ChunkList {
+        body.chunks(size).map(|c| Ok(c.to_vec())).collect()
+    }
+
+    fn directory_rows(c: &Client) -> Result<Vec<Station>, ClientError> {
+        match block_on(c.directory(None))? {
+            DirectoryFetch::Rows(r) => Ok(r.stations),
+            DirectoryFetch::NotModified => panic!("a 200 is rows"),
+        }
+    }
+
+    /// B8: a list parsed as it arrives is the list the slice parse gives, whatever the chunks:
+    /// every station fixture, in chunks of 7 bytes (MT: 1) and 4 096 and whole, as a country's list
+    /// and as the directory. Fails if a chunk boundary (inside a string, an escape, a UTF-8
+    /// character, a number) loses, repeats or reorders bytes.
+    #[test]
+    fn a_list_parsed_as_it_arrives_equals_the_slice_parse() {
+        for (name, json, count) in normalise::tests::station_fixtures() {
+            let want = normalise::stations(json).expect("parses");
+            assert_eq!(want.len(), count, "{name}");
+            let stats = u32::try_from(count).unwrap();
+            // a byte at a time is a thread hand-over per byte: the smallest fixture only
+            let least = if name == "MT" { 1 } else { 7 };
+            for size in [least, 4096, json.len()] {
+                let t = ChunkedTransport::new(
+                    Some(stats),
+                    vec![in_chunks(json, size), in_chunks(json, size)],
+                );
+                let c = client(t, FakeHosts::new(&["h"]), FakeTiming::new());
+                assert_eq!(
+                    block_on(c.stations("PT", None)).unwrap(),
+                    want,
+                    "{name} as a country, chunks of {size}"
+                );
+                assert_eq!(
+                    directory_rows(&c).unwrap(),
+                    want,
+                    "{name} as the directory, chunks of {size}"
+                );
+            }
+        }
+    }
+
+    /// B8's point, that the body is never held whole: of a 1 000-chunk body whose first chunk is
+    /// not JSON, the parser refuses the first and the download ends, with at most the channel,
+    /// the refused chunk and the one being sent taken. Fails if the body is collected before it
+    /// is parsed (1 000 taken): commit A's named mutation. The answer is `Parse`, on one request.
+    #[test]
+    fn a_list_is_parsed_while_it_downloads() {
+        let body = || -> ChunkList {
+            let mut b = vec![Ok(b"<html>".to_vec())];
+            b.extend((1..1000).map(|_| Ok(vec![b' '; 64])));
+            b
+        };
+        for directory in [false, true] {
+            let t = ChunkedTransport::new(Some(3), vec![body()]);
+            let c = client(t.clone(), FakeHosts::new(&["h"]), FakeTiming::new());
+            let got = if directory {
+                directory_rows(&c)
+            } else {
+                block_on(c.stations("PT", None))
+            };
+            assert!(matches!(got, Err(ClientError::Parse(_))), "{got:?}");
+            let taken = t.taken.load(std::sync::atomic::Ordering::SeqCst);
+            assert!(
+                taken <= BODY_CHUNKS + 2,
+                "directory={directory}: {taken} chunks of 1 000 taken before the parse refused"
+            );
+            assert_eq!(*t.lists.lock().unwrap(), 1, "a bad answer is not retried");
+        }
+    }
+
+    /// A body that breaks off is a failed attempt: retried, and only the whole answer's rows are
+    /// returned. Broken off in three places: mid-row, between two rows, and after the closing
+    /// `]`, where the parser has seen a complete list and the transport has not. Fails if the
+    /// break reads as the body's end (`Parse`, or the third case's rows, after one request).
+    #[test]
+    fn a_body_that_breaks_off_is_retried_and_its_rows_dropped() {
+        let first = rows(5);
+        let second = rows(3);
+        let comma = first.windows(3).position(|w| w == b"},{").unwrap() + 1;
+        for (at, place) in [
+            (first.len() / 2, "mid-row"),
+            (comma, "between rows"),
+            (first.len(), "after the array"),
+        ] {
+            for directory in [false, true] {
+                let mut cut = in_chunks(&first[..at], 50);
+                cut.push(Err("connection reset".into()));
+                let t = ChunkedTransport::new(Some(3), vec![cut, in_chunks(&second, 50)]);
+                let timing = FakeTiming::new();
+                let c = client(t.clone(), FakeHosts::new(&["h"]), timing.clone());
+                let got = if directory {
+                    directory_rows(&c)
+                } else {
+                    block_on(c.stations("PT", None))
+                };
+                assert_eq!(
+                    got.unwrap(),
+                    normalise::stations(&second).unwrap(),
+                    "{place}, directory={directory}"
+                );
+                assert_eq!(*t.lists.lock().unwrap(), 2, "{place}");
+                assert_eq!(*timing.slept.lock().unwrap(), vec![BACKOFF[0]], "{place}");
+            }
+        }
+    }
+
+    /// A list that arrives whole and is not the endpoint's JSON is `Parse` on one request: an
+    /// array cut short by a clean end, and one with bytes after it. Fails if either is retried,
+    /// or if the reader stops at the closing `]`.
+    #[test]
+    fn a_whole_but_wrong_list_is_not_retried() {
+        let good = rows(3);
+        let short = good[..good.len() / 2].to_vec();
+        let trailing = [good.as_slice(), b"[]"].concat();
+        for body in [short, trailing] {
+            let t = ChunkedTransport::new(None, vec![in_chunks(&body, 50)]);
+            let c = client(t.clone(), FakeHosts::new(&["h"]), FakeTiming::new());
+            let got = block_on(c.stations("PT", None));
+            assert!(matches!(got, Err(ClientError::Parse(_))), "{got:?}");
+            assert_eq!(*t.lists.lock().unwrap(), 1);
+        }
+    }
+
+    /// One connection answered with `head` and `body`, then held open for `hold`.
+    fn serve_once(head: &str, body: &[u8], hold: Duration) -> String {
+        use std::io::Write;
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", listener.local_addr().unwrap());
+        let answer = [head.as_bytes(), body].concat();
+        std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut seen = Vec::new();
+            let mut byte = [0];
+            while !seen.ends_with(b"\r\n\r\n") && s.read(&mut byte).unwrap() == 1 {
+                seen.push(byte[0]);
+            }
+            s.write_all(&answer).unwrap();
+            std::thread::sleep(hold);
+        });
+        url
+    }
+
+    /// The real transport's body, over a local socket: a whole body is read to its end; one
+    /// closed short of its `Content-Length` is an error, not an end; and the request's total
+    /// covers the chunks, so a server that stalls mid-body fails it (`READ_TIMEOUT`, 15 s, is far
+    /// above this total). Fails if the body is read outside the request's timeout (the 30 s hold
+    /// then outlasts the 5 s guard) or a short body reads as complete.
+    #[test]
+    fn the_real_body_reports_a_cut_and_a_stall() {
+        let t = ReqwestTransport::new("Ondar/test");
+        let head = "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n";
+        let read = |url: String, total| {
+            block_on(async {
+                let opened = t.open(Request::get(url), total).await.expect("the head");
+                tokio::time::timeout(Duration::from_secs(5), read_whole(opened.body)).await
+            })
+            .expect("no answer within the guard")
+        };
+        let whole = read(serve_once(head, b"0123456789", Duration::ZERO), TOTAL_SMALL);
+        assert_eq!(whole.unwrap(), b"0123456789");
+        let cut = read(serve_once(head, b"01234", Duration::ZERO), TOTAL_SMALL);
+        assert!(cut.is_err(), "{cut:?}");
+        let stalled = read(
+            serve_once(head, b"01234", Duration::from_secs(30)),
+            Duration::from_millis(300),
+        );
+        assert!(stalled.is_err(), "{stalled:?}");
     }
 
     /// P4: the directory's retries run under `DIRECTORY_BUDGET`, not the lists' 200 s. Each

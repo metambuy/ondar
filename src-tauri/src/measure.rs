@@ -21,13 +21,13 @@
 //! - `ONDAR_MEASURE_EXPANDED_HEIGHT=<pt>` — the expanded layout's nominal height (`panel.rs`,
 //!   `expanded_nominal`): `598` lays the panel out as the ANMITE caps it, on any display (the M4b
 //!   acceptance's 178 pt band without moving the menu bar). Debug builds only.
-//! - `ONDAR_MEASURE_DIRECTORY=refresh@<s>[,every=<s>,times=<n>][,file=<path>,stats=<n>][,hold=<ms>]
-//!   [,probe=<cc>]` (M5a part 2, B6 to B9) — forced directory refreshes (`directory_refresh`, whatever the
+//! - `ONDAR_MEASURE_DIRECTORY=refresh@<s>[,every=<s>,times=<n>][,url=http://127.0.0.1:<port>]
+//!   [,hold=<ms>][,probe=<cc>]` (M5a part 2, B6 to B9) — forced directory refreshes (`directory_refresh`, whatever the
 //!   directory's age) at `s` seconds after launch, then every `every` seconds, `times` in all
-//!   (1 by default). `file=` serves that file as the directory request's answer and `stats=` as
-//!   `/json/stats`' count, so a refresh goes through the whole pipeline (parse, rank, build,
-//!   swap) on the pinned snapshot without the network; without it the refresh is radio-browser's
-//!   (B6). `hold=<ms>` holds each swap on the stations DB thread that long: B7's positive control.
+//!   (1 by default). `url=` sends every radio-browser request of the launch to a local HTTP
+//!   server instead, through the production [`ReqwestTransport`] and with no DNS lookup, so a
+//!   refresh runs the real download path on the pinned snapshot without the network (B7, B8);
+//!   without it the refresh is radio-browser's (B6). `hold=<ms>` holds each swap on the stations DB thread that long: B7's positive control.
 //!   `probe=<cc>` (B7) calls the directory search at "r" and `list_stations(<cc>)` alternately,
 //!   back to back, from 10 s before the first refresh to 10 s after the last, and logs each
 //!   call's latency; the refresh windows are read from the service's own log lines.
@@ -37,7 +37,6 @@
 //!   own log lines share a timeline (`performance.now()` is a different clock, used only for the
 //!   page's own deltas).
 
-use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::thread;
@@ -45,7 +44,7 @@ use std::time::{Duration, Instant};
 
 use ondar_stations::StationsHandle;
 use ondar_stations::client::{
-    BoxFuture, Client, LiveHosts, RealTiming, Request, ReqwestTransport, Response, Transport,
+    BoxFuture, Client, HostSource, Incoming, RealTiming, Request, ReqwestTransport, Transport,
 };
 use tauri::{AppHandle, Runtime, WebviewUrl};
 
@@ -201,7 +200,8 @@ pub struct DirectoryMeasure {
     first: Duration,
     every: Duration,
     times: u32,
-    file: Option<(PathBuf, u32)>,
+    /// The local server's `127.0.0.1:<port>`.
+    local: Option<String>,
     hold: Option<Duration>,
     probe: Option<String>,
 }
@@ -227,82 +227,61 @@ fn parse_directory(raw: &str) -> Option<DirectoryMeasure> {
         first: Duration::from_secs(first),
         every: Duration::from_secs(30),
         times: 1,
-        file: None,
+        local: None,
         hold: None,
         probe: None,
     };
-    let mut file = None;
-    let mut stats = None;
     for kv in parts {
         let (k, v) = kv.split_once('=')?;
         match k {
             "every" => m.every = Duration::from_secs(v.parse().ok()?),
             "times" => m.times = v.parse().ok()?,
-            "file" => file = Some(PathBuf::from(v)),
-            "stats" => stats = Some(v.parse::<u32>().ok()?),
+            "url" => m.local = Some(local_authority(v)?),
             "hold" => m.hold = Some(Duration::from_millis(v.parse().ok()?)),
             "probe" if v.len() == 2 => m.probe = Some(v.to_owned()),
             _ => return None,
         }
     }
-    match (file, stats) {
-        (Some(f), Some(n)) => m.file = Some((f, n)),
-        (None, None) => {}
-        _ => return None,
-    }
     Some(m)
 }
 
-/// The client that serves the pinned snapshot (`file=`), or `None` for the production client.
+/// `http://127.0.0.1:<port>` → `127.0.0.1:<port>`; anything else is refused, so the harness can
+/// point the app at this Mac and nowhere else.
+fn local_authority(url: &str) -> Option<String> {
+    let port = url.strip_prefix("http://127.0.0.1:")?;
+    let port: u16 = port.parse().ok()?;
+    Some(format!("127.0.0.1:{port}"))
+}
+
+/// The client of the local server (`url=`), or `None` for the production client.
 pub fn directory_client(m: &DirectoryMeasure, user_agent: &str) -> Option<Client> {
-    let (file, stats) = m.file.clone()?;
-    log::info!(
-        "measure[directory] the directory request is served from {} (stats {stats})",
-        file.display()
-    );
+    let local = m.local.clone()?;
+    log::info!("measure[directory] every radio-browser request goes to http://{local}");
     Some(Client::new(
-        std::sync::Arc::new(SnapshotTransport {
-            file,
-            stats,
-            inner: ReqwestTransport::new(user_agent),
-        }),
-        std::sync::Arc::new(LiveHosts),
-        std::sync::Arc::new(RealTiming),
+        Arc::new(LocalTransport(ReqwestTransport::new(user_agent))),
+        Arc::new(LocalHost(local)),
+        Arc::new(RealTiming),
     ))
 }
 
-/// Answers `/json/stats` and the directory request from the pinned snapshot; every other
-/// request goes to radio-browser as usual.
-struct SnapshotTransport {
-    file: PathBuf,
-    stats: u32,
-    inner: ReqwestTransport,
+/// The local server as the one host; nothing is resolved.
+struct LocalHost(String);
+
+impl HostSource for LocalHost {
+    fn hosts(&self) -> BoxFuture<'_, Vec<String>> {
+        let host = self.0.clone();
+        Box::pin(async move { vec![host] })
+    }
 }
 
-impl Transport for SnapshotTransport {
-    fn get(&self, req: Request, total: Duration) -> BoxFuture<'_, Result<Response, String>> {
-        if req.url.ends_with("/json/stats") {
-            let body = format!(r#"{{"stations":{}}}"#, self.stats).into_bytes();
-            return Box::pin(async move {
-                Ok(Response {
-                    status: 200,
-                    body,
-                    etag: None,
-                })
-            });
-        }
-        if req.url.contains("/json/stations?limit=") {
-            let file = self.file.clone();
-            return Box::pin(async move {
-                let body = std::fs::read(&file).map_err(|e| e.to_string())?;
-                Ok(Response {
-                    status: 200,
-                    body,
-                    etag: None,
-                })
-            });
-        }
-        self.inner.get(req, total)
+/// The production transport with the client's `https://` made `http://`, and nothing else
+/// changed: the local server speaks no TLS.
+struct LocalTransport(ReqwestTransport);
+
+impl Transport for LocalTransport {
+    fn open(&self, mut req: Request, total: Duration) -> BoxFuture<'_, Result<Incoming, String>> {
+        req.url = req.url.replacen("https://", "http://", 1);
+        self.0.open(req, total)
     }
 }
 
@@ -405,8 +384,8 @@ pub fn directory_setup(m: &DirectoryMeasure, stations: StationsHandle) {
 mod tests {
     use super::*;
 
-    /// The value's grammar: the schedule, the snapshot (file and stats together), the hold; a
-    /// key not known, a file without stats or a malformed number is refused.
+    /// The value's grammar: the schedule, the local server, the hold, the prober; a key not known,
+    /// a malformed number or a server that is not this Mac's loopback is refused.
     #[test]
     fn the_directory_measure_value_parses() {
         assert_eq!(
@@ -415,20 +394,20 @@ mod tests {
                 first: Duration::from_secs(5),
                 every: Duration::from_secs(30),
                 times: 1,
-                file: None,
+                local: None,
                 hold: None,
                 probe: None
             })
         );
         assert_eq!(
             parse_directory(
-                "refresh@5,every=20,times=3,file=/a b/x.json,stats=68625,hold=600,probe=US"
+                "refresh@5,every=20,times=3,url=http://127.0.0.1:8123,hold=600,probe=US"
             ),
             Some(DirectoryMeasure {
                 first: Duration::from_secs(5),
                 every: Duration::from_secs(20),
                 times: 3,
-                file: Some((PathBuf::from("/a b/x.json"), 68_625)),
+                local: Some("127.0.0.1:8123".into()),
                 hold: Some(Duration::from_millis(600)),
                 probe: Some("US".into())
             })
@@ -437,7 +416,9 @@ mod tests {
             "",
             "refresh",
             "refresh@x",
-            "refresh@5,file=/x",
+            "refresh@5,url=http://127.0.0.1",
+            "refresh@5,url=http://example.org:80",
+            "refresh@5,url=http://127.0.0.1:80/x",
             "refresh@5,nope=1",
             "refresh@5,probe=USA",
         ] {
@@ -445,15 +426,39 @@ mod tests {
         }
     }
 
-    struct OneHost;
-    impl ondar_stations::client::HostSource for OneHost {
-        fn hosts(&self) -> BoxFuture<'_, Vec<String>> {
-            Box::pin(async { vec!["test.invalid".to_string()] })
-        }
+    /// A local HTTP server for `conns` connections: `/json/stats` counts the slice's 295 rows,
+    /// everything else answers `body`.
+    fn serve(body: Vec<u8>, conns: usize) -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = listener.local_addr().unwrap().to_string();
+        thread::spawn(move || {
+            for _ in 0..conns {
+                let (mut s, _) = listener.accept().unwrap();
+                let mut head = Vec::new();
+                let mut byte = [0];
+                while !head.ends_with(b"\r\n\r\n") && s.read(&mut byte).unwrap() == 1 {
+                    head.push(byte[0]);
+                }
+                let answer: &[u8] = if head.starts_with(b"GET /json/stats ") {
+                    br#"{"stations":295}"#
+                } else {
+                    &body
+                };
+                write!(
+                    s,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    answer.len()
+                )
+                .unwrap();
+                s.write_all(answer).unwrap();
+            }
+        });
+        at
     }
 
     /// B7's instrument cannot miss a hold: with the swap held 300 ms on the DB thread of a real
-    /// service (the directory slice served as the snapshot, no network), the prober's calls
+    /// service (the directory slice from a local server, through `url=`'s client), the prober's calls
     /// alternate search and list, and one of them waited at least 200 ms. Fails if anything
     /// paces the prober (a sleep between two calls: the 1 Hz page samples that voided the first
     /// instrument on 2026-12-15), because the hold then passes with no call behind it.
@@ -465,22 +470,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("ondar-probe-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let slice = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("crates/ondar-stations/fixtures/directory-slice.json");
-        let rows = ondar_stations::normalise::stations(&std::fs::read(&slice).unwrap()).unwrap();
+        let slice = std::fs::read(
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("crates/ondar-stations/fixtures/directory-slice.json"),
+        )
+        .unwrap();
+        let rows = ondar_stations::normalise::stations(&slice).unwrap();
         let mut cache = Cache::in_memory(system_clock()).unwrap();
         let now = system_clock()();
         cache.put_stations("US", &rows, rows.len(), now).unwrap();
         assert!(cache.open_directory(&dir).is_none());
-        let client = Client::new(
-            Arc::new(SnapshotTransport {
-                file: slice,
-                stats: 295,
-                inner: ReqwestTransport::new("Ondar/test"),
-            }),
-            Arc::new(OneHost),
-            Arc::new(RealTiming),
-        );
+        let value = format!("refresh@0,url=http://{}", serve(slice, 2));
+        let client = directory_client(&parse_directory(&value).unwrap(), "Ondar/test").unwrap();
         // The sink runs inside the swap's handler call, so `stop` is set while the held call
         // still waits: the prober records it, then ends.
         let stop = Arc::new(AtomicBool::new(false));

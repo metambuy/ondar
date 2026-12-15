@@ -2721,7 +2721,9 @@ value may change; the single constant may not.
 - **P4, the budget.** 600 s an attempt (`TOTAL_DIRECTORY`), 1 200 s for the retry sequence
   (`DIRECTORY_BUDGET`).
 - **P5, the directory in its own SQLite file** (revised 2026-12-15, below).
-- **P6, the parse** deserialises the array element by element into `Station`, off the DB thread.
+- **P6, the parse** deserialises the array element by element into `Station`, off the DB thread. Since
+  B8's fix the body is parsed as it downloads, for a country's list too: chunks through a channel of
+  4 to a blocking thread, so `fetch_ms` and `parse_ms` in the log overlap.
 - **P7, the folded index** is `(folded name, country)` in rank order; F7 (no eviction) stays open.
 - **P8,** `station_by_uuid` reads the directory after `stations`, so a played directory-only
   station is recorded and clicked.

@@ -4,6 +4,7 @@
 use std::collections::HashSet;
 use std::fmt;
 use std::hash::BuildHasher;
+use std::io::Read;
 
 use serde::Deserialize;
 use serde::de::{Deserializer as _, SeqAccess, Visitor};
@@ -121,13 +122,33 @@ struct RawStation {
 /// (the directory is 68 678 rows; Step 0 measured two whole parsed copies at 378 MB).
 pub fn stations(json: &[u8]) -> Result<Vec<Station>, ParseError> {
     let mut de = serde_json::Deserializer::from_slice(json);
-    let out = (&mut de).deserialize_seq(StationRows)?;
+    let out = (&mut de).deserialize_seq(StationRows { capacity: 0 })?;
     de.end()?;
     Ok(out)
 }
 
-/// The array visitor behind [`stations`]: one [`RawStation`] at a time, mapped at once.
-struct StationRows;
+/// The most rows [`stations_reader`] reserves up front, whatever the caller expects: the count is
+/// the server's, and a wrong one must not reserve without bound. Past it the `Vec` grows.
+pub const MAX_ROWS_HINT: usize = 100_000;
+
+/// [`stations`] from a reader (B8, 2026-12-15): the rows are parsed as the body arrives, so the
+/// body never exists whole (80.9 MB for the directory). `expected` sizes the `Vec` up front (at
+/// most [`MAX_ROWS_HINT`]), which spares the doubling's second copy. Reads to the reader's end:
+/// anything but whitespace after the array is an error, as it is for the slice.
+pub fn stations_reader(reader: impl Read, expected: usize) -> Result<Vec<Station>, ParseError> {
+    let mut de = serde_json::Deserializer::from_reader(reader);
+    let out = (&mut de).deserialize_seq(StationRows {
+        capacity: expected.min(MAX_ROWS_HINT),
+    })?;
+    de.end()?;
+    Ok(out)
+}
+
+/// The array visitor behind [`stations`] and [`stations_reader`]: one [`RawStation`] at a time,
+/// mapped at once.
+struct StationRows {
+    capacity: usize,
+}
 
 impl<'de> Visitor<'de> for StationRows {
     type Value = Vec<Station>;
@@ -137,7 +158,7 @@ impl<'de> Visitor<'de> for StationRows {
     }
 
     fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<Station>, A::Error> {
-        let mut out = Vec::with_capacity(seq.size_hint().unwrap_or(0));
+        let mut out = Vec::with_capacity(self.capacity);
         while let Some(raw) = seq.next_element::<RawStation>()? {
             out.push(station(raw));
         }
@@ -223,7 +244,7 @@ fn codec(raw: &str) -> (Codec, bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     //! Against the recorded fixtures (`fixtures/`, provenance in `PROVENANCE.md`): counts pinned
     //! to what the census measured, so a rule that stops firing changes a number.
 
@@ -238,6 +259,40 @@ mod tests {
     const RU_GEO: &[u8] = include_bytes!("../fixtures/stations-RU-geo.json");
     const DIRECTORY: &[u8] = include_bytes!("../fixtures/directory-slice.json");
 
+    /// Every station fixture: its name, its bytes, its row count.
+    pub(crate) fn station_fixtures() -> [(&'static str, &'static [u8], usize); 7] {
+        [
+            ("PT-60", PT60, 56),
+            ("MT", MT, 14),
+            ("PT-geo", PT_GEO, 68),
+            ("US-geo", US_GEO, 169),
+            ("BR-geo", BR_GEO, 220),
+            ("RU-geo", RU_GEO, 50),
+            ("directory", DIRECTORY, 295),
+        ]
+    }
+
+    /// The pinned directory snapshot (80.9 MB, gitignored), for the `#[ignore]` proofs:
+    /// `ONDAR_SNAPSHOT=<file> cargo test -p ondar-stations --release -- --ignored --nocapture`.
+    pub(crate) fn snapshot() -> Vec<u8> {
+        let path = std::env::var("ONDAR_SNAPSHOT").expect("ONDAR_SNAPSHOT names the snapshot");
+        std::fs::read(path).expect("the snapshot reads")
+    }
+
+    /// B8: on the whole pinned snapshot, the parse from a reader is the slice parse, whether the
+    /// expected count is right, absent or far past the clamp. Fails if either differs in a row.
+    #[test]
+    #[ignore = "needs ONDAR_SNAPSHOT, the 81 MB directory snapshot"]
+    fn the_reader_parse_equals_the_slice_parse_on_the_snapshot() {
+        let json = snapshot();
+        let want = stations(&json).expect("parses");
+        for expected in [want.len(), 0, usize::MAX] {
+            let got = stations_reader(std::io::BufReader::new(json.as_slice()), expected);
+            assert_eq!(got.expect("parses"), want, "expected={expected}");
+        }
+        println!("reader parse = slice parse on {} rows", want.len());
+    }
+
     /// The parse as it was before M5a part 2 (a whole `Vec<RawStation>`, then mapped): the
     /// reference the element-wise parse must equal.
     fn stations_whole(json: &[u8]) -> Vec<Station> {
@@ -251,15 +306,7 @@ mod tests {
     /// cannot pass.
     #[test]
     fn the_streamed_parse_equals_the_whole_parse_on_every_fixture() {
-        for (name, json, rows) in [
-            ("PT-60", PT60, 56),
-            ("MT", MT, 14),
-            ("PT-geo", PT_GEO, 68),
-            ("US-geo", US_GEO, 169),
-            ("BR-geo", BR_GEO, 220),
-            ("RU-geo", RU_GEO, 50),
-            ("directory", DIRECTORY, 295),
-        ] {
+        for (name, json, rows) in station_fixtures() {
             let streamed = stations(json).expect("parses");
             assert_eq!(streamed.len(), rows, "{name}");
             assert_eq!(streamed, stations_whole(json), "{name}");
@@ -274,6 +321,16 @@ mod tests {
         assert!(stations(b"[] x").is_err());
         assert!(stations(br#"{"stationuuid":"u"}"#).is_err());
         assert_eq!(stations(b"[]").expect("empty array").len(), 0);
+    }
+
+    /// B8: the count that sizes the rows up front is the server's, so it is clamped. Fails
+    /// without the clamp: the reservation panics with a capacity overflow, which the release
+    /// profile turns into an abort.
+    #[test]
+    fn an_absurd_expected_count_reserves_no_more_than_the_clamp() {
+        let rows = stations_reader(&b"[]"[..], usize::MAX).expect("empty array");
+        assert_eq!(rows.len(), 0);
+        assert!(rows.capacity() <= MAX_ROWS_HINT, "{}", rows.capacity());
     }
 
     /// P3: `/json/stats`' `stations` is read from Step 0's recorded answer (68 625 on 2026-12-14).

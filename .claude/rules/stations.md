@@ -17,7 +17,10 @@ paths:
   `landed` means the cache write succeeded, not only the fetch. `cached_stations(cc)` (the map's
   read, M4c) answers the stored list, expired or not, or `None`, and never starts a fetch.
 - **The client:** same-host retries under a 200 s budget; an explicit `limit=` on every list; the
-  truncation guard; an empty countries answer is an error.
+  truncation guard; an empty countries answer is an error. The station lists (a
+  country's, the directory) are parsed as they arrive (`read_rows`, B8, 2026-12-15): never collect
+  the body first. A body that breaks off is a failed attempt, retried, its rows dropped; one that
+  arrives whole and is wrong is not retried.
 - **The cache** (rusqlite, bundled): `user_version` migrations, idempotent; expired lists are kept
   with their age; a corrupt database is moved aside and recreated, and the app launches regardless.
 - **Ranking is Rust's:** drop broken and empty-url rows, dedupe on the folded name + url (the one

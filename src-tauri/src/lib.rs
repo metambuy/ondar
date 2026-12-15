@@ -252,18 +252,18 @@ pub fn run() {
             #[cfg(debug_assertions)]
             let directory_measure = measure::directory_measure();
             #[cfg(debug_assertions)]
-            let snapshot_client = directory_measure
+            let local_client = directory_measure
                 .as_ref()
                 .and_then(|m| measure::directory_client(m, &user_agent));
             #[cfg(not(debug_assertions))]
-            let snapshot_client: Option<ondar_stations::client::Client> = None;
+            let local_client: Option<ondar_stations::client::Client> = None;
             let stations = match app.path().app_data_dir() {
                 Ok(data_dir) => {
                     if let Err(e) = std::fs::create_dir_all(&data_dir) {
                         log::warn!("cannot create {}: {e}", data_dir.display());
                     }
                     let db = data_dir.join("ondar.sqlite");
-                    match snapshot_client {
+                    match local_client {
                         Some(client) => StationsService::start_with_client(
                             &db,
                             directory_dir.as_deref(),
