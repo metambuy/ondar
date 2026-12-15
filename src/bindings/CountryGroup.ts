@@ -5,4 +5,4 @@
  * (sovereign states, and territories of 500 000 people or more), small states (sovereign, under
  * 200 000), territories. Decided once, at build time (`ondar-map-build --countries`).
  */
-export type CountryGroup = "main" | "small" | "territory";
+export type CountryGroup = "main" | "small" | "territory" | "no_country";

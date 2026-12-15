@@ -34,6 +34,41 @@ pub enum CountryGroup {
     Small,
     /// The other territories: "Territories".
     Territory,
+    /// The stations with no country (M5a part 2, decision 6, answer 3): one entry, code `""`,
+    /// last, present only while a directory exists.
+    NoCountry,
+}
+
+/// Where the whole directory stands (M5a part 2): what `directory_ensure`, `directory_state`
+/// and the `DirectoryState` event carry. The page's toggle and lines follow `has_directory`,
+/// not `ready` (A4): a refresh or a failed one keeps the search across countries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum DirectoryState {
+    /// Never fetched (or deleted, or purged), and no fetch running.
+    None,
+    /// A fetch is running; `has_directory`: an older one is attached and searched meanwhile.
+    Fetching {
+        /// An older directory is attached.
+        has_directory: bool,
+    },
+    /// A directory is attached and no fetch is running.
+    Ready {
+        /// The swap counter (A3): moves only with a new file; the page re-asks on a new one.
+        #[serde(rename = "gen")]
+        generation: i64,
+        /// Seconds since its last check (a landing or a 304).
+        age_secs: u64,
+        /// Its rows.
+        rows: u64,
+    },
+    /// The last fetch failed; `has_directory`: the older one stays attached and searched.
+    Failed {
+        /// The failure, as text.
+        error: String,
+        /// An older directory is attached.
+        has_directory: bool,
+    },
 }
 
 /// How a background refresh ended — carried by `stations:updated` / `countries:updated`, so

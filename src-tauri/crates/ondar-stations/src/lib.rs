@@ -43,6 +43,7 @@
 pub mod cache;
 pub mod client;
 pub mod country_table;
+pub mod directory;
 pub mod directory_file;
 pub mod discover;
 pub mod filter;
@@ -54,6 +55,7 @@ pub mod store;
 mod sync;
 
 pub use model::{
-    CacheSource, Codec, Country, ListedCountries, ListedStations, SearchHits, Station,
+    CacheSource, Codec, Country, DirectoryState, ListedCountries, ListedStations, SearchHits,
+    Station,
 };
 pub use service::{Event, EventSink, ServiceError, StationsHandle, StationsService};

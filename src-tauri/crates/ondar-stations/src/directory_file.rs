@@ -149,6 +149,18 @@ fn write(
     Ok(path)
 }
 
+/// The live file's `gen` and its (name, country code) by rank, read on a connection of its
+/// own (read-only), so the index of a directory found at launch is built off the DB thread.
+pub fn read_index_rows(live: &Path) -> Result<(i64, Vec<(String, String)>), CacheError> {
+    let conn = Connection::open_with_flags(live, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    let generation: i64 = conn.query_row("SELECT gen FROM meta WHERE id = 1", [], |r| r.get(0))?;
+    let rows = conn
+        .prepare("SELECT name, cc FROM stations ORDER BY rank")?
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok((generation, rows))
+}
+
 /// `path` as an SQLite URI opened read-only: `file:<path>?mode=ro`, the path percent-encoded
 /// except for the RFC 3986 unreserved characters and `/`.
 pub fn read_only_uri(path: &Path) -> String {

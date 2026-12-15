@@ -224,22 +224,61 @@ pub fn run() {
                         sink_handle.emit(events::COUNTRIES_UPDATED, CountriesUpdated { outcome })
                     }
                     StationsEvent::RecentsUpdated => sink_handle.emit(events::RECENTS_UPDATED, ()),
+                    // M5a part 2: forwarded to the page with its command (commit 5); the
+                    // service logs every directory fetch's end itself.
+                    StationsEvent::DirectoryState(_) => Ok(()),
                 };
                 if let Err(e) = result {
                     log::warn!("failed to emit stations event: {e}");
                 }
             });
+            // The whole directory's file (M5a part 2) lives in the cache folder,
+            // `~/Library/Caches/eu.ondar.radio[.dev]/`, out of Time Machine: it is
+            // re-downloadable (Martín, 2026-12-15). Without the folder the app runs with no
+            // directory, and the search stays the selected country's.
+            let directory_dir = match app.path().app_cache_dir() {
+                Ok(dir) => match std::fs::create_dir_all(&dir) {
+                    Ok(()) => Some(dir),
+                    Err(e) => {
+                        log::warn!("cannot create {}: {e}; no station directory", dir.display());
+                        None
+                    }
+                },
+                Err(e) => {
+                    log::warn!("no cache directory ({e}); no station directory");
+                    None
+                }
+            };
+            #[cfg(debug_assertions)]
+            let directory_measure = measure::directory_measure();
+            #[cfg(debug_assertions)]
+            let snapshot_client = directory_measure
+                .as_ref()
+                .and_then(|m| measure::directory_client(m, &user_agent));
+            #[cfg(not(debug_assertions))]
+            let snapshot_client: Option<ondar_stations::client::Client> = None;
             let stations = match app.path().app_data_dir() {
                 Ok(data_dir) => {
                     if let Err(e) = std::fs::create_dir_all(&data_dir) {
                         log::warn!("cannot create {}: {e}", data_dir.display());
                     }
-                    StationsService::start(
-                        &data_dir.join("ondar.sqlite"),
-                        &user_agent,
-                        sink,
-                        clicks_suppressed(),
-                    )
+                    let db = data_dir.join("ondar.sqlite");
+                    match snapshot_client {
+                        Some(client) => StationsService::start_with_client(
+                            &db,
+                            directory_dir.as_deref(),
+                            std::sync::Arc::new(client),
+                            sink,
+                            clicks_suppressed(),
+                        ),
+                        None => StationsService::start(
+                            &db,
+                            directory_dir.as_deref(),
+                            &user_agent,
+                            sink,
+                            clicks_suppressed(),
+                        ),
+                    }
                 }
                 Err(e) => {
                     log::error!("no application data directory: {e}");
@@ -247,6 +286,10 @@ pub fn run() {
                 }
             };
             let stations_for_events = stations.clone();
+            #[cfg(debug_assertions)]
+            if let Some(m) = directory_measure {
+                measure::directory_setup(&m, stations.clone());
+            }
             app.manage(AppState {
                 engine,
                 stations,

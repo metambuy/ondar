@@ -23,6 +23,9 @@ use crate::model::{Country, CountryGroup, Station};
 pub const TTL_COUNTRIES: i64 = 7 * 24 * 3600;
 /// How long a stored station list is fresh, seconds: 24 h; an expired one is still served.
 pub const TTL_STATIONS: i64 = 24 * 3600;
+/// How long the whole directory is fresh, seconds: 7 days (M5a part 2, decision 3: on demand,
+/// at most weekly), counted from its last check (a landing or a 304).
+pub const TTL_DIRECTORY: i64 = 7 * 24 * 3600;
 
 /// Unix seconds. Injected so the TTL tests use a fake clock, never `sleep`.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;
@@ -396,6 +399,52 @@ impl Cache {
                 None
             }
         }
+    }
+
+    /// The directory folder given at open, if any.
+    pub fn directory_dir(&self) -> Option<&Path> {
+        self.directory_dir.as_deref()
+    }
+
+    /// The attached directory's rows at `ranks`, in that order; a rank with no row is skipped.
+    pub fn directory_rows_by_rank(&self, ranks: &[usize]) -> Result<Vec<Station>, CacheError> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT station_json FROM directory.stations WHERE rank = ?1")?;
+        let mut out = Vec::with_capacity(ranks.len());
+        for rank in ranks {
+            let json: Option<String> = stmt.query_row([rank], |r| r.get(0)).optional()?;
+            if let Some(j) = json {
+                out.push(serde_json::from_str::<Station>(&j)?);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The attached directory's rows with no country (`cc = ""`), in rank order (P1).
+    pub fn directory_no_country(&self) -> Result<Vec<Station>, CacheError> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT station_json FROM directory.stations WHERE cc = '' ORDER BY rank",
+        )?;
+        let rows = stmt
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows
+            .iter()
+            .map(|j| serde_json::from_str::<Station>(j))
+            .collect::<Result<Vec<_>, _>>()?)
+    }
+
+    /// The attached directory's (name, country code) by rank, for building its index on this
+    /// thread when the background load has not answered yet.
+    pub fn directory_index_rows(&self) -> Result<Vec<(String, String)>, CacheError> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT name, cc FROM directory.stations ORDER BY rank")?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(rows)
     }
 
     /// Whether a directory file is attached now.

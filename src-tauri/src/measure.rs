@@ -21,15 +21,28 @@
 //! - `ONDAR_MEASURE_EXPANDED_HEIGHT=<pt>` — the expanded layout's nominal height (`panel.rs`,
 //!   `expanded_nominal`): `598` lays the panel out as the ANMITE caps it, on any display (the M4b
 //!   acceptance's 178 pt band without moving the menu bar). Debug builds only.
+//! - `ONDAR_MEASURE_DIRECTORY=refresh@<s>[,every=<s>,times=<n>][,file=<path>,stats=<n>][,hold=<ms>]`
+//!   (M5a part 2, B6 to B9) — forced directory refreshes (`directory_refresh`, whatever the
+//!   directory's age) at `s` seconds after launch, then every `every` seconds, `times` in all
+//!   (1 by default). `file=` serves that file as the directory request's answer and `stats=` as
+//!   `/json/stats`' count, so a refresh goes through the whole pipeline (parse, rank, build,
+//!   swap) on the pinned snapshot without the network; without it the refresh is radio-browser's
+//!   (B6). `hold=<ms>` holds each swap on the stations DB thread that long: B7's positive control.
+//!   Needs no `ONDAR_MEASURE` mode.
 //! - `measure_report`, the page's one command: a log line `measure[<mode>] <kind> <fields>
 //!   t_page_ms=… t_ms=…` stamped with this process's clock, so the page's marks and the panel's
 //!   own log lines share a timeline (`performance.now()` is a different clock, used only for the
 //!   page's own deltas).
 
+use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::thread;
 use std::time::{Duration, Instant};
 
+use ondar_stations::StationsHandle;
+use ondar_stations::client::{
+    BoxFuture, Client, LiveHosts, RealTiming, Request, ReqwestTransport, Response, Transport,
+};
 use tauri::{AppHandle, Runtime, WebviewUrl};
 
 use crate::panel::{self, HideReason, ShowReason};
@@ -176,4 +189,180 @@ pub fn measure_report(kind: &str, fields: &str, t_page: f64) {
         "measure[{mode}] {kind} {fields} t_page_ms={t_page:.1} t_ms={:.1}",
         t_ms()
     );
+}
+
+/// `ONDAR_MEASURE_DIRECTORY`, parsed (see the module doc).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DirectoryMeasure {
+    first: Duration,
+    every: Duration,
+    times: u32,
+    file: Option<(PathBuf, u32)>,
+    hold: Option<Duration>,
+}
+
+/// `ONDAR_MEASURE_DIRECTORY`'s value, parsed; `None` when unset or not understood (logged).
+pub fn directory_measure() -> Option<DirectoryMeasure> {
+    let raw = std::env::var("ONDAR_MEASURE_DIRECTORY").ok()?;
+    let parsed = parse_directory(&raw);
+    if parsed.is_none() {
+        log::warn!("measure[directory] ONDAR_MEASURE_DIRECTORY={raw:?} not understood; no refresh");
+    }
+    parsed
+}
+
+fn parse_directory(raw: &str) -> Option<DirectoryMeasure> {
+    let mut parts = raw.split(',');
+    let first = parts
+        .next()?
+        .strip_prefix("refresh@")?
+        .parse::<u64>()
+        .ok()?;
+    let mut m = DirectoryMeasure {
+        first: Duration::from_secs(first),
+        every: Duration::from_secs(30),
+        times: 1,
+        file: None,
+        hold: None,
+    };
+    let mut file = None;
+    let mut stats = None;
+    for kv in parts {
+        let (k, v) = kv.split_once('=')?;
+        match k {
+            "every" => m.every = Duration::from_secs(v.parse().ok()?),
+            "times" => m.times = v.parse().ok()?,
+            "file" => file = Some(PathBuf::from(v)),
+            "stats" => stats = Some(v.parse::<u32>().ok()?),
+            "hold" => m.hold = Some(Duration::from_millis(v.parse().ok()?)),
+            _ => return None,
+        }
+    }
+    match (file, stats) {
+        (Some(f), Some(n)) => m.file = Some((f, n)),
+        (None, None) => {}
+        _ => return None,
+    }
+    Some(m)
+}
+
+/// The client that serves the pinned snapshot (`file=`), or `None` for the production client.
+pub fn directory_client(m: &DirectoryMeasure, user_agent: &str) -> Option<Client> {
+    let (file, stats) = m.file.clone()?;
+    log::info!(
+        "measure[directory] the directory request is served from {} (stats {stats})",
+        file.display()
+    );
+    Some(Client::new(
+        std::sync::Arc::new(SnapshotTransport {
+            file,
+            stats,
+            inner: ReqwestTransport::new(user_agent),
+        }),
+        std::sync::Arc::new(LiveHosts),
+        std::sync::Arc::new(RealTiming),
+    ))
+}
+
+/// Answers `/json/stats` and the directory request from the pinned snapshot; every other
+/// request goes to radio-browser as usual.
+struct SnapshotTransport {
+    file: PathBuf,
+    stats: u32,
+    inner: ReqwestTransport,
+}
+
+impl Transport for SnapshotTransport {
+    fn get(&self, req: Request, total: Duration) -> BoxFuture<'_, Result<Response, String>> {
+        if req.url.ends_with("/json/stats") {
+            let body = format!(r#"{{"stations":{}}}"#, self.stats).into_bytes();
+            return Box::pin(async move {
+                Ok(Response {
+                    status: 200,
+                    body,
+                    etag: None,
+                })
+            });
+        }
+        if req.url.contains("/json/stations?limit=") {
+            let file = self.file.clone();
+            return Box::pin(async move {
+                let body = std::fs::read(&file).map_err(|e| e.to_string())?;
+                Ok(Response {
+                    status: 200,
+                    body,
+                    etag: None,
+                })
+            });
+        }
+        self.inner.get(req, total)
+    }
+}
+
+/// Set the swap hold and run the refresh schedule on a thread of its own.
+pub fn directory_setup(m: &DirectoryMeasure, stations: StationsHandle) {
+    let (first, every, times) = (m.first, m.every, m.times);
+    let _ = START.set(Instant::now());
+    if let Some(hold) = m.hold {
+        stations.set_swap_hold(hold);
+    }
+    log::info!("measure[directory] setup {m:?}");
+    // The OS refused a thread: the harness cannot run (.claude/rules/rust.md, the exemption).
+    #[allow(clippy::expect_used, reason = "thread spawn; the OS refused a thread")]
+    let _t = thread::Builder::new()
+        .name("ondar-measure-directory".into())
+        .spawn(move || {
+            thread::sleep(first);
+            for n in 1..=times {
+                let state = tauri::async_runtime::block_on(stations.directory_refresh());
+                log::info!(
+                    "measure[directory] refresh n={n} t_ms={:.1} state={state:?}",
+                    t_ms()
+                );
+                if n < times {
+                    thread::sleep(every);
+                }
+            }
+        })
+        .expect("spawn measure directory thread");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The value's grammar: the schedule, the snapshot (file and stats together), the hold; a
+    /// key not known, a file without stats or a malformed number is refused.
+    #[test]
+    fn the_directory_measure_value_parses() {
+        assert_eq!(
+            parse_directory("refresh@5"),
+            Some(DirectoryMeasure {
+                first: Duration::from_secs(5),
+                every: Duration::from_secs(30),
+                times: 1,
+                file: None,
+                hold: None
+            })
+        );
+        assert_eq!(
+            parse_directory("refresh@5,every=20,times=3,file=/a b/x.json,stats=68625,hold=600"),
+            Some(DirectoryMeasure {
+                first: Duration::from_secs(5),
+                every: Duration::from_secs(20),
+                times: 3,
+                file: Some((PathBuf::from("/a b/x.json"), 68_625)),
+                hold: Some(Duration::from_millis(600))
+            })
+        );
+        for bad in [
+            "",
+            "refresh",
+            "refresh@x",
+            "refresh@5,file=/x",
+            "refresh@5,nope=1",
+        ] {
+            assert_eq!(parse_directory(bad), None, "{bad:?}");
+        }
+    }
 }

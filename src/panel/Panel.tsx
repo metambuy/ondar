@@ -19,13 +19,17 @@ import UpdateLine from "./UpdateLine";
 
 // The measurement harness's mount cycle (`?measure=perf&m=mount`): the list mounted fresh
 // every 3 s from +10 s, five times, so `StationList` reports its four marks per mount.
-const MOUNT_REPS = 5;
-const MOUNT_FIRST_MS = 10_000;
-const MOUNT_PERIOD_MS = 3_000;
-const MOUNT_UP_MS = 2_000;
 // B3's cycle (`?measure=perf&m=search&q=r`, M5a commit 7): the search opened with the query every
 // 3 s from +10 s, five times, and closed after 2 s, so `StationList` reports each search's marks.
-const SEARCH_REPS = 5;
+// M5a part 2 (B7): `reps=`, `period=` and `up=` (ms) override the cycle, so samples can be dense
+// across a directory refresh.
+function cycle(): { reps: number; firstMs: number; periodMs: number; upMs: number } {
+  const num = (k: string, d: number) => {
+    const v = Number(measureParam(k));
+    return measureParam(k) !== null && Number.isFinite(v) && v > 0 ? v : d;
+  };
+  return { reps: num("reps", 5), firstMs: 10_000, periodMs: num("period", 3_000), upMs: num("up", 2_000) };
+}
 
 /** A key that opens the search when typed outside a field (M5a commit 7): one printable
  * character, not Space (a row's activation), with no modifier but Shift. */
@@ -232,15 +236,16 @@ export default function Panel() {
   // The harness's mount cycle: five fresh mounts, two seconds up and one down each.
   useEffect(() => {
     if (measureMode() !== "perf" || measureParam("m") !== "mount") return;
+    const c = cycle();
     const timers: ReturnType<typeof setTimeout>[] = [];
-    for (let rep = 1; rep <= MOUNT_REPS; rep++) {
-      const up = MOUNT_FIRST_MS + (rep - 1) * MOUNT_PERIOD_MS - performance.now();
+    for (let rep = 1; rep <= c.reps; rep++) {
+      const up = c.firstMs + (rep - 1) * c.periodMs - performance.now();
       timers.push(
         setTimeout(() => {
           setMountRep(rep);
           setListMounted(true);
         }, up),
-        setTimeout(() => setListMounted(false), up + MOUNT_UP_MS),
+        setTimeout(() => setListMounted(false), up + c.upMs),
       );
     }
     return () => timers.forEach(clearTimeout);
@@ -250,15 +255,16 @@ export default function Panel() {
   useEffect(() => {
     if (measureMode() !== "perf" || measureParam("m") !== "search") return;
     const q = measureParam("q") ?? "r";
+    const c = cycle();
     const timers: ReturnType<typeof setTimeout>[] = [];
-    for (let rep = 1; rep <= SEARCH_REPS; rep++) {
-      const up = MOUNT_FIRST_MS + (rep - 1) * MOUNT_PERIOD_MS - performance.now();
+    for (let rep = 1; rep <= c.reps; rep++) {
+      const up = c.firstMs + (rep - 1) * c.periodMs - performance.now();
       timers.push(
         setTimeout(() => {
           markKey();
           openSearch(q);
         }, up),
-        setTimeout(closeSearch, up + MOUNT_UP_MS),
+        setTimeout(closeSearch, up + c.upMs),
       );
     }
     return () => timers.forEach(clearTimeout);
