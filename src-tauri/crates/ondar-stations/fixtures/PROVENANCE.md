@@ -24,8 +24,10 @@ Every file is a slice of a response recorded by the M3 Step 0 census on 2026-09-
 | `stations-RU-geo.json` | `p3-RU-full.json` (3 233 rows) | `--geo RU`: 50 rows (750 ranked); cut 2026-10-08. Dots: 10 |
 | `search-i1.json`, `search-i2.json` | `p6-i1.json`, `p6-i2.json` (`/json/stations/search?name=radio&countrycode=PT&order=name&limit=5[&offset=5]`) | copies — pagination |
 | `search-j.json` | `p6-j.json` (`/json/stations/search?nameExact=true&name=ORBITAL`) | copy — exactness (case-insensitive) |
+| `directory-slice.json` | M5a part 2 Step 0's `fetch1-hb-false.json` (`GET /json/stations?limit=100000`, no other parameter, 68 678 rows, `de1`, 2026-12-14, `User-Agent: Ondar/0.1.5`, `software_version` 0.8.5; `_handover/m5a2-step0/`) | `fixture-slice.py --directory`: the first 250 rows as served, then the first 3 with `lastcheckok != 1`, the first 40 with an empty `countrycode`, and both `UN` rows; 295 rows (MX 195, no country 40, `UN` 2). Not from the M3 census |
 
 Regenerate with `python3 scripts/fixture-slice.py _handover/m3-step0-logs src-tauri/crates/ondar-stations/fixtures`.
+The directory slice: `python3 scripts/fixture-slice.py --directory _handover/m5a2-step0/fetch1-hb-false.json src-tauri/crates/ondar-stations/fixtures`.
 The geo slices: `python3 scripts/fixture-slice.py --geo <CC> _handover/m3-step0-logs/<file> src-tauri/crates/ondar-stations/fixtures`,
 one per row above. The rank is re-implemented in the script; on 2026-10-08 its four uuid lists
 equalled Rust's `filter::rank` geo survivors on the same census files, in rank order. The dot

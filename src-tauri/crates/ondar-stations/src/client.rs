@@ -72,23 +72,53 @@ pub const BACKOFF: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(
 /// Wall-clock budget for the whole retry sequence (F5): attempts × `TOTAL_LIST` may not add
 /// up to ~9 minutes while a usable cached list waits.
 pub const RETRY_BUDGET: Duration = Duration::from_secs(200);
+/// One whole-directory request (M5a part 2, P4): 80.9 MB measured on 2026-12-14, which 600 s
+/// carries down to ≈ 1.1 Mbit/s. Nothing waits on it: the per-country search answers meanwhile.
+pub const TOTAL_DIRECTORY: Duration = Duration::from_mins(10);
+/// The directory's retry budget (P4): a second attempt runs only when the first failed in under
+/// ≈ 10 minutes, so a cut late in a download costs at most one more 81 MB attempt.
+pub const DIRECTORY_BUDGET: Duration = Duration::from_mins(20);
+/// The directory request's least `limit` (P3); it is raised to twice the stats count when the
+/// directory outgrows half of it, so rule 1 of [`check_complete`] keeps its meaning.
+pub const DIRECTORY_MIN_LIMIT: u32 = 100_000;
 
 /// A boxed, sendable future: what the [`Transport`], [`HostSource`] and [`Timing`] traits return.
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
-/// A response as the client sees it: status and body, redirects already followed.
+/// A response as the client sees it: status, body and `ETag`, redirects already followed.
 #[derive(Debug, Clone)]
 pub struct Response {
     /// The HTTP status.
     pub status: u16,
     /// The whole body.
     pub body: Vec<u8>,
+    /// The `ETag` header, when the server sent one (M5a part 2, P3).
+    pub etag: Option<String>,
+}
+
+/// One GET: the url, and the `If-None-Match` value when the caller holds an `ETag`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Request {
+    /// The whole url.
+    pub url: String,
+    /// Sent as `If-None-Match` when set; a 304 then answers "unchanged".
+    pub if_none_match: Option<String>,
+}
+
+impl Request {
+    /// A plain GET of `url`.
+    pub fn get(url: String) -> Request {
+        Request {
+            url,
+            if_none_match: None,
+        }
+    }
 }
 
 /// HTTP GET, bounded by `total`. Implemented by reqwest and by the tests' fake.
 pub trait Transport: Send + Sync {
-    /// GET `url`, the whole exchange bounded by `total`; an error is the transport's text.
-    fn get(&self, url: String, total: Duration) -> BoxFuture<'_, Result<Response, String>>;
+    /// GET `req.url`, the whole exchange bounded by `total`; an error is the transport's text.
+    fn get(&self, req: Request, total: Duration) -> BoxFuture<'_, Result<Response, String>>;
 }
 
 /// The hosts to try, re-resolved between attempts 1 and 2. Implemented by [`crate::discover`] and by
@@ -222,6 +252,49 @@ pub fn stations_path(cc: &str) -> String {
     )
 }
 
+/// radio-browser's statistics (M5a part 2, P3): its `stations` count is the directory's size,
+/// read before the directory request to size its `limit` and to check what comes back.
+pub fn stats_path() -> String {
+    "/json/stats".to_string()
+}
+
+/// The whole directory (P3): `limit` and nothing else. No `hidebroken`, `order`, `reverse` or
+/// `offset`: this is the complete-list request as radio-browser's docs describe it, the one
+/// their prepared file and `ETag` are promised for. The broken rows it carries (53 of 68 678 on
+/// 2026-12-14) are [`filter::rank`]'s to drop.
+pub fn directory_path(limit: u32) -> String {
+    format!("/json/stations?limit={limit}")
+}
+
+/// The directory request's `limit` for a stats count `s`: `max(DIRECTORY_MIN_LIMIT, 2 s)`.
+pub fn directory_limit(stats_stations: u32) -> u32 {
+    DIRECTORY_MIN_LIMIT.max(stats_stations.saturating_mul(2))
+}
+
+/// What the directory request answered (M5a part 2).
+#[derive(Debug)]
+pub enum DirectoryFetch {
+    /// A 304 to `If-None-Match`: the stored directory is current.
+    NotModified,
+    /// The whole directory, parsed, not ranked.
+    Rows(DirectoryRows),
+}
+
+/// The directory's rows and what the B6 log line reports about them.
+#[derive(Debug)]
+pub struct DirectoryRows {
+    /// Every row served, normalised, in the served order (not ranked).
+    pub stations: Vec<Station>,
+    /// The answer's `ETag`, kept for the next request's `If-None-Match`.
+    pub etag: Option<String>,
+    /// The stats count the answer was checked against.
+    pub stats_stations: u32,
+    /// The stats request and the directory request, start to last byte.
+    pub fetch: Duration,
+    /// The parse, on a blocking thread.
+    pub parse: Duration,
+}
+
 /// The click counter: one GET per play (M3b commit 5).
 pub fn click_path(uuid: &str) -> String {
     format!("/json/url/{}", qenc(uuid))
@@ -298,7 +371,7 @@ impl Client {
     /// The countries list, normalised. An empty answer is refused (`EmptyCountries`).
     pub async fn countries(&self) -> Result<Vec<Country>, ClientError> {
         let body = self
-            .fetch_with_retries(&countries_path(), TOTAL_SMALL)
+            .fetch_with_retries(&countries_path(), TOTAL_SMALL, self.budget)
             .await?;
         let items = normalise::countries(&body)?;
         if items.is_empty() {
@@ -315,7 +388,7 @@ impl Client {
         expected: Option<u32>,
     ) -> Result<Vec<Station>, ClientError> {
         let body = self
-            .fetch_with_retries(&stations_path(cc), TOTAL_LIST)
+            .fetch_with_retries(&stations_path(cc), TOTAL_LIST, self.budget)
             .await?;
         let rows = normalise::stations(&body)?;
         check_complete(rows.len(), STATIONS_LIMIT, expected)?;
@@ -329,7 +402,7 @@ impl Client {
     pub async fn click(&self, uuid: &str) -> Result<ClickAck, ClientError> {
         let host = self.host(false).await;
         let url = format!("https://{host}{}", click_path(uuid));
-        match self.transport.get(url, TOTAL_CLICK).await {
+        match self.transport.get(Request::get(url), TOTAL_CLICK).await {
             Ok(r) if (200..300).contains(&r.status) => Ok(ClickAck {
                 status: r.status,
                 body_excerpt: excerpt(&r.body),
@@ -339,10 +412,52 @@ impl Client {
         }
     }
 
+    /// The whole directory (M5a part 2, P3): `/json/stats`, then `/json/stations?limit=<L>`
+    /// with `L = max(100 000, 2 × stats)`, under `TOTAL_DIRECTORY` and `DIRECTORY_BUDGET`, with
+    /// `If-None-Match` when `etag` is given (a 304 is [`DirectoryFetch::NotModified`]). The body
+    /// is parsed on a blocking thread and dropped there; the rows are checked by
+    /// [`check_complete`] against `L` and the stats count. Not ranked: the service ranks.
+    pub async fn directory(&self, etag: Option<String>) -> Result<DirectoryFetch, ClientError> {
+        let start = self.timing.now();
+        let stats = self
+            .fetch_with_retries(&stats_path(), TOTAL_SMALL, self.budget)
+            .await?;
+        let stats_stations = normalise::stats_stations(&stats)?;
+        let limit = directory_limit(stats_stations);
+        let response = self
+            .fetch_response(
+                &directory_path(limit),
+                TOTAL_DIRECTORY,
+                DIRECTORY_BUDGET,
+                etag,
+            )
+            .await?;
+        let fetch = self.timing.now().saturating_duration_since(start);
+        if response.status == 304 {
+            return Ok(DirectoryFetch::NotModified);
+        }
+        let Response { body, etag, .. } = response;
+        let parse_start = Instant::now();
+        let stations = tokio::task::spawn_blocking(move || normalise::stations(&body))
+            .await
+            .map_err(|e| {
+                ClientError::Parse(format!("the directory parse did not finish: {e}"))
+            })??;
+        let parse = parse_start.elapsed();
+        check_complete(stations.len(), limit, Some(stats_stations))?;
+        Ok(DirectoryFetch::Rows(DirectoryRows {
+            stations,
+            etag,
+            stats_stations,
+            fetch,
+            parse,
+        }))
+    }
+
     /// Server-side search, then the same drop/dedupe/sort rules as a list, without the cap (S1).
     pub async fn search(&self, query: &str) -> Result<Vec<Station>, ClientError> {
         let body = self
-            .fetch_with_retries(&search_path(query), TOTAL_SMALL)
+            .fetch_with_retries(&search_path(query), TOTAL_SMALL, self.budget)
             .await?;
         Ok(filter::rank(normalise::stations(&body)?))
     }
@@ -379,7 +494,24 @@ impl Client {
         &self,
         path_query: &str,
         total: Duration,
+        budget: Duration,
     ) -> Result<Vec<u8>, ClientError> {
+        self.fetch_response(path_query, total, budget, None)
+            .await
+            .map(|r| r.body)
+    }
+
+    /// [`Client::fetch_with_retries`], answering the whole [`Response`]. With `if_none_match`
+    /// set, a 304 is a success (the caller's copy is current); without it, a 304 is an error
+    /// like any other 3xx that redirects did not resolve.
+    async fn fetch_response(
+        &self,
+        path_query: &str,
+        total: Duration,
+        budget: Duration,
+        if_none_match: Option<String>,
+    ) -> Result<Response, ClientError> {
+        let conditional = if_none_match.is_some();
         let start = self.timing.now();
         let mut last = String::new();
         let mut attempts = 0;
@@ -387,10 +519,9 @@ impl Client {
             if attempt > 1 {
                 let backoff = BACKOFF[(attempt - 2) as usize];
                 let spent = self.timing.now().saturating_duration_since(start);
-                if spent + backoff + total > self.budget {
+                if spent + backoff + total > budget {
                     log::warn!(
-                        "stations fetch {path_query}: budget {:?} would be exceeded by attempt {attempt}; giving up after {spent:?}",
-                        self.budget
+                        "stations fetch {path_query}: budget {budget:?} would be exceeded by attempt {attempt}; giving up after {spent:?}"
                     );
                     break;
                 }
@@ -399,8 +530,14 @@ impl Client {
             let host = self.host(attempt == 2).await;
             let url = format!("https://{host}{path_query}");
             attempts = attempt;
-            match self.transport.get(url, total).await {
-                Ok(r) if (200..300).contains(&r.status) => return Ok(r.body),
+            let req = Request {
+                url,
+                if_none_match: if_none_match.clone(),
+            };
+            match self.transport.get(req, total).await {
+                Ok(r) if (200..300).contains(&r.status) || (conditional && r.status == 304) => {
+                    return Ok(r);
+                }
                 Ok(r) if r.status == 429 || r.status >= 500 => {
                     last = format!("HTTP {}", r.status);
                     log::warn!("stations fetch {path_query} attempt {attempt}: {last}");
@@ -421,7 +558,8 @@ impl Client {
 }
 
 /// reqwest with the measured bounds: connect 10 s, 15 s without a byte, `total` per request
-/// (`RequestBuilder::timeout`, not on the client — a list needs 180 s, a search 30 s), no gzip.
+/// (`RequestBuilder::timeout`, not on the client — a list needs 180 s, a search 30 s, the
+/// directory 600 s), no gzip (Martín, 2026-12-14: ONDAR.md, "M5a part 2").
 pub struct ReqwestTransport {
     client: reqwest::Client,
 }
@@ -446,18 +584,21 @@ impl ReqwestTransport {
 }
 
 impl Transport for ReqwestTransport {
-    fn get(&self, url: String, total: Duration) -> BoxFuture<'_, Result<Response, String>> {
+    fn get(&self, req: Request, total: Duration) -> BoxFuture<'_, Result<Response, String>> {
         Box::pin(async move {
-            let resp = self
-                .client
-                .get(&url)
-                .timeout(total)
-                .send()
-                .await
-                .map_err(|e| e.to_string())?;
+            let mut builder = self.client.get(&req.url).timeout(total);
+            if let Some(tag) = &req.if_none_match {
+                builder = builder.header(reqwest::header::IF_NONE_MATCH, tag);
+            }
+            let resp = builder.send().await.map_err(|e| e.to_string())?;
             let status = resp.status().as_u16();
+            let etag = resp
+                .headers()
+                .get(reqwest::header::ETAG)
+                .and_then(|v| v.to_str().ok())
+                .map(ToString::to_string);
             let body = resp.bytes().await.map_err(|e| e.to_string())?.to_vec();
-            Ok(Response { status, body })
+            Ok(Response { status, body, etag })
         })
     }
 }
@@ -546,6 +687,8 @@ pub(crate) mod fakes {
     pub struct FakeTransport {
         pub script: Mutex<Vec<Result<Response, String>>>,
         pub urls: Mutex<Vec<String>>,
+        /// Each call's `If-None-Match`, in call order.
+        pub if_none_match: Mutex<Vec<Option<String>>>,
         pub totals: Mutex<Vec<Duration>>,
         pub timing: Option<Arc<FakeTiming>>,
         pub takes: Duration,
@@ -559,6 +702,7 @@ pub(crate) mod fakes {
             Arc::new(FakeTransport {
                 script: Mutex::new(script),
                 urls: Mutex::new(Vec::new()),
+                if_none_match: Mutex::new(Vec::new()),
                 totals: Mutex::new(Vec::new()),
                 timing: None,
                 takes: Duration::ZERO,
@@ -573,6 +717,7 @@ pub(crate) mod fakes {
             Arc::new(FakeTransport {
                 script: Mutex::new(script),
                 urls: Mutex::new(Vec::new()),
+                if_none_match: Mutex::new(Vec::new()),
                 totals: Mutex::new(Vec::new()),
                 timing: Some(timing),
                 takes,
@@ -583,6 +728,7 @@ pub(crate) mod fakes {
             Arc::new(FakeTransport {
                 script: Mutex::new(script),
                 urls: Mutex::new(Vec::new()),
+                if_none_match: Mutex::new(Vec::new()),
                 totals: Mutex::new(Vec::new()),
                 timing: None,
                 takes: Duration::ZERO,
@@ -598,8 +744,9 @@ pub(crate) mod fakes {
     }
 
     impl Transport for FakeTransport {
-        fn get(&self, url: String, total: Duration) -> BoxFuture<'_, Result<Response, String>> {
-            self.urls.lock().unwrap().push(url);
+        fn get(&self, req: Request, total: Duration) -> BoxFuture<'_, Result<Response, String>> {
+            self.urls.lock().unwrap().push(req.url);
+            self.if_none_match.lock().unwrap().push(req.if_none_match);
             self.totals.lock().unwrap().push(total);
             if let Some(t) = &self.timing {
                 t.advance(self.takes);
@@ -626,6 +773,16 @@ pub(crate) mod fakes {
         Ok(Response {
             status: 200,
             body: body.to_vec(),
+            etag: None,
+        })
+    }
+
+    /// A 200 carrying an `ETag`.
+    pub fn ok_tagged(body: &[u8], etag: &str) -> Result<Response, String> {
+        Ok(Response {
+            status: 200,
+            body: body.to_vec(),
+            etag: Some(etag.to_string()),
         })
     }
 
@@ -633,6 +790,7 @@ pub(crate) mod fakes {
         Ok(Response {
             status: code,
             body: Vec::new(),
+            etag: None,
         })
     }
 
@@ -772,7 +930,8 @@ mod tests {
         let hosts = FakeHosts::new(&["de1.api.radio-browser.info"]);
         let timing = FakeTiming::new();
         let c = client(transport.clone(), hosts.clone(), timing.clone());
-        let err = block_on(c.fetch_with_retries("/json/countries", TOTAL_SMALL)).unwrap_err();
+        let err =
+            block_on(c.fetch_with_retries("/json/countries", TOTAL_SMALL, c.budget)).unwrap_err();
         assert!(
             matches!(err, ClientError::Exhausted { attempts: 3, .. }),
             "{err:?}"
@@ -806,8 +965,9 @@ mod tests {
         let hosts = FakeHosts::new(&["de1.api.radio-browser.info"]);
         let c =
             client(transport.clone(), hosts, timing.clone()).with_budget(Duration::from_secs(4));
-        let err = block_on(c.fetch_with_retries("/json/countries", Duration::from_millis(100)))
-            .unwrap_err();
+        let err =
+            block_on(c.fetch_with_retries("/json/countries", Duration::from_millis(100), c.budget))
+                .unwrap_err();
         // spent after attempt 1: 0.4 s; +1 s backoff +0.1 s = 1.5 s ≤ 4 s → attempt 2 runs (spent 1.8 s);
         // +2 s backoff +0.1 s = 3.9 s ≤ 4 s → attempt 3 runs. So budget 4 s allows all three…
         assert!(
@@ -824,8 +984,9 @@ mod tests {
         let hosts = FakeHosts::new(&["de1.api.radio-browser.info"]);
         let c =
             client(transport.clone(), hosts, timing.clone()).with_budget(Duration::from_secs(2));
-        let err = block_on(c.fetch_with_retries("/json/countries", Duration::from_millis(100)))
-            .unwrap_err();
+        let err =
+            block_on(c.fetch_with_retries("/json/countries", Duration::from_millis(100), c.budget))
+                .unwrap_err();
         assert!(
             matches!(err, ClientError::Exhausted { attempts: 2, .. }),
             "{err:?}"
@@ -840,7 +1001,7 @@ mod tests {
         let transport = FakeTransport::new(vec![status(404)]);
         let c = client(transport.clone(), FakeHosts::new(&["h"]), FakeTiming::new());
         assert_eq!(
-            block_on(c.fetch_with_retries("/x", TOTAL_SMALL)).unwrap_err(),
+            block_on(c.fetch_with_retries("/x", TOTAL_SMALL, c.budget)).unwrap_err(),
             ClientError::Http { status: 404 }
         );
         assert_eq!(transport.calls(), 1);
@@ -848,7 +1009,7 @@ mod tests {
         let transport = FakeTransport::new(vec![status(503), status(429), ok(b"[]")]);
         let c = client(transport.clone(), FakeHosts::new(&["h"]), FakeTiming::new());
         assert_eq!(
-            block_on(c.fetch_with_retries("/x", TOTAL_SMALL)).unwrap(),
+            block_on(c.fetch_with_retries("/x", TOTAL_SMALL, c.budget)).unwrap(),
             b"[]"
         );
         assert_eq!(transport.calls(), 3);
@@ -933,6 +1094,130 @@ mod tests {
             out[0].uuid, "u0",
             "the higher-votes row of the duplicate pair survives"
         );
+    }
+
+    fn stats(n: u32) -> Vec<u8> {
+        format!(
+            r#"{{"supported_version":1,"software_version":"0.8.5","status":"OK","stations":{n}}}"#
+        )
+        .into_bytes()
+    }
+
+    /// M5a part 2, P3: the directory is one `/json/stats`, then `/json/stations?limit=<L>` and
+    /// no other parameter, on the resolved host, the first under `TOTAL_SMALL` and the second
+    /// under `TOTAL_DIRECTORY`; `L = max(100 000, 2 × stats)`. The rows come back unranked with
+    /// the answer's `ETag`. Fails if a parameter is added (`hidebroken`, `order`), the stats
+    /// request is skipped, the total is the list's, or the limit ignores the stats count.
+    #[test]
+    fn the_directory_request_is_stats_then_the_limit_alone() {
+        let transport = FakeTransport::new(vec![ok(&stats(3)), ok_tagged(&rows(3), "\"e1\"")]);
+        let c = client(transport.clone(), FakeHosts::new(&["h"]), FakeTiming::new());
+        let DirectoryFetch::Rows(got) = block_on(c.directory(None)).expect("rows") else {
+            panic!("a 200 is rows")
+        };
+        assert_eq!(
+            *transport.urls.lock().unwrap(),
+            vec![
+                "https://h/json/stats".to_string(),
+                "https://h/json/stations?limit=100000".to_string()
+            ]
+        );
+        assert_eq!(
+            *transport.totals.lock().unwrap(),
+            vec![TOTAL_SMALL, TOTAL_DIRECTORY]
+        );
+        assert_eq!(got.stations.len(), 3);
+        assert_eq!(got.etag.as_deref(), Some("\"e1\""));
+        assert_eq!(got.stats_stations, 3);
+        assert_eq!(directory_limit(68_625), 137_250, "2 × the 2026-12-14 count");
+        assert_eq!(directory_limit(49_999), 100_000);
+        assert_eq!(directory_path(137_250), "/json/stations?limit=137250");
+    }
+
+    /// P3: with a stored `ETag` the directory request carries `If-None-Match` (the stats
+    /// request does not), and a 304 is `NotModified`; without one, no header is sent. This is
+    /// commit 1's named mutation: dropping the header from the request fails the first assert.
+    #[test]
+    fn if_none_match_is_sent_with_an_etag_and_a_304_is_not_modified() {
+        let transport = FakeTransport::new(vec![ok(&stats(3)), status(304)]);
+        let c = client(transport.clone(), FakeHosts::new(&["h"]), FakeTiming::new());
+        let got = block_on(c.directory(Some("\"e1\"".to_string()))).expect("a 304 is success");
+        assert_eq!(
+            *transport.if_none_match.lock().unwrap(),
+            vec![None, Some("\"e1\"".to_string())]
+        );
+        assert!(matches!(got, DirectoryFetch::NotModified), "{got:?}");
+        assert_eq!(transport.calls(), 2, "a 304 is not retried");
+
+        let transport = FakeTransport::new(vec![ok(&stats(3)), ok(&rows(3))]);
+        let c = client(transport.clone(), FakeHosts::new(&["h"]), FakeTiming::new());
+        block_on(c.directory(None)).expect("rows");
+        assert_eq!(*transport.if_none_match.lock().unwrap(), vec![None, None]);
+    }
+
+    /// A 304 nobody asked for (no `If-None-Match`) is not success: an empty body must never
+    /// read as a list. Fails if `fetch_response` accepts 304 unconditionally.
+    #[test]
+    fn an_unconditional_304_is_an_error() {
+        let transport = FakeTransport::new(vec![status(304)]);
+        let c = client(transport, FakeHosts::new(&["h"]), FakeTiming::new());
+        let err = block_on(c.stations("PT", None)).unwrap_err();
+        assert_eq!(err, ClientError::Http { status: 304 });
+    }
+
+    /// P3: the truncation guard on the directory, against its own limit and the stats count:
+    /// rows ≥ L is rule 1, rows < S/2 is rule 3 (here 999 rows against a stats count of 2 000,
+    /// through the whole client path). Fails if the directory skips `check_complete` or checks
+    /// against the per-country `STATIONS_LIMIT`.
+    #[test]
+    fn the_directory_is_checked_against_its_limit_and_the_stats_count() {
+        let limit = directory_limit(68_625);
+        assert!(matches!(
+            check_complete(limit as usize, limit, Some(68_625)),
+            Err(ClientError::Truncated {
+                reason: "full page",
+                ..
+            })
+        ));
+        assert!(
+            check_complete(68_678, limit, Some(68_625)).is_ok(),
+            "Step 0's answer"
+        );
+        let transport = FakeTransport::new(vec![ok(&stats(2000)), ok(&rows(999))]);
+        let c = client(transport, FakeHosts::new(&["h"]), FakeTiming::new());
+        let err = block_on(c.directory(None)).unwrap_err();
+        assert!(
+            matches!(
+                err,
+                ClientError::Truncated {
+                    got: 999,
+                    expected: Some(2000),
+                    reason: "far below station_count"
+                }
+            ),
+            "{err:?}"
+        );
+    }
+
+    /// P4: the directory's retries run under `DIRECTORY_BUDGET`, not the lists' 200 s. Each
+    /// attempt takes 300 s and fails with a 503: under 1 200 s a second attempt fits
+    /// (300 + 1 + 600 ≤ 1 200) and a third does not (601 + 2 + 600 > 1 200), so two attempts;
+    /// under `RETRY_BUDGET` there would be one. Fails if the directory passes `self.budget`.
+    #[test]
+    fn the_directory_retries_under_its_own_budget() {
+        let timing = FakeTiming::new();
+        let transport = FakeTransport::slow(
+            vec![ok(&stats(3)), status(503)],
+            timing.clone(),
+            Duration::from_secs(300),
+        );
+        let c = client(transport.clone(), FakeHosts::new(&["h"]), timing);
+        let err = block_on(c.directory(None)).unwrap_err();
+        assert!(
+            matches!(err, ClientError::Exhausted { attempts: 2, .. }),
+            "{err:?}"
+        );
+        assert_eq!(transport.calls(), 3, "the stats request and two attempts");
     }
 
     /// M3b commit 5 (F6 test 7): a click is one request through `transport.get`, never
