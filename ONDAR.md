@@ -1,6 +1,6 @@
 # Ondar — project document
 
-*Last updated: 2026-12-14 (the drift audit of 2026-12-14: the junk-skipping WARN named as defect B's mechanism in 0.1.5's checks; "Release steps", lesson 8; with CLAUDE.md, README.md, BUILD_PLAN and the ipc, map, stations and typescript rules). Previously 2026-12-13, later ("Release 0.1.5" at the end of "M5a part 1": 0.1.5 released and merged, `m5a1-done`, spike 5, the 9b table; "Release steps", lesson 7; the milestone list). Previously 2026-12-13 ("M5a part 1" complete: commits 7 to 9, `9e5e84f`, the code review triaged, B3 after the fix, F3's wording; M5d dropped, the stack's Equalizer and Spectrum rows, the product shape's spectrum strip, the milestone list). Previously 2026-12-11 ("M5a part 1" after "Beta item 1 A: the output owner": the decisions of 2026-11-27, 11-30, 12-02 and 12-11, the fold, the buy-before-build rows (folding, virtualisation, the registrable domain), the bulk import of 2026-12-01, the placeholder rule and what it cuts, the gather near-linear, the bars as re-set and measured, `1483e01`; the stack's list-virtualisation row; the 20.7 % figure dated; the 750 cap lifted; rodio's `Drop for Player` re-read at 0.23.0; from the drift audit of 2026-12-07). Previously 2026-11-30 (the drift audit of 2026-11-30: fifteen fixes across ONDAR.md, CLAUDE.md, README.md, BUILD_PLAN, audio.md and rust.md; "Milestones" gains 0.1.4 and beta item 1 A; "Release steps", lesson 6; the API etiquette names `getaddrinfo`). Previously 2026-11-27, later ("Beta item 1 A: the output owner": "Release 0.1.4", 0.1.4 released and merged, spike 5, the 9b table, the first build's 403, the Audio Pro's faces named right; "Release steps", lessons 4 and 5). Previously 2026-11-27 ("Beta item 1 A: the output owner": F7, the F6 review's triage, 0.1.4 and the order after it; "Release steps", lesson 3). Previously 2026-11-23, latest ("Beta item 1 A: the output owner": F6, the code review of merge A and the generation invariant). Previously 2026-11-23 ("Beta item 1 A: the output owner": D5, the fresh wait is the jack's alone, after the AirPlay controls; the Audio Pro's two faces). Previously 2026-11-19 ("Beta item 1 A: the output owner" after "M5e1: media keys and Now Playing": F9, decisions D1–D4, the Step 0 of 2026-11-11/19, the owner's design, the stack row). Previously 2026-11-09 ("Release 0.1.3" after "M5e1: media keys and Now Playing": 0.1.3 released and merged, spike 5, the 9b table, G as read, G-a and G-b, RUSTSEC-2026-0459 and `fab9b9b`; two lessons for the release steps). Previously 2026-11-06 ("M5e1: media keys and Now Playing" after "0.1.2: decisions": decisions 1–7 and A1–A4, Part 0's sleep assertion and the output close, the buy-before-build row, the by-hand checks, G read from the unified log and G1–G3, the Xrun table). Previously 2026-11-03 ("Release 0.1.2" after "0.1.2: decisions": 0.1.2 released and merged, spike 5, test A on the dev and release builds, the known gap, the underrun instrument checked in the log file, the two OCR triages; the dSYM zip and its private Drive copy in "0.1.1: release symbols"). Previously 2026-10-30 (0.1.2 scoped and decided on branch `v0.1.2`: "0.1.2: decisions" after "Release 0.1.1", with the buy-before-build entries; the SRV verdict re-decided in "Buy before build"). Previously 2026-10-27, latest ("Release 0.1.1" after "0.1.1: release symbols": 0.1.1 released and merged, spike 5, the installed size explained (0.1.0's 10 880 KiB was a pre-release build; the shipped 0.1.0 was 11 960); the window-vibrancy 0.8.1 corners closed; F1 and F2 status; the dSYM path `ondar-<version>.dSYM`). Previously 2026-10-27 (0.1.1: 7d's stall count runs only while playing, in "0.1.1: F1's instruments"; the release build fixed and linted in CI, see "Repo tooling"; Error states logged at WARN and "0.1.1: release symbols", after "0.1.1: F1's instruments"). Previously 2026-10-26, latest (0.1.1 on branch `v0.1.1`: "0.1.1: F1's instruments" after "Release 0.1.0"; "B5 explained" in M4c Step 0; "The 750 cap explained" in M3a). Previously 2026-10-26, later (the Audio row's chain, the Log file row's filter, the advisory rule in "Repo tooling"; `1bc53ec` the lockfile answer). Previously 2026-10-26 (the drift audit of 2026-10-26: cargo deny's CI binary, the CI order, symbols cited for line numbers, the stack table's Shell row and a new Updater row, `window-vibrancy` dated, Product shape's pan/zoom bullet, 0.1.1 not started). Previously 2026-10-19 (M5 re-cut into five phases, 0.1.1 scoped — see "M5 re-cut (2026-10-19)"; the tray animate-vs-redesign item closed). Previously 2026-10-17/19 (the lints: pedantic at deny, the toolchain pinned, cargo deny in CI — see "Repo tooling"). Previously 2026-10-16, later (the buy-before-build rule and the audit's verdicts — see "Buy before build"). Previously 2026-10-16 (M6-lite merged to `main`, `cb6610f`; exit pending testers — see "Milestones"). Previously 2026-10-14, latest (M6-lite: **0.1.0 released**, tag `v0.1.0`, on CrabNebula Cloud — see "Release 0.1.0"). Previously 2026-10-14, later (tauri 2.12.3, the updater — see "Updater"). Previously 2026-10-14 (spike 1 accepted and the `.app` stapled, spike 2 complete; the log file plain and info-level — see "Signing and notarisation", "Log file").
+*Last updated: 2026-12-15 ("M5a part 2: the search across countries, decided" after "M5a part 1": Step 0's figures, decisions 1 to 6, Martín's answers, P1 to P8 with A1 to A6, the freelist finding and P5 (c), the DETACH facts, the files in the cache directory, the buy-before-build entry, the bars). Previously 2026-12-14 (the drift audit of 2026-12-14: the junk-skipping WARN named as defect B's mechanism in 0.1.5's checks; "Release steps", lesson 8; with CLAUDE.md, README.md, BUILD_PLAN and the ipc, map, stations and typescript rules). Previously 2026-12-13, later ("Release 0.1.5" at the end of "M5a part 1": 0.1.5 released and merged, `m5a1-done`, spike 5, the 9b table; "Release steps", lesson 7; the milestone list). Previously 2026-12-13 ("M5a part 1" complete: commits 7 to 9, `9e5e84f`, the code review triaged, B3 after the fix, F3's wording; M5d dropped, the stack's Equalizer and Spectrum rows, the product shape's spectrum strip, the milestone list). Previously 2026-12-11 ("M5a part 1" after "Beta item 1 A: the output owner": the decisions of 2026-11-27, 11-30, 12-02 and 12-11, the fold, the buy-before-build rows (folding, virtualisation, the registrable domain), the bulk import of 2026-12-01, the placeholder rule and what it cuts, the gather near-linear, the bars as re-set and measured, `1483e01`; the stack's list-virtualisation row; the 20.7 % figure dated; the 750 cap lifted; rodio's `Drop for Player` re-read at 0.23.0; from the drift audit of 2026-12-07). Previously 2026-11-30 (the drift audit of 2026-11-30: fifteen fixes across ONDAR.md, CLAUDE.md, README.md, BUILD_PLAN, audio.md and rust.md; "Milestones" gains 0.1.4 and beta item 1 A; "Release steps", lesson 6; the API etiquette names `getaddrinfo`). Previously 2026-11-27, later ("Beta item 1 A: the output owner": "Release 0.1.4", 0.1.4 released and merged, spike 5, the 9b table, the first build's 403, the Audio Pro's faces named right; "Release steps", lessons 4 and 5). Previously 2026-11-27 ("Beta item 1 A: the output owner": F7, the F6 review's triage, 0.1.4 and the order after it; "Release steps", lesson 3). Previously 2026-11-23, latest ("Beta item 1 A: the output owner": F6, the code review of merge A and the generation invariant). Previously 2026-11-23 ("Beta item 1 A: the output owner": D5, the fresh wait is the jack's alone, after the AirPlay controls; the Audio Pro's two faces). Previously 2026-11-19 ("Beta item 1 A: the output owner" after "M5e1: media keys and Now Playing": F9, decisions D1–D4, the Step 0 of 2026-11-11/19, the owner's design, the stack row). Previously 2026-11-09 ("Release 0.1.3" after "M5e1: media keys and Now Playing": 0.1.3 released and merged, spike 5, the 9b table, G as read, G-a and G-b, RUSTSEC-2026-0459 and `fab9b9b`; two lessons for the release steps). Previously 2026-11-06 ("M5e1: media keys and Now Playing" after "0.1.2: decisions": decisions 1–7 and A1–A4, Part 0's sleep assertion and the output close, the buy-before-build row, the by-hand checks, G read from the unified log and G1–G3, the Xrun table). Previously 2026-11-03 ("Release 0.1.2" after "0.1.2: decisions": 0.1.2 released and merged, spike 5, test A on the dev and release builds, the known gap, the underrun instrument checked in the log file, the two OCR triages; the dSYM zip and its private Drive copy in "0.1.1: release symbols"). Previously 2026-10-30 (0.1.2 scoped and decided on branch `v0.1.2`: "0.1.2: decisions" after "Release 0.1.1", with the buy-before-build entries; the SRV verdict re-decided in "Buy before build"). Previously 2026-10-27, latest ("Release 0.1.1" after "0.1.1: release symbols": 0.1.1 released and merged, spike 5, the installed size explained (0.1.0's 10 880 KiB was a pre-release build; the shipped 0.1.0 was 11 960); the window-vibrancy 0.8.1 corners closed; F1 and F2 status; the dSYM path `ondar-<version>.dSYM`). Previously 2026-10-27 (0.1.1: 7d's stall count runs only while playing, in "0.1.1: F1's instruments"; the release build fixed and linted in CI, see "Repo tooling"; Error states logged at WARN and "0.1.1: release symbols", after "0.1.1: F1's instruments"). Previously 2026-10-26, latest (0.1.1 on branch `v0.1.1`: "0.1.1: F1's instruments" after "Release 0.1.0"; "B5 explained" in M4c Step 0; "The 750 cap explained" in M3a). Previously 2026-10-26, later (the Audio row's chain, the Log file row's filter, the advisory rule in "Repo tooling"; `1bc53ec` the lockfile answer). Previously 2026-10-26 (the drift audit of 2026-10-26: cargo deny's CI binary, the CI order, symbols cited for line numbers, the stack table's Shell row and a new Updater row, `window-vibrancy` dated, Product shape's pan/zoom bullet, 0.1.1 not started). Previously 2026-10-19 (M5 re-cut into five phases, 0.1.1 scoped — see "M5 re-cut (2026-10-19)"; the tray animate-vs-redesign item closed). Previously 2026-10-17/19 (the lints: pedantic at deny, the toolchain pinned, cargo deny in CI — see "Repo tooling"). Previously 2026-10-16, later (the buy-before-build rule and the audit's verdicts — see "Buy before build"). Previously 2026-10-16 (M6-lite merged to `main`, `cb6610f`; exit pending testers — see "Milestones"). Previously 2026-10-14, latest (M6-lite: **0.1.0 released**, tag `v0.1.0`, on CrabNebula Cloud — see "Release 0.1.0"). Previously 2026-10-14, later (tauri 2.12.3, the updater — see "Updater"). Previously 2026-10-14 (spike 1 accepted and the `.app` stapled, spike 2 complete; the log file plain and info-level — see "Signing and notarisation", "Log file").
 Previously 2026-10-13 (M6-lite Step 0: signing recorded, notarisation submitted and pending Apple, the release log path observed — see "M6-lite before M5", "Signing and notarisation").
 Previously 2026-10-12, latest (the plan change: M6-lite before M5 — see "M6-lite before M5"; Product shape's dot click and the six-rung ladder; instrument instance twenty).
 Previously 2026-10-12, later (M4c merged `d431568`, `m4c-done`; M4 complete). Previously 2026-10-12 (M4c built and measured: the decisions as built, the acceptance figures,
@@ -2671,6 +2671,115 @@ were 0.1.4's (the brief `v015-release-brief-2026-12-13.md`).
 RUSTSEC-2026-0649, -0650 and -0659 on serde_json 1.0.151, and serde 1.0.229 and pin-project-lite
 0.2.17 yanked. Answered the same day by "Repo tooling"'s advisory rule: serde_json 1.0.157, serde
 1.0.230, pin-project-lite 0.2.19, the lockfile alone, pushed alone.
+
+### M5a part 2: the search across countries, decided (2026-12-14/15)
+
+Branch `m5a2` off `main` `68de5ab`. Records in `_handover/`: Step 0
+`m5a2-step0-report-2026-12-14.md` (its raw files in `m5a2-step0/`), the plan `m5a2-plan.md`
+(revision 4, approved 2026-12-15), measurements in `m5a2/`. Counts at the start: 597 + 90.
+
+**Step 0, measured (2026-12-14).** The whole radio-browser directory is 68 625 rows, 80.9 MB,
+4.55–4.71 s from `de1`, with no compression (an `Accept-Encoding: gzip` is ignored) and no ETag.
+1 133 rows carry an empty country code and 2 carry `UN`: 1 135 stations no country list has ever
+reached. Full rows across IPC fail B3 by 4 to 5 × (49 827 matches at `r`, a 22.4 MB reply); the top
+200 is 84 KB. The folded linear scan over everything takes 0.76–1.37 ms median (index 7.1 MB). The
+top 100 for `radio` spans 37 countries. The delta endpoint (`/json/stations/changed`) lacks codec,
+bitrate, `lastcheckok`, clicktrend and `url_resolved`: not usable for our rank.
+
+**Martín's decisions (the brief, 2026-12-14).**
+1. The search returns the top N = 200 in rank order with the total; one path for both modes.
+2. Storage shape (i): the whole directory stored locally, searched in Rust.
+3. Fetched on demand (the first opening of the search), at most weekly.
+4. No-country rows are searchable and playable, shown with a placeholder glyph.
+5. Before the directory lands, a line says the search covers the selected country only.
+6. A "No country" entry lists the stations with no country.
+
+**Martín's answers to the plan's questions (2026-12-14).** (1) reqwest's `gzip`: no (below). (2)
+Flags only in lists that can mix countries: the search's results and ★; not in a single country's
+list. (3) "No country" is an `<optgroup label="No country">` with one option, last, present only
+while a directory exists. (4) The directory line on its own row, between the search row and the
+count line.
+
+**The placeholder glyph:** one constant, `NO_COUNTRY_GLYPH = "🏴‍☠️"`, in `src/panel/flag.ts`. The
+value may change; the single constant may not.
+
+**Code's proposals, as approved (P1 to P8, with the chat's amendments A1 to A6).**
+- **P1, the no-country code is `""` everywhere.** At the landing, Rust sets `country_code = ""` on
+  a station whose code is not two ASCII capitals or is not in the stored countries list. One
+  validator, `country_arg`, replaces the three copies in `service.rs`: exactly `""` is the no-country
+  code; otherwise the trimmed, upper-cased value must be two ASCII capitals (`pt` passes as `PT`);
+  `P`, `pt1` and `"  "` are refused (A5). `list_stations("")` answers the directory's no-country
+  rows (`NoDirectory` without one); `cached_stations("")` is `Ok(None)`; `map_select("")` answers
+  `NoCountry`, with no frame and no gather.
+- **P2, one search, two bases.** With a directory, `search` runs over it and "<Country> only"
+  filters it by code; with none, it answers from the selected country's stored list. The reply
+  names its basis. Part 1's `search_country` and the unused network search `search_stations` are
+  deleted (A6).
+- **P3, the request.** `/json/stats`, then `/json/stations?limit=<max(100 000, 2 × stats)>` with no
+  other parameter (the complete list as the docs describe it), the truncation guard against the
+  stats count, `If-None-Match` when an ETag is stored.
+- **P4, the budget.** 600 s an attempt (`TOTAL_DIRECTORY`), 1 200 s for the retry sequence
+  (`DIRECTORY_BUDGET`).
+- **P5, the directory in its own SQLite file** (revised 2026-12-15, below).
+- **P6, the parse** deserialises the array element by element into `Station`, off the DB thread.
+- **P7, the folded index** is `(folded name, country)` in rank order; F7 (no eviction) stays open.
+- **P8,** `station_by_uuid` reads the directory after `stations`, so a played directory-only
+  station is recorded and clicked.
+- **A3:** `gen` is a swap counter, not a fetch time; a 304 leaves it unchanged. **A4:** the toggle
+  and the lines follow `has_directory`, not `ready`.
+- **The chat's defaults:** "No country" has no frame (the line `No map for stations with no
+  country`, no zoom row); the switching click plays, selects the row's country and leaves the
+  search open.
+
+**P5: the freelist finding and the three options (2026-12-15).** `cache.rs` sets no `auto_vacuum`,
+so pages a `DELETE` or `DROP` frees stay in the file. Measured on a copy of the Step 0 file holding
+the directory as one list (50.9 MB): one stage-swap-drop cycle grows it to **93.7 MB with 12 428
+free pages**, flat over cycles 2 and 3 (≈ 2 × the directory in steady state). Options: (a) accept
+it and set B9 at ≈ 110 MB; (b) `auto_vacuum = INCREMENTAL` (a one-time `VACUUM`, 0.25 s on that
+file, and `incremental_vacuum` per cycle, 0.11 s); (c) the directory in its own file, written fresh
+each cycle and swapped by rename. **Chosen: (c).** It leaves no free pages, rewrites no existing
+cache, and takes the 68 k-row write off the DB thread.
+- **The DETACH facts** (a scratch test, rusqlite 0.41.1 bundled, 2026-12-15): `DETACH` succeeds with
+  `prepare_cached` statements on the attached schema idle in the cache, and those statements read
+  the new file after the rename and a re-`ATTACH`; it fails with `database directory is locked`
+  while a statement on it is mid-iteration or inside a transaction that read it. The swap is
+  therefore one DB-thread message, which flushes the statement cache first.
+- **The files** live in `app_cache_dir()` (`~/Library/Caches/<identifier>`), not in Application
+  Support (Martín, 2026-12-15): the directory is re-downloadable, and Time Machine backs up
+  Application Support (≈ 51 MB a refresh). `tmutil isexcluded`, 2026-12-15: `~/Library/Caches` and
+  `…/eu.ondar.radio.dev` are `[Excluded]`; Application Support is `[Included]`; both on one
+  volume. A purged file reads as no directory.
+- **The build:** `directory-next.sqlite` on its own connection with `journal_mode = OFF` and
+  `synchronous = OFF` (a crash leaves a staging file that is never read and is deleted at the next
+  open or build), the rows in one transaction, `meta(gen, fetched_at, etag, …)`, closed and synced.
+- **The swap** (one handler): (a) flush the statement cache; (b) `DETACH`; (c) rename
+  `directory-next.sqlite` over `directory.sqlite`; (d) `ATTACH … ?mode=ro`; (e) install the new
+  folded index in the same handler call (A1); (f) `directory_check.checked_at` in the main file
+  (migration v4). If (b) fails nothing changes; if (d) fails the file is deleted and there is no
+  directory. A 304 moves `checked_at` only.
+
+**Buy before build (2026-12-14), for the search over the directory:**
+- SQLite FTS5 (in our bundled 3.54.1): misses queries under 3 characters (`MATCH` gives 0 at `r` and
+  `ra`, B3's keystrokes), would be a second fold without our `’` and NBSP folds, +7.3 MB and +150 ms a
+  write, no faster at `radio` (1.6 against 1.2 ms). Not taken.
+- `tantivy` 0.27.0 (2026-10-17): substring matching needs an n-gram tokenizer; a large tree. Not taken.
+- `fst` 0.4.7 (2021-06-06): prefix and fuzzy, not substring. Not taken.
+- `nucleo-matcher` 0.3.1 (2024-02-20): fuzzy subsequence with its own ranking. Not taken.
+- `memchr::memmem` 2.8.3: in the tree; not needed at 0.8 to 1.4 ms.
+- **Kept:** the linear scan over the folded index.
+- **reqwest `gzip`: not turned on (Martín, 2026-12-14).** It would add `async-compression` and the
+  `compression-*` crates through `tower-http`, and, reqwest being one build for the workspace, make
+  `ondar-audio`'s stream client send `Accept-Encoding: gzip` on every stream; `de1` ignores it today.
+  Revisit if the server starts compressing.
+
+No "learning value" applies.
+
+**The bars** (§6 of the plan; a bar missed on its first measurement is a STOP, never a changed
+number): B1 render ≤ 10 ms median; B3 keystroke to painted result ≤ 50 ms p90 at `r`; B4 a switch's
+first dots 78/83 ms ± 10 %; B5 0 dropped frames; **B6** the directory end to end ≤ 15 s; **B7**
+`list_stations(US)` and a search meet their own bars during a refresh, with a positive control (a
+600 ms hold in the swap handler must fail it); **B8** RSS during a refresh ≤ idle + 200 MB, after ≤
+idle + 15 MB; **B9** the disk grows ≤ 60 MB with the directory, measured after the third refresh.
 
 ### Defect B: an unbounded `Connecting` — the build bound and the ADTS front end, built, accepted, reviewed twice and redesigned (2026-09-29/30)
 
