@@ -2777,9 +2777,18 @@ No "learning value" applies.
 **The bars** (§6 of the plan; a bar missed on its first measurement is a STOP, never a changed
 number): B1 render ≤ 10 ms median; B3 keystroke to painted result ≤ 50 ms p90 at `r`; B4 a switch's
 first dots 78/83 ms ± 10 %; B5 0 dropped frames; **B6** the directory end to end ≤ 15 s; **B7**
-`list_stations(US)` and a search meet their own bars during a refresh, with a positive control (a
-600 ms hold in the swap handler must fail it); **B8** RSS during a refresh ≤ idle + 200 MB, after ≤
+(restated 2026-12-15, below) the slowest call during a refresh ≤ the idle maximum over the 10 s
+before + 25 ms, with two positive controls (swap holds of 600 and 30 ms must each fail it); **B8** RSS during a refresh ≤ idle + 200 MB, after ≤
 idle + 15 MB; **B9** the disk grows ≤ 60 MB with the directory, measured after the third refresh.
+
+**B7's instrument, replaced (the chat, 2026-12-15).** As first built it read the page's 1 Hz
+mount and search samples during refreshes started on whole seconds. Its 600 ms control did not fail:
+0 of 60 samples fell inside a hold, every one landing 0 to 60 ms after a fetch start while the swap
+begins about 420 ms later. Sweeping the phase was refused: at 1 Hz a hold of h ms is caught with
+probability about h/1 000 a refresh, so a 30 to 50 ms hold, enough to break B3, would pass. The
+replacement is a debug-only prober on the service handle (`measure.rs`, `probe=<cc>`): the directory
+search at `r` (top 200) and `list_stations(US)`, alternately, back to back, each latency logged, so a
+hold always has a call behind it. It measures the DB thread, not IPC or paint (B1 and B3 do those).
 
 ### Defect B: an unbounded `Connecting` — the build bound and the ADTS front end, built, accepted, reviewed twice and redesigned (2026-09-29/30)
 
