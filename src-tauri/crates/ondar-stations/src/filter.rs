@@ -8,6 +8,7 @@
 //! at any list size.
 
 use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 use icu_normalizer::DecomposingNormalizerBorrowed;
 
@@ -24,29 +25,42 @@ use crate::model::Station;
 /// - sort by votes desc, then **known bitrate before unknown** (a zero bitrate is unknown, not
 ///   broken — kept and sorted last, decided 2026-09-21), then click trend desc, then uuid for a
 ///   stable order.
-pub fn rank(stations: Vec<Station>) -> Vec<Station> {
-    let mut best: HashMap<(String, String), Station> = HashMap::new();
-    for s in stations {
+///
+/// In place (B8, 2026-12-15): the rows stay in the `Vec` they were parsed into, and the dedupe
+/// holds their indices and borrows their urls. Moving them through a map into a second `Vec` cost
+/// 65 MB on the directory (68 625 rows) at the refresh's peak.
+pub fn rank(mut stations: Vec<Station>) -> Vec<Station> {
+    let mut keep = vec![false; stations.len()];
+    let mut best: HashMap<(String, &str), usize> = HashMap::with_capacity(stations.len());
+    for (i, s) in stations.iter().enumerate() {
         if !s.last_check_ok || s.url.is_empty() {
             continue;
         }
-        let key = (fold(&s.name), s.url.clone());
-        match best.get(&key) {
-            Some(kept) if kept.votes >= s.votes => {}
-            _ => {
-                best.insert(key, s);
+        match best.entry((fold(&s.name), s.url.as_str())) {
+            Entry::Occupied(kept) if stations[*kept.get()].votes >= s.votes => {}
+            Entry::Occupied(mut kept) => {
+                keep[kept.insert(i)] = false;
+                keep[i] = true;
+            }
+            Entry::Vacant(slot) => {
+                slot.insert(i);
+                keep[i] = true;
             }
         }
     }
-    let mut out: Vec<Station> = best.into_values().collect();
-    out.sort_by(|a, b| {
+    drop(best);
+    let mut keep = keep.into_iter();
+    stations.retain(|_| keep.next().unwrap_or(false));
+    // Unstable: no scratch copy. The uuid is the last key and radio-browser's are unique, so no
+    // two rows compare equal.
+    stations.sort_unstable_by(|a, b| {
         b.votes
             .cmp(&a.votes)
             .then_with(|| a.bitrate_kbps.is_none().cmp(&b.bitrate_kbps.is_none()))
             .then_with(|| b.click_trend.cmp(&a.click_trend))
             .then_with(|| a.uuid.cmp(&b.uuid))
     });
-    out
+    stations
 }
 
 /// The one fold of a station's name: trimmed, canonically decomposed (NFD, `icu_normalizer`
@@ -203,6 +217,130 @@ mod tests {
         ]);
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].uuid, "accented");
+    }
+
+    /// `rank` as it was before B8 (2026-12-15): the rows moved into a map keyed by owned strings,
+    /// then into a second `Vec`. The reference the in-place rank must equal.
+    fn rank_by_map(stations: Vec<Station>) -> Vec<Station> {
+        let mut best: HashMap<(String, String), Station> = HashMap::new();
+        for s in stations {
+            if !s.last_check_ok || s.url.is_empty() {
+                continue;
+            }
+            let key = (fold(&s.name), s.url.clone());
+            match best.get(&key) {
+                Some(kept) if kept.votes >= s.votes => {}
+                _ => {
+                    best.insert(key, s);
+                }
+            }
+        }
+        let mut out: Vec<Station> = best.into_values().collect();
+        out.sort_by(|a, b| {
+            b.votes
+                .cmp(&a.votes)
+                .then_with(|| a.bitrate_kbps.is_none().cmp(&b.bitrate_kbps.is_none()))
+                .then_with(|| b.click_trend.cmp(&a.click_trend))
+                .then_with(|| a.uuid.cmp(&b.uuid))
+        });
+        out
+    }
+
+    /// B8: the ranked rows are the parsed ones, in the buffer they were parsed into; no second
+    /// copy of the list exists (65 MB on the directory, in the refresh's peak). The rows include
+    /// a duplicate and a broken one, so something is dropped and something moves. Fails on the
+    /// rank before B8, which collected the rows into a new `Vec`.
+    #[test]
+    fn rank_works_in_the_buffer_it_is_given() {
+        let mut broken = st("x", "X", "http://x", 100, None, 0);
+        broken.last_check_ok = false;
+        let rows = vec![
+            st("a", "A", "http://a", 1, None, 0),
+            broken,
+            st("b", "B", "http://b", 9, None, 0),
+            st("c", "a", "http://a", 5, None, 0),
+        ];
+        let buffer = rows.as_ptr();
+        let out = rank(rows);
+        assert_eq!(
+            out.iter().map(|s| s.uuid.as_str()).collect::<Vec<_>>(),
+            ["b", "c"]
+        );
+        assert_eq!(out.as_ptr(), buffer, "the rows were copied elsewhere");
+    }
+
+    /// Duplicates with equal votes: the first served is kept, whichever uuid sorts first. The
+    /// snapshot of 2026-12-14 has 5 such pairs among 149 and no fixture has one, so this is the
+    /// only committed test of the rule. Fails if the dedupe's `>=` becomes `>` (the last one
+    /// kept): the lean rank's named mutation.
+    #[test]
+    fn among_duplicates_with_equal_votes_the_first_served_is_kept() {
+        for (first, second) in [("a", "b"), ("b", "a")] {
+            let out = rank(vec![
+                st(first, "Rádio X", "http://x", 7, Some(64), 1),
+                st(second, "radio x", "http://x", 7, Some(128), 2),
+            ]);
+            assert_eq!(out.len(), 1);
+            assert_eq!(out[0].uuid, first);
+        }
+    }
+
+    /// B8: the in-place rank answers what the map's rank answered, on every station fixture and
+    /// on each fixture's rows reversed. Fails if a drop, the dedupe or the order differs.
+    #[test]
+    fn the_rank_in_place_equals_the_rank_by_map_on_every_fixture() {
+        for (name, json, _) in crate::normalise::tests::station_fixtures() {
+            let mut rows = crate::normalise::stations(json).expect("parses");
+            assert_eq!(rank(rows.clone()), rank_by_map(rows.clone()), "{name}");
+            rows.reverse();
+            assert_eq!(
+                rank(rows.clone()),
+                rank_by_map(rows),
+                "{name}, rows reversed"
+            );
+        }
+    }
+
+    /// B8's proof on the pinned snapshot: both ranks, serialised, byte for byte, on the whole
+    /// directory and on each country code's rows as a list of its own (the per-country lists
+    /// share `rank`). Fails on any difference in rows, order or fields.
+    #[test]
+    #[ignore = "needs ONDAR_SNAPSHOT, the 81 MB directory snapshot"]
+    fn the_rank_in_place_equals_the_rank_by_map_on_the_snapshot() {
+        let all = crate::normalise::stations(&crate::normalise::tests::snapshot()).unwrap();
+        let mut lists: std::collections::BTreeMap<String, Vec<Station>> = Default::default();
+        for s in &all {
+            let cc = s.country_code.clone();
+            lists.entry(cc).or_default().push(s.clone());
+        }
+        let countries = lists.len();
+        lists.insert("(whole directory)".into(), all);
+        let mut differ = Vec::new();
+        let (mut kept, mut bytes) = (0, 0);
+        for (name, rows) in lists {
+            let served = rows.len();
+            let new = rank(rows.clone());
+            let old = serde_json::to_vec(&rank_by_map(rows)).unwrap();
+            let json = serde_json::to_vec(&new).unwrap();
+            let same = json == old;
+            if name.starts_with('(') {
+                println!(
+                    "{name}: rows={served} kept={} bytes new={} old={} identical={same}",
+                    new.len(),
+                    json.len(),
+                    old.len()
+                );
+            } else {
+                kept += new.len();
+                bytes += json.len();
+            }
+            if !same {
+                differ.push(name);
+            }
+        }
+        println!("{countries} country codes as lists: kept={kept} bytes={bytes}");
+        println!("lists that differ: {} {differ:?}", differ.len());
+        assert_eq!(differ.len(), 0);
     }
 
     #[test]
