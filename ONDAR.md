@@ -2778,8 +2778,9 @@ No "learning value" applies.
 number): B1 render ≤ 10 ms median; B3 keystroke to painted result ≤ 50 ms p90 at `r`; B4 a switch's
 first dots 78/83 ms ± 10 %; B5 0 dropped frames; **B6** the directory end to end ≤ 15 s; **B7**
 (restated 2026-12-15, below) the slowest call during a refresh ≤ the idle maximum over the 10 s
-before + 25 ms, with two positive controls (swap holds of 600 and 30 ms must each fail it); **B8** RSS during a refresh ≤ idle + 200 MB, after ≤
-idle + 15 MB; **B9** the disk grows ≤ 60 MB with the directory, measured after the third refresh.
+before + 25 ms, with two positive controls (swap holds of 600 and 30 ms must each fail it); **B8**
+(restated 2026-12-15, below) footprint during a refresh ≤ idle + 100 MB, live heap after it ≤ idle +
+15 MB; **B9** the disk grows ≤ 60 MB with the directory, measured after the third refresh.
 
 **B7's instrument, replaced (the chat, 2026-12-15).** As first built it read the page's 1 Hz
 mount and search samples during refreshes started on whole seconds. Its 600 ms control did not fail:
@@ -2789,6 +2790,26 @@ probability about h/1 000 a refresh, so a 30 to 50 ms hold, enough to break B3, 
 replacement is a debug-only prober on the service handle (`measure.rs`, `probe=<cc>`): the directory
 search at `r` (top 200) and `list_stations(US)`, alternately, back to back, each latency logged, so a
 hold always has a call behind it. It measures the DB thread, not IPC or paint (B1 and B3 do those).
+
+**B8 missed as first written, and was restated with its fix (Martín, 2026-12-15).**
+- **The miss, on record.** The bar was RSS during a refresh ≤ idle + 200 MB and after it ≤ idle + 15
+  MB, with the snapshot read from disk. Three refreshes of `c20e596` peaked at +207.6, +206.9 and
+  +212.5 MB; after the third, RSS was still +212.5 MB. Both parts missed.
+- **The diagnosis.** Not a leak: over ten refreshes the live heap was flat (19.4, 19.4 and 19.0 MiB
+  after refreshes 1, 5 and 10, against 14.7 idle), and `leaks` found no Ondar frame. What stays is
+  memory freed by the app and kept by the system allocator. The peak, 205.4 MB by accounting against
+  206.6 measured: the body 80.9, the rank's second copy 65.0, the parsed rows 52.4, the index 4.4,
+  SQLite 2.7. The real download copied the body once more, which the snapshot run never showed:
+  +370 to +462 MB in a scratch process.
+- **The fix, decided:** the station lists are parsed as they arrive, per-country lists included (the
+  plan's P6 had ruled that out unless B8 failed), and `filter::rank` works in place. Two commits.
+- **The bar now:** `phys_footprint`, in decimal MB, ≤ idle + 100 MB in each of ten refreshes, and the
+  live heap (bytes in use in the malloc zones) ≤ idle + 15 MB after each. Footprint, not RSS: RSS
+  counts shared system pages and falls when macOS compresses memory. Live heap for "after": the
+  footprint then holds whatever the allocator keeps, which moves by tens of MB between refreshes; it
+  is recorded over the ten with a plateau check.
+- **The path:** every B8 run reads the pinned snapshot through `ReqwestTransport` from a local HTTP
+  server, never the snapshot transport.
 
 ### Defect B: an unbounded `Connecting` — the build bound and the ADTS front end, built, accepted, reviewed twice and redesigned (2026-09-29/30)
 
