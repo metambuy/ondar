@@ -43,6 +43,7 @@
 pub mod cache;
 pub mod client;
 pub mod country_table;
+pub mod directory_file;
 pub mod discover;
 pub mod filter;
 pub mod model;

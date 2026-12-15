@@ -845,6 +845,42 @@ mod tests {
         });
     }
 
+    /// M5a part 2, P8: a station only the directory holds (here one with no country) is
+    /// recorded as a recent when it starts, and its click goes out. Fails if `station_by_uuid`
+    /// leaves the directory out of its chain: the log reads "not a directory station" and no
+    /// recent is recorded.
+    #[test]
+    fn started_on_a_directory_only_station_records_and_clicks() {
+        const DIR_UUID: &str = "11111111-2222-3333-4444-555555555555";
+        let dir = temp_dir("p8-started");
+        let (clock, _) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        cache.open_directory(&dir);
+        let mut only = st(DIR_UUID, 1);
+        only.country_code = String::new();
+        let meta = crate::directory_file::DirectoryMeta {
+            generation: 1,
+            fetched_at: T0,
+            etag: None,
+            source_rows: 1,
+            kept_rows: 1,
+        };
+        crate::directory_file::build(&dir, &[only], &meta).unwrap();
+        cache.swap_directory().unwrap();
+        let transport = FakeTransport::new(vec![ok(br#"{"ok":"true"}"#)]);
+        let (h, log) = service_with(cache, transport.clone());
+        block_on(async {
+            h.started(DIR_UUID.into());
+            let recents = within(1000, h.list_recents()).await.unwrap();
+            assert_eq!(recents.len(), 1);
+            assert_eq!(recents[0].uuid, DIR_UUID);
+            assert_eq!(recents[0].country_code, "");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(log.lock().unwrap().clone(), vec![Event::RecentsUpdated]);
+            assert_eq!(transport.calls(), 1, "one click");
+        });
+    }
+
     /// F6 test 9: a click that fails is one log line — the recent stays recorded, nothing is
     /// retried, nothing reaches the sink. Fails if the failure is retried or surfaced.
     #[test]

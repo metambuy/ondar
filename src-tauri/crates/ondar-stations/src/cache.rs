@@ -11,11 +11,12 @@
 //! age p50 13–18 h), so 24 h for a list tracks the data's own cadence; the countries list
 //! changes by units, so 7 days.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use rusqlite::{Connection, OptionalExtension, params};
 
+use crate::directory_file::{self, DirectoryMeta};
 use crate::model::{Country, CountryGroup, Station};
 
 /// How long a stored countries list is fresh, seconds: 7 days (`.claude/rules/stations.md`).
@@ -45,6 +46,12 @@ pub enum CacheError {
     /// A stored row's JSON did not parse back into a [`Station`].
     #[error("stored station is not valid JSON: {0}")]
     Json(#[from] serde_json::Error),
+    /// A directory file could not be written, renamed or removed.
+    #[error("directory file: {0}")]
+    Io(#[from] std::io::Error),
+    /// The directory swap could not run: no directory folder was given, or no staging file.
+    #[error("directory swap: {0}")]
+    Swap(&'static str),
 }
 
 /// A stored list with its age. `expired` is the cache's one judgement: `age_secs >= ttl`.
@@ -78,6 +85,9 @@ impl<T> Stored<T> {
 pub struct Cache {
     conn: Connection,
     clock: Clock,
+    /// The folder holding `directory.sqlite` (the app's cache directory), once
+    /// [`Cache::open_directory`] was called; `None` runs with no directory.
+    directory_dir: Option<PathBuf>,
 }
 
 /// Schema steps, applied in order inside one transaction each; `PRAGMA user_version` is the
@@ -128,6 +138,13 @@ const MIGRATIONS: &[&str] = &[
     // `state` arrives with the refresh. Favourites and recents keep their rows and read `state`
     // as `""` (its serde default). Runs once: `user_version` 3 skips it.
     "UPDATE station_lists SET fetched_at = 0;",
+    // v4 — M5a part 2 (P5 (c)). The directory lives in its own file (`directory_file.rs`); the
+    // main file keeps only when it was last checked (a landing or a 304), for the 7-day rule.
+    // The directory's `gen` and `ETag` are the directory file's own `meta`.
+    "CREATE TABLE directory_check (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        checked_at INTEGER NOT NULL
+    );",
 ];
 
 impl Cache {
@@ -145,7 +162,11 @@ impl Cache {
 
     fn with_connection(mut conn: Connection, clock: Clock) -> Result<Cache, CacheError> {
         migrate(&mut conn)?;
-        Ok(Cache { conn, clock })
+        Ok(Cache {
+            conn,
+            clock,
+            directory_dir: None,
+        })
     }
 
     /// The database's `user_version`: the number of migrations applied.
@@ -298,16 +319,26 @@ impl Cache {
     /// `%`, `_` and `\` in the query are escaped, so they match themselves: until 2026-09-22
     /// they were stripped, `Radio_1` could never be found and a query of `%` became `LIKE '%%'`
     /// — the top 50 of every cached list (`/code-review` finding 9).
-    /// A station by uuid from any cached list, else the favourites, else the recents — the
-    /// snapshot the click endpoint records as a recent (M3b commit 5). `None` for an id that
-    /// is not a directory station's.
+    /// A station by uuid from any cached list, else the directory (M5a part 2, P8: a
+    /// no-country station, or one newer than its country's list, is recorded too), else the
+    /// favourites, else the recents — the snapshot the click endpoint records as a recent (M3b
+    /// commit 5). `None` for an id that is not a directory station's.
     pub fn station_by_uuid(&self, uuid: &str) -> Result<Option<Station>, CacheError> {
+        let directory = self.directory_attached()?;
         for sql in [
-            "SELECT station_json FROM stations WHERE uuid = ?1 LIMIT 1",
+            "SELECT station_json FROM main.stations WHERE uuid = ?1 LIMIT 1",
+            "SELECT station_json FROM directory.stations WHERE uuid = ?1 LIMIT 1",
             "SELECT station_json FROM favourites WHERE uuid = ?1",
             "SELECT station_json FROM recents WHERE uuid = ?1",
         ] {
-            let json: Option<String> = self.conn.query_row(sql, [uuid], |r| r.get(0)).optional()?;
+            if !directory && sql.contains("directory.") {
+                continue;
+            }
+            let json: Option<String> = self
+                .conn
+                .prepare_cached(sql)?
+                .query_row([uuid], |r| r.get(0))
+                .optional()?;
             if let Some(j) = json {
                 return Ok(Some(serde_json::from_str::<Station>(&j)?));
             }
@@ -330,6 +361,158 @@ impl Cache {
             .iter()
             .map(|j| serde_json::from_str::<Station>(j))
             .collect::<Result<Vec<_>, _>>()?)
+    }
+}
+
+/// The directory file (M5a part 2, P5 (c); `directory_file.rs`): attached read-only to this
+/// connection as `directory`, swapped by DETACH, rename and ATTACH.
+impl Cache {
+    /// At open: remember `dir` as the directory folder, delete a leftover staging file, and
+    /// attach `directory.sqlite` if it is there. A file that does not attach or whose `meta`
+    /// does not read (corrupt, cut) is deleted and the answer is `None`, no directory; so is a
+    /// missing file (a purge of the cache folder reads as no directory).
+    pub fn open_directory(&mut self, dir: &Path) -> Option<DirectoryMeta> {
+        self.directory_dir = Some(dir.to_path_buf());
+        if let Err(e) = directory_file::remove_staging(dir) {
+            log::warn!(
+                "directory: the staging file in {} not removed: {e}",
+                dir.display()
+            );
+        }
+        let live = directory_file::live_path(dir);
+        if !live.exists() {
+            return None;
+        }
+        match self.attach(&live) {
+            Ok(meta) => Some(meta),
+            Err(e) => {
+                log::warn!(
+                    "directory: {} unreadable ({e}); deleted, no directory",
+                    live.display()
+                );
+                if let Err(e) = std::fs::remove_file(&live) {
+                    log::warn!("directory: {} not deleted: {e}", live.display());
+                }
+                None
+            }
+        }
+    }
+
+    /// Whether a directory file is attached now.
+    pub fn directory_attached(&self) -> Result<bool, CacheError> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT 1 FROM pragma_database_list WHERE name = 'directory'")?
+            .query_row([], |_| Ok(()))
+            .optional()?
+            .is_some())
+    }
+
+    /// The attached directory's `meta`, or `None` with no directory.
+    pub fn directory_meta(&self) -> Result<Option<DirectoryMeta>, CacheError> {
+        if !self.directory_attached()? {
+            return Ok(None);
+        }
+        Ok(Some(self.read_meta()?))
+    }
+
+    fn read_meta(&self) -> Result<DirectoryMeta, CacheError> {
+        Ok(self
+            .conn
+            .prepare_cached(
+                "SELECT gen, fetched_at, etag, source_rows, kept_rows FROM directory.meta WHERE id = 1",
+            )?
+            .query_row([], |r| {
+                Ok(DirectoryMeta {
+                    generation: r.get(0)?,
+                    fetched_at: r.get(1)?,
+                    etag: r.get(2)?,
+                    source_rows: r.get(3)?,
+                    kept_rows: r.get(4)?,
+                })
+            })?)
+    }
+
+    /// Attach `live` read-only and read its `meta`; on a failed read, detach again.
+    fn attach(&self, live: &Path) -> Result<DirectoryMeta, CacheError> {
+        self.conn.execute(
+            "ATTACH DATABASE ?1 AS directory",
+            [directory_file::read_only_uri(live)],
+        )?;
+        match self.read_meta() {
+            Ok(meta) => Ok(meta),
+            Err(e) => {
+                self.conn.flush_prepared_statement_cache();
+                if let Err(d) = self.conn.execute("DETACH DATABASE directory", []) {
+                    log::warn!("directory: detach after a failed read: {d}");
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// The swap (P5 (c)), steps (a) to (d); the caller installs the folded index (e) and
+    /// stamps `checked_at` (f) in the same DB-thread message. (a) flush the statement cache;
+    /// (b) DETACH the live file; (c) rename `directory-next.sqlite` over `directory.sqlite`;
+    /// (d) ATTACH it and read its `meta`, which is the answer.
+    ///
+    /// If (b) fails — a statement on `directory.*` mid-iteration or a transaction that read it
+    /// (SQLite's `database directory is locked`, measured 2026-12-15) — nothing changes. If (c)
+    /// fails, the live file is attached again. If (d) fails, the file is deleted and there is
+    /// no directory.
+    pub fn swap_directory(&self) -> Result<DirectoryMeta, CacheError> {
+        let dir = self
+            .directory_dir
+            .as_deref()
+            .ok_or(CacheError::Swap("no directory folder"))?;
+        let next = directory_file::staging_path(dir);
+        let live = directory_file::live_path(dir);
+        if !next.exists() {
+            return Err(CacheError::Swap("no staging file"));
+        }
+        self.conn.flush_prepared_statement_cache();
+        let was_attached = self.directory_attached()?;
+        if was_attached {
+            self.conn.execute("DETACH DATABASE directory", [])?;
+        }
+        if let Err(e) = std::fs::rename(&next, &live) {
+            if was_attached && let Err(a) = self.attach(&live) {
+                log::warn!("directory: re-attach after a failed rename: {a}");
+            }
+            return Err(e.into());
+        }
+        match self.attach(&live) {
+            Ok(meta) => Ok(meta),
+            Err(e) => {
+                if let Err(r) = std::fs::remove_file(&live) {
+                    log::warn!("directory: {} not deleted: {r}", live.display());
+                }
+                Err(e)
+            }
+        }
+    }
+
+    /// When the directory was last checked (a landing or a 304), for the 7-day rule.
+    pub fn directory_checked_at(&self) -> Result<Option<i64>, CacheError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT checked_at FROM directory_check WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Stamp the directory as checked at `at`: after a swap, and alone after a 304 (A3: a 304
+    /// moves `checked_at` and nothing else; `gen` and the `ETag` are the file's).
+    pub fn touch_directory_check(&self, at: i64) -> Result<(), CacheError> {
+        self.conn.execute(
+            "INSERT INTO directory_check (id, checked_at) VALUES (1, ?1)
+             ON CONFLICT(id) DO UPDATE SET checked_at = excluded.checked_at",
+            [at],
+        )?;
+        Ok(())
     }
 }
 
@@ -438,6 +621,7 @@ pub(crate) mod tests {
             tables,
             [
                 "countries",
+                "directory_check",
                 "favourites",
                 "recents",
                 "station_lists",
@@ -699,7 +883,8 @@ pub(crate) mod tests {
         .unwrap();
 
         let mut cache = Cache::with_connection(conn, clock).unwrap();
-        assert_eq!(cache.schema_version().unwrap(), 3);
+        // the latest version (v4 since M5a part 2): v3's step ran, and the later ones after it
+        assert_eq!(cache.schema_version().unwrap(), MIGRATIONS.len() as u32);
         let pt = cache.stations("PT").unwrap().expect("the list is kept");
         assert_eq!(pt.fetched_at, 0);
         assert!(pt.expired && pt.age_secs >= TTL_STATIONS as u64);
@@ -719,7 +904,299 @@ pub(crate) mod tests {
 
         cache.put_stations("ES", &[st("e", 1)], 1, T0).unwrap();
         migrate(&mut cache.conn).unwrap();
-        assert_eq!(cache.schema_version().unwrap(), 3, "idempotent");
+        assert_eq!(
+            cache.schema_version().unwrap(),
+            MIGRATIONS.len() as u32,
+            "idempotent"
+        );
         assert_eq!(cache.stations("ES").unwrap().unwrap().fetched_at, T0);
+    }
+
+    // ---- M5a part 2, commit 2: the directory file (P5 (c), A2, A3, P8) ----
+
+    use crate::directory_file::{self, DirectoryMeta, build, build_cut};
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.subsec_nanos());
+        let dir = std::env::temp_dir().join(format!(
+            "ondar-directory-{tag}-{}-{nanos}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Round `round`'s directory: 40 stations whose rank order differs every round (rotated by
+    /// `round`), so a read of the wrong file's rows shows.
+    fn directory_rows(round: usize) -> Vec<Station> {
+        let mut rows: Vec<Station> = (0..40)
+            .map(|i| {
+                let mut s = st(&format!("d{i:02}"), 100 - i64::from(i));
+                s.country_code = if i % 10 == 0 {
+                    String::new()
+                } else {
+                    "FR".into()
+                };
+                s
+            })
+            .collect();
+        rows.rotate_left(round * 7 % 40);
+        rows
+    }
+
+    fn meta(generation: i64) -> DirectoryMeta {
+        DirectoryMeta {
+            generation,
+            fetched_at: T0 + generation,
+            etag: Some(format!("\"e{generation}\"")),
+            source_rows: 41,
+            kept_rows: 40,
+        }
+    }
+
+    fn uuids(rows: &[Station]) -> Vec<String> {
+        rows.iter().map(|s| s.uuid.clone()).collect()
+    }
+
+    /// The attached directory's uuids in rank order; empty with no directory.
+    fn directory_uuids(cache: &Cache) -> Vec<String> {
+        if !cache.directory_attached().unwrap() {
+            return Vec::new();
+        }
+        cache
+            .conn()
+            .prepare("SELECT uuid FROM directory.stations ORDER BY rank")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<Result<_, _>>()
+            .unwrap()
+    }
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        v.sort();
+        v
+    }
+
+    /// A2 and P5 (c): three refreshes in a row, each first cut midway (a partial
+    /// `directory-next.sqlite`, no `meta`) and then completed, on two folders (the data folder
+    /// holding `ondar.sqlite`, the cache folder holding the directory).
+    ///
+    /// After every cut, a reopen deletes the staging file and the live directory reads whole,
+    /// with the previous round's `gen` and rows (none in round 1). After every swap: `gen` is the
+    /// round's; the rows are the round's, in its order; the data folder holds `ondar.sqlite`
+    /// (and its `-wal`/`-shm`) and nothing of the directory; the cache folder holds
+    /// `directory.sqlite` alone; the file has no free page and is the size of a fresh build of
+    /// the same rows; the uuid lookup's plan uses `stations_uuid`.
+    ///
+    /// This is commit 2's named mutation: a build in place into `directory.sqlite` (no staging
+    /// file, no rename) leaves a partial live directory after round 2's cut, and the
+    /// "whole after the cut" assert fails.
+    #[test]
+    fn three_refreshes_each_cut_midway_then_completed() {
+        let data = temp_dir("data");
+        let dir = temp_dir("cache");
+        let fresh = temp_dir("fresh");
+        let db = data.join("ondar.sqlite");
+        let (clock, _) = fake_clock(T0);
+        let mut cache = Cache::open(&db, clock.clone()).unwrap();
+        assert_eq!(cache.open_directory(&dir), None);
+        let mut prev: Option<(DirectoryMeta, Vec<String>)> = None;
+        for round in 1..=3_usize {
+            let rows = directory_rows(round);
+            let m = meta(round as i64);
+
+            build_cut(&dir, &rows, &m, 17).unwrap();
+            assert!(directory_file::staging_path(&dir).exists());
+            drop(cache);
+            cache = Cache::open(&db, clock.clone()).unwrap();
+            let reopened = cache.open_directory(&dir);
+            assert!(
+                !directory_file::staging_path(&dir).exists(),
+                "round {round}: the cut staging file is deleted at open"
+            );
+            assert_eq!(
+                (reopened, directory_uuids(&cache)),
+                prev.clone()
+                    .map_or((None, Vec::new()), |(m, u)| (Some(m), u)),
+                "round {round}: the live directory is whole after the cut"
+            );
+
+            build(&dir, &rows, &m).unwrap();
+            let swapped = cache.swap_directory().unwrap();
+            cache.touch_directory_check(T0 + round as i64).unwrap();
+            assert_eq!(swapped, m, "round {round}");
+            assert_eq!(directory_uuids(&cache), uuids(&rows), "round {round}");
+            let data_names = names(&data);
+            assert!(data_names.contains(&"ondar.sqlite".to_string()));
+            assert!(
+                data_names
+                    .iter()
+                    .all(|n| ["ondar.sqlite", "ondar.sqlite-wal", "ondar.sqlite-shm"]
+                        .contains(&n.as_str())),
+                "{data_names:?}"
+            );
+            assert_eq!(names(&dir), [directory_file::LIVE], "round {round}");
+            let live = directory_file::live_path(&dir);
+            let check = Connection::open(&live).unwrap();
+            let free: i64 = check
+                .pragma_query_value(None, "freelist_count", |r| r.get(0))
+                .unwrap();
+            assert_eq!(free, 0, "round {round}: no free page");
+            drop(check);
+            let fresh_file = build(&fresh, &rows, &m).unwrap();
+            assert_eq!(
+                std::fs::metadata(&live).unwrap().len(),
+                std::fs::metadata(&fresh_file).unwrap().len(),
+                "round {round}: the size of a fresh build"
+            );
+            let plan: Vec<String> = cache
+                .conn()
+                .prepare("EXPLAIN QUERY PLAN SELECT station_json FROM directory.stations WHERE uuid = ?1")
+                .unwrap()
+                .query_map(["d01"], |r| r.get::<_, String>(3))
+                .unwrap()
+                .collect::<Result<_, _>>()
+                .unwrap();
+            assert!(plan.iter().any(|d| d.contains("stations_uuid")), "{plan:?}");
+            prev = Some((m, uuids(&rows)));
+        }
+        assert_eq!(cache.directory_checked_at().unwrap(), Some(T0 + 3));
+    }
+
+    /// The DETACH facts measured on 2026-12-15 (scratch test, rusqlite 0.41.1), pinned. A swap
+    /// with a `prepare_cached` statement on `directory.*` idle in the cache succeeds, and the
+    /// same cached SQL then reads the new file. A swap attempted while a statement on
+    /// `directory.*` is mid-iteration fails with SQLite's "locked" and changes nothing: the
+    /// live file, the attachment and `gen` stay, and the staging file is left for the next
+    /// build to delete; the swap then succeeds once the statement is gone. Fails if the swap
+    /// renames before a successful DETACH (the live file would change under a failed swap).
+    #[test]
+    fn detach_succeeds_with_idle_cached_statements_and_fails_mid_iteration() {
+        let dir = temp_dir("detach");
+        let (clock, _) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        assert_eq!(cache.open_directory(&dir), None);
+        build(&dir, &directory_rows(1), &meta(1)).unwrap();
+        cache.swap_directory().unwrap();
+        let read_gen = |c: &Cache| -> i64 {
+            c.conn()
+                .prepare_cached("SELECT gen FROM directory.meta")
+                .unwrap()
+                .query_row([], |r| r.get(0))
+                .unwrap()
+        };
+        assert_eq!(read_gen(&cache), 1);
+
+        build(&dir, &directory_rows(2), &meta(2)).unwrap();
+        cache
+            .swap_directory()
+            .expect("idle cached statements do not block DETACH");
+        assert_eq!(read_gen(&cache), 2, "the cached SQL reads the new file");
+
+        build(&dir, &directory_rows(3), &meta(3)).unwrap();
+        {
+            let mut stmt = cache
+                .conn()
+                .prepare("SELECT uuid FROM directory.stations ORDER BY rank")
+                .unwrap();
+            let mut rows = stmt.query([]).unwrap();
+            let first: String = rows.next().unwrap().unwrap().get(0).unwrap();
+            assert_eq!(first, uuids(&directory_rows(2))[0]);
+            let err = cache.swap_directory().expect_err("DETACH mid-iteration");
+            assert!(err.to_string().contains("locked"), "{err}");
+        }
+        assert!(cache.directory_attached().unwrap());
+        assert_eq!(cache.directory_meta().unwrap(), Some(meta(2)));
+        assert_eq!(directory_uuids(&cache), uuids(&directory_rows(2)));
+        assert!(directory_file::staging_path(&dir).exists());
+        assert_eq!(cache.swap_directory().unwrap(), meta(3));
+    }
+
+    /// A3: a 304 stamps `checked_at` and nothing else; `gen` and the `ETag` are the file's and
+    /// stay. Fails if the stamp touched the directory's `meta`.
+    #[test]
+    fn a_304_moves_checked_at_only() {
+        let dir = temp_dir("304");
+        let (clock, _) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        cache.open_directory(&dir);
+        assert_eq!(cache.directory_checked_at().unwrap(), None);
+        build(&dir, &directory_rows(1), &meta(1)).unwrap();
+        cache.swap_directory().unwrap();
+        cache.touch_directory_check(T0).unwrap();
+        cache.touch_directory_check(T0 + 7 * 24 * 3600).unwrap();
+        assert_eq!(
+            cache.directory_checked_at().unwrap(),
+            Some(T0 + 7 * 24 * 3600)
+        );
+        assert_eq!(cache.directory_meta().unwrap(), Some(meta(1)));
+    }
+
+    /// A corrupt `directory.sqlite` at open is deleted and reads as no directory, and the cache
+    /// opens and works regardless; a file removed between launches (a purge of the cache
+    /// folder) reads as no directory too, and a later build lands. Fails if a bad file is kept
+    /// attached or fails the open.
+    #[test]
+    fn a_corrupt_or_purged_directory_reads_as_none() {
+        let dir = temp_dir("corrupt");
+        let live = directory_file::live_path(&dir);
+        std::fs::write(
+            &live,
+            b"not a database, just bytes long enough to look like a header....",
+        )
+        .unwrap();
+        let (clock, _) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock.clone()).unwrap();
+        assert_eq!(cache.open_directory(&dir), None);
+        assert!(!live.exists(), "the corrupt file is deleted");
+        assert!(!cache.directory_attached().unwrap());
+        cache.put_stations("PT", &[st("a", 1)], 1, T0).unwrap();
+        assert!(cache.stations("PT").unwrap().is_some(), "the cache works");
+
+        build(&dir, &directory_rows(1), &meta(1)).unwrap();
+        cache.swap_directory().unwrap();
+        drop(cache);
+        std::fs::remove_file(&live).unwrap();
+        let mut cache = Cache::in_memory(clock).unwrap();
+        assert_eq!(cache.open_directory(&dir), None, "purged: no directory");
+        build(&dir, &directory_rows(2), &meta(1)).unwrap();
+        assert_eq!(cache.swap_directory().unwrap(), meta(1));
+        assert_eq!(directory_uuids(&cache), uuids(&directory_rows(2)));
+    }
+
+    /// P8: a station only the directory holds is found by uuid (after the country lists,
+    /// before the favourites and recents), and a country list's copy wins over the
+    /// directory's. Fails if the directory is not in the chain, or comes first.
+    #[test]
+    fn station_by_uuid_reads_the_directory_after_the_country_lists() {
+        let dir = temp_dir("p8");
+        let (clock, _) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        cache.open_directory(&dir);
+        assert_eq!(cache.station_by_uuid("d03").unwrap(), None);
+        build(&dir, &directory_rows(1), &meta(1)).unwrap();
+        cache.swap_directory().unwrap();
+        let found = cache
+            .station_by_uuid("d03")
+            .unwrap()
+            .expect("directory-only");
+        assert_eq!(
+            (found.uuid.as_str(), found.country_code.as_str()),
+            ("d03", "FR")
+        );
+        let mut listed = st("d03", 1);
+        listed.name = "From the PT list".into();
+        cache.put_stations("PT", &[listed], 1, T0).unwrap();
+        assert_eq!(
+            cache.station_by_uuid("d03").unwrap().unwrap().name,
+            "From the PT list"
+        );
     }
 }
