@@ -569,6 +569,9 @@ state has a test.
     chat's read of 0.1.5, 2026-12-13).
   - `psl` adds 791 KiB to the release binary (0.1.5's +7.3 %): a smaller registrable-domain
     source, measured first (the chat, 2026-12-13).
+- **M5a part 2, B7's background stalls** (2026-12-16; ONDAR.md, "M5a part 2"): one System Trace recording
+  (Instruments), to name what the stations DB thread waits for in the kernel when a `list_stations(US)`
+  takes 36 ms or more, about 1 call in 1 760, with or without a directory refresh.
 
 ### Beta (decided 2026-11-06)
 
