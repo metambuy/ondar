@@ -5,7 +5,7 @@
 //! one server (same-host retries), a silent default of 1000 rows (explicit limit + guard),
 //! `hidebroken=true` is the broken filter, no compression, DNS inside `connect_timeout`.
 //! Network I/O goes through [`Transport`] and time through [`Timing`], so the tests inject
-//! both.
+//! both. No connection is kept between requests ([`ReqwestTransport::new`], 2026-12-16).
 //!
 //! The station lists (a country's, the directory) are parsed as their bodies arrive
 //! ([`read_rows`], B8, 2026-12-15): the directory's 80.9 MB never sits in memory whole.
@@ -747,12 +747,16 @@ impl ReqwestTransport {
         reason = "static configuration; cannot fail at runtime (rust.md's recorded site)"
     )]
     /// The app's transport: reqwest with `user_agent` (`Ondar/<version>`), the connect and read
-    /// timeouts above, and at most five redirects.
+    /// timeouts above, at most five redirects, and no idle connection kept: one the other end has
+    /// forgotten takes a request and never answers it, and the request waits out its timeout (B6,
+    /// 2026-12-16: 15 s; a click on 2026-10-22: 10 s, its vote lost). The cost is a connection and
+    /// its TLS handshake a request, and they are few.
     pub fn new(user_agent: &str) -> ReqwestTransport {
         let client = reqwest::Client::builder()
             .user_agent(user_agent)
             .connect_timeout(CONNECT_TIMEOUT)
             .read_timeout(READ_TIMEOUT)
+            .pool_max_idle_per_host(0)
             .redirect(reqwest::redirect::Policy::limited(5))
             .build()
             .expect("reqwest client with static configuration");
@@ -1637,6 +1641,64 @@ mod tests {
             Duration::from_millis(300),
         );
         assert!(stalled.is_err(), "{stalled:?}");
+    }
+
+    /// A server that answers the first request of every connection, keep-alive, and then goes on
+    /// reading that connection without ever answering or closing it: what a server or a router
+    /// that has forgotten an idle connection looks like from here. Answers its URL and the count
+    /// of connections it has accepted.
+    fn serve_then_go_silent() -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/json/stats", listener.local_addr().unwrap());
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let count = accepted.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut s = stream.unwrap();
+                count.fetch_add(1, Ordering::SeqCst);
+                std::thread::spawn(move || {
+                    let mut head = Vec::new();
+                    let mut byte = [0];
+                    while !head.ends_with(b"\r\n\r\n") && s.read(&mut byte).unwrap_or(0) == 1 {
+                        head.push(byte[0]);
+                    }
+                    s.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\n{}",
+                    )
+                    .unwrap();
+                    while s.read(&mut byte).unwrap_or(0) == 1 {}
+                });
+            }
+        });
+        (url, accepted)
+    }
+
+    /// B6's miss (2026-12-16): a request sent on a kept connection the other end had forgotten
+    /// waited the whole `READ_TIMEOUT`, 15 s, before its retry. Here the server goes silent on a
+    /// connection once it has answered on it, and the second request still succeeds within 2 s,
+    /// on a connection of its own. The 200 ms between the two lets a pooling client put the first
+    /// connection back, as it would be in use. Fails if the transport keeps idle connections: the
+    /// second request is then sent on the silent one and the guard ends it.
+    #[test]
+    fn a_request_never_waits_on_a_connection_gone_silent() {
+        let (url, accepted) = serve_then_go_silent();
+        let t = ReqwestTransport::new("Ondar/test");
+        let ask = || async {
+            let opened = t.open(Request::get(url.clone()), TOTAL_SMALL).await?;
+            read_whole(opened.body).await
+        };
+        let second = block_on(async {
+            assert_eq!(ask().await.expect("the first request"), b"{}");
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            tokio::time::timeout(Duration::from_secs(2), ask()).await
+        });
+        assert_eq!(
+            second.expect("no answer within 2 s: sent on the silent connection"),
+            Ok(b"{}".to_vec())
+        );
+        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
     /// P4: the directory's retries run under `DIRECTORY_BUDGET`, not the lists' 200 s. Each
