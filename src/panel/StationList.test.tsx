@@ -114,6 +114,8 @@ const emit = (u: StationsUpdated) => act(async () => mock.stationsListeners.forE
 const emitRecents = () => act(async () => mock.recentsListeners.forEach((cb) => cb()));
 const emitState = (kind: string) => act(async () => mock.stateListeners.forEach((cb) => cb({ kind })));
 let cleared = 0;
+// The countries the list asked `Panel` to select (the switching click).
+const switched: string[] = [];
 // What the list last reported about its search field (M5a commit 7: no list to search).
 let listFailed: boolean | null = null;
 const countryNames: Record<string, string> = { PT: "Portugal", FR: "France", US: "United States" };
@@ -140,6 +142,7 @@ const list = (
     across={directory !== null && directory.only !== true}
     hasDirectory={directory !== null}
     directoryGen={directory?.gen ?? null}
+    onSwitchCountry={(cc) => switched.push(cc)}
     onListFailed={(f) => {
       listFailed = f;
     }}
@@ -154,6 +157,7 @@ afterEach(() => {
   mock.stateListeners.length = 0;
   mock.plays.length = 0;
   cleared = 0;
+  switched.length = 0;
   listFailed = null;
 });
 
@@ -749,6 +753,48 @@ describe("StationList", () => {
     expect(tops).toHaveLength(4);
     view.rerender(list(country("PT"), 1, 0, null, { uuids: ["PT-B"], n: 1, place: "" }));
     expect(tops).toHaveLength(5);
+  });
+
+  // S12. The switching click: a result of another country plays and asks for that country; one of
+  //      the selected country, and one of no country, only play; a ★ row of another country only
+  //      plays. Then the selection changes under the search: nothing is asked again and the rows stay,
+  //      here with the directory's `gen` not yet known (the page opened during a refresh), where no
+  //      answer already held can stop a second request. Fails if the click does not switch, if `""`
+  //      is selected, if ★ switches, or if the switch re-runs the search.
+  it("S12. a result of another country plays and switches; none else does", async () => {
+    const view = render(searching("jazz", { gen: null }, "FR"));
+    await resolve(requests()[1], found(jazz));
+    const click = (name: string) => act(() => fireEvent.click(screen.getByRole("button", { name: `Play ${name}` })));
+    click("FIP Jazz");
+    click("Nowhere Jazz");
+    expect(switched).toEqual([]);
+    click("Jazz FM");
+    expect(switched).toEqual(["GB"]);
+    expect(mock.plays.map((s) => s.name)).toEqual(["FIP Jazz", "Nowhere Jazz", "Jazz FM"]);
+    const before = whats().filter((w) => w.startsWith("search:")).length;
+    view.rerender(searching("jazz", { gen: null }, "GB"));
+    expect(rowNames()).toEqual(["Jazz FM", "FIP Jazz", "Nowhere Jazz"]);
+    expect(whats().filter((w) => w.startsWith("search:"))).toHaveLength(before);
+    view.rerender(list(mine));
+    const last = requests().slice(-2);
+    await resolve(last[0], [station("Starred", "FR")]);
+    await resolve(last[1], []);
+    click("Starred");
+    expect(switched).toEqual(["GB"]);
+  });
+
+  // S13. "No country" as the list: its lines say "with no country", and its rows carry no flag
+  //      (every one would be the glyph). Fails if a line reads "in No country" or "in ".
+  it("S13. the no-country list says so in its lines", async () => {
+    const view = render(list(country("")));
+    await resolve(requests()[0], listed("", ["Nowhere"]));
+    expect(whats()).toEqual(["cc:"]);
+    expect(line()).toBe("1 stations with no country · cached 60 min ago");
+    expect(flags()).toEqual([]);
+    view.rerender(searching("now", { gen: 1, only: true }, ""));
+    expect(whats()[1]).toBe("search: only:now:200");
+    await resolve(requests()[1], found([station("Nowhere", "")]));
+    expect(line()).toBe("1 match with no country");
   });
 
   // S11. The count line without a search: the country's kept rows, thousands grouped with a

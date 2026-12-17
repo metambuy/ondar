@@ -335,6 +335,9 @@ describe("MapPane", () => {
       await settle();
       expect(container.querySelector("p")?.textContent ?? null, status).toBe(text);
       expect(landPaths(container).length, status).toBe(paths);
+      // The `− fit +` row goes with "No country" alone: there is nothing to zoom (M5a part 2).
+      // Fails if it stays there, or goes with any other status.
+      expect(container.querySelector("[role='group']") === null, status).toBe(status === "no_country");
       unmount();
       pulls.length = 0;
       selects.length = 0;

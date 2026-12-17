@@ -98,6 +98,7 @@ describe("StationList under ?measure=perf", () => {
         across={false}
         hasDirectory={false}
         directoryGen={null}
+        onSwitchCountry={() => {}}
         onListFailed={() => {}}
       />,
     );
@@ -121,6 +122,7 @@ describe("StationList under ?measure=perf", () => {
         across={false}
         hasDirectory={false}
         directoryGen={null}
+        onSwitchCountry={() => {}}
         onListFailed={() => {}}
       />,
     );

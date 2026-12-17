@@ -138,6 +138,16 @@ export default function Panel() {
     setSearchOpenState(false);
     setQuery("");
   }, []);
+  // A country chosen, in the select or by the switching click (M5a part 2): ★ goes off and a dot
+  // filter clears; an open search stays as it is.
+  const selectCountry = useCallback(
+    (cc: string) => {
+      setCountry(cc);
+      setMine(false);
+      setDotFilter(null);
+    },
+    [setDotFilter],
+  );
   const source = useMemo<ListSource>(
     () => (mine ? { kind: "mine" } : { kind: "country", cc: country }),
     [mine, country],
@@ -316,6 +326,38 @@ export default function Panel() {
     return () => clearTimeout(timer);
   }, [openSearch]);
 
+  // B4's cycle on the switching click (`?measure=map&m=switch&q=…&row=<index>&back=<cc>&n=20`): the
+  // search opened with `q`, muted, then every 3 s the station stopped and `back` selected, and
+  // 1.5 s later the result's row clicked, which plays it and switches the country.
+  useEffect(() => {
+    const q = measureParam("q");
+    if (measureMode() !== "map" || measureParam("m") !== "switch" || q === null) return;
+    const back = measureParam("back") ?? "PT";
+    const n = Number(measureParam("n") ?? "20");
+    const row = `[data-measure="list_viewport"] li[data-index="${measureParam("row") ?? "0"}"] button`;
+    const timers = [
+      setTimeout(() => {
+        void audio.setVolume(0);
+        openSearch(q);
+      }, 5_000),
+    ];
+    for (let k = 0; k < n; k++) {
+      const at = 7_000 + k * 3_000;
+      timers.push(
+        setTimeout(() => {
+          void audio.stop();
+          report("paint_select", { k, code: back });
+          selectCountry(back);
+        }, at),
+        setTimeout(() => {
+          report("paint_select", { k, code: "row" });
+          document.querySelector<HTMLButtonElement>(row)?.click();
+        }, at + 1_500),
+      );
+    }
+    return () => timers.forEach(clearTimeout);
+  }, [openSearch, selectCountry]);
+
   useEffect(() => {
     // Escape → Rust, which hides the popover (`reason=esc`). `preventDefault()` because the key
     // is handled: left to its default it continues as `cancelOperation:` up the responder
@@ -363,11 +405,7 @@ export default function Panel() {
         <Transport station={playing} />
         <CountryControl
           country={country}
-          onSelect={(cc) => {
-            setCountry(cc);
-            setMine(false);
-            setDotFilter(null);
-          }}
+          onSelect={selectCountry}
           mine={mine}
           onToggleMine={() => {
             if (!mine) setDotFilter(null);
@@ -394,6 +432,7 @@ export default function Panel() {
             across={hasDirectory(directory) && !countryOnly}
             hasDirectory={hasDirectory(directory)}
             directoryGen={directoryGen}
+            onSwitchCountry={selectCountry}
             onListFailed={setListFailed}
             showGeneration={showGeneration}
             storeGeneration={storeGeneration}

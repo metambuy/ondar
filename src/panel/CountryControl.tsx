@@ -29,6 +29,7 @@ import { useEffect, useState } from "react";
 import { onCountriesUpdated, stations } from "../api";
 import type { Country, CountryGroup, DirectoryState, ListedCountries } from "../api";
 import { directoryLine, hasDirectory } from "./directory";
+import { flag } from "./flag";
 import styles from "./panel.module.css";
 import { describeError, provenance } from "./provenance";
 
@@ -67,6 +68,8 @@ type Props = {
 const HEADED: { group: CountryGroup; label: string }[] = [
   { group: "small", label: "Small states" },
   { group: "territory", label: "Territories" },
+  // Rust sends it, as the last, only while there is a directory (M5a part 2).
+  { group: "no_country", label: "No country" },
 ];
 
 /** The magnifier: drawn in the button's text colour at the icon size (`tokens.css`). */
@@ -132,7 +135,7 @@ export default function CountryControl({
   const items: Country[] = countries?.items ?? [{ code: country, name: country, group: "main", station_count: 0 }];
   const option = (c: Country) => (
     <option key={c.code} value={c.code}>
-      {c.name}
+      {c.group === "no_country" ? `${flag(c.code)} ${c.name}` : c.name}
     </option>
   );
   const name = items.find((c) => c.code === country)?.name ?? country;

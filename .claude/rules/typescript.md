@@ -41,6 +41,10 @@ paths:
   no directory, the country's list applied again). A failed search shows `Could not search: <error>`,
   no rows and no count line. The list returns to its top when the result's identity (query, scope,
   basis, gen) or the dot filter changes (F6); the focused row is held by uuid (F5).
+- **The switching click** (M5a part 2): a search's row of another country plays and then selects that
+  country (`Panel`'s `selectCountry`, the select's own path); the search stays open and is not asked
+  again. A row of no country only plays, and ★'s rows never switch. "No country" (`""`) is a choice
+  like another: the select's last group, only when Rust sends it; its map has no `− fit +` row.
 - **Whether the search can cross countries follows `has_directory`, never `ready`** (A4,
   `directory.ts`): a refresh, or a failed one, keeps it. With no directory the `<Country> only`
   toggle is on and disabled, and the line under the field says why. `Panel` takes a call's

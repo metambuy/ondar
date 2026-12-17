@@ -61,6 +61,9 @@ const stateListeners: ((s: unknown) => void)[] = [];
 // M5a part 2: the searches asked, what `directory_state` and `directory_ensure` answer, how often
 // the latter was asked, and the page's `directory:state` listener.
 const searches: string[] = [];
+let searchRows: Station[] = [];
+// What a row's click played.
+const plays: string[] = [];
 let directoryReply: DirectoryState = { state: "none" };
 let ensureReply: Promise<DirectoryState> | null = null;
 let ensures = 0;
@@ -70,7 +73,10 @@ vi.mock("../api", () => {
   const listener = () => Promise.resolve(() => {});
   return {
     audio: {
-      play: () => Promise.resolve(),
+      play: (s: Station) => {
+        plays.push(s.name);
+        return Promise.resolve();
+      },
       pause: () => Promise.resolve(),
       resume: () => Promise.resolve(),
       stop: () => Promise.resolve(),
@@ -119,7 +125,7 @@ vi.mock("../api", () => {
       removeFavourite: () => Promise.resolve(true),
       search: (query: string, scope: { kind: string; country_code?: string }) => {
         searches.push(`${scope.kind === "all" ? "all" : scope.country_code}:${query}`);
-        return Promise.resolve({ gen: 1, basis: "directory", total: 0, rows: [] });
+        return Promise.resolve({ gen: 1, basis: "directory", total: searchRows.length, rows: searchRows });
       },
       directoryState: () => Promise.resolve(directoryReply),
       directoryEnsure: () => {
@@ -157,6 +163,8 @@ beforeEach(() => {
   stationListener = null;
   stateListeners.length = 0;
   searches.length = 0;
+  searchRows = [];
+  plays.length = 0;
   directoryReply = { state: "none" };
   ensureReply = null;
   ensures = 0;
@@ -496,6 +504,52 @@ describe("Panel's dot filter", () => {
     await act(async () => directoryListener!({ state: "ready", gen: 1, age_secs: 0, rows: 3 }));
     await act(async () => answer({ state: "fetching", has_directory: false }));
     expect((screen.getByRole("button", { name: "Portugal only" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  // D3. The switching click: with Portugal selected and the search open across countries, a result
+  //     of the United States plays, and the country, so the map and the toggle, becomes the United
+  //     States; the search stays open with its query and rows, asked once. A result of no country
+  //     then plays and keeps it. Closing the search shows the new country's list. Fails if the
+  //     click does not select (the named mutation), or if selecting closes or re-asks the search.
+  it("D3. a result of another country plays and selects it; the search stays", async () => {
+    directoryReply = { state: "ready", gen: 1, age_secs: 0, rows: 3 };
+    searchRows = [row("US", "K"), row("PT", "A"), row("", "Nowhere")];
+    await expandedWithPT();
+    act(() => fireEvent.click(magnifier()));
+    fireEvent.change(field()!, { target: { value: "k" } });
+    await settle();
+    expect(rows()).toEqual(["K", "A", "Nowhere"]);
+    fireEvent.click(screen.getByRole("button", { name: "Play K" }));
+    await settle();
+    expect(plays).toEqual(["K"]);
+    expect(selects).toEqual(["PT", "US"]);
+    expect(screen.getByRole("button", { name: "United States only" })).toBeTruthy();
+    expect(field()!.value).toBe("k");
+    expect(rows()).toEqual(["K", "A", "Nowhere"]);
+    expect(searches).toEqual(["all:k"]);
+    fireEvent.click(screen.getByRole("button", { name: "Play Nowhere" }));
+    await settle();
+    expect(plays).toEqual(["K", "Nowhere"]);
+    expect(selects).toEqual(["PT", "US"]);
+    esc();
+    await settle();
+    expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("US");
+    expect(rows()).toEqual(["K"]);
+  });
+
+  // D4. "No country" chosen in the select reaches the list and the map as the empty code. Fails if
+  //     the page treats `""` as no choice.
+  it("D4. No country is a choice like another: its list, and the map told", async () => {
+    stationsReplies.set("", listed("", ["Nowhere"]));
+    await expandedWithPT();
+    countriesReply!.items.push({ code: "", name: "No country", group: "no_country", station_count: 1 });
+    act(() => layoutListener!({ ...layout, generation: 1, transition: "show" }));
+    await settle();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "" } });
+    await settle();
+    expect(selects).toEqual(["PT", ""]);
+    expect(rows()).toEqual(["Nowhere"]);
+    expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("");
   });
 
   // 8. MT's line names the country, not its code: `Panel` passes the countries list's name.

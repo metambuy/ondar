@@ -6,6 +6,7 @@ import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Country, DirectoryState, ListedCountries } from "../api";
 import CountryControl from "./CountryControl";
+import { NO_COUNTRY_GLYPH } from "./flag";
 
 const sent: Country[] = [
   { code: "AF", name: "Afghanistan", group: "main", station_count: 2 },
@@ -105,6 +106,27 @@ describe("the country select's groups", () => {
     const onSelect = await renderControl();
     fireEvent.change(screen.getByRole("combobox"), { target: { value: "MC" } });
     expect(onSelect).toHaveBeenCalledWith("MC");
+  });
+
+  // M5a part 2: "No country" is the last group, one option behind the glyph, reporting the empty
+  // code; and only when Rust sent it (there is a directory). Fails if the page adds it on its own,
+  // puts it elsewhere, or drops the empty code.
+  it("No country is the last group, only when Rust sends it", async () => {
+    await renderControl();
+    expect(screen.queryByRole("group", { name: "No country" })).toBeNull();
+    cleanup();
+    reply.items = [...sent, { code: "", name: "No country", group: "no_country", station_count: 1135 }];
+    const onSelect = await renderControl();
+    const select = screen.getByRole("combobox");
+    const last = select.lastElementChild!;
+    expect([last.tagName, last.getAttribute("label"), last.textContent]).toEqual([
+      "OPTGROUP",
+      "No country",
+      `${NO_COUNTRY_GLYPH} No country`,
+    ]);
+    fireEvent.change(select, { target: { value: "" } });
+    expect(onSelect).toHaveBeenCalledWith("");
+    reply.items = sent;
   });
 
   // Fails if an empty group still renders its heading.

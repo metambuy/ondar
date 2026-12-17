@@ -137,6 +137,8 @@ type Props = {
   /** Whether there is a directory to search, and the `gen` of the last one Rust reported. */
   hasDirectory: boolean;
   directoryGen: number | null;
+  /** A search's row of another country was played: `Panel` selects that country (M5a part 2). */
+  onSwitchCountry: (countryCode: string) => void;
   /** Whether there is no list to search (an error and no rows): `Panel` disables the field. */
   onListFailed: (failed: boolean) => void;
   /** Bumped by `Panel` on every effective show; a change re-requests the list. */
@@ -218,6 +220,7 @@ function StationList({
   across,
   hasDirectory,
   directoryGen,
+  onSwitchCountry,
   onListFailed,
   showGeneration,
   storeGeneration,
@@ -384,13 +387,15 @@ function StationList({
   // Which data a search would read: the directory by its `gen`, or the list applied last; `null`
   // while there is neither.
   const data = hasDirectory ? `directory:${directoryGen ?? ""}` : shown === null ? null : `list:${shown.gen}`;
+  // The country a search is limited to; across countries a switch of the selection asks nothing.
+  const scopeCc = across ? null : cc;
   useEffect(() => {
     if (q === "" || data === null) {
       wanted.current = null;
       setHits(null);
       return;
     }
-    const scope: SearchScope = across ? { kind: "all" } : { kind: "country", country_code: cc };
+    const scope: SearchScope = scopeCc === null ? { kind: "all" } : { kind: "country", country_code: scopeCc };
     wanted.current = { query: q, scope, data };
     // `gen` learnt after the answer (the page mounted during a refresh, then a 304): the result
     // held is already that directory's.
@@ -404,7 +409,7 @@ function StationList({
     if (!answered) sendSearch();
     // `sendSearch` reads refs only; `hits` is read for the one case above and must not re-ask.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [q, across, cc, data]);
+  }, [q, across, scopeCc, data]);
   // The result shown: the last one, under its own query and scope, until a newer lands; never
   // another country's.
   const held =
@@ -551,7 +556,8 @@ function StationList({
 
   const total = shown?.items.length ?? 0;
   // A search's lines name the result held: its scope, not the toggle's newest position.
-  const where = held !== null && held.scope.kind === "country" ? ` in ${countryName}` : "";
+  const inCountry = cc === "" ? "with no country" : `in ${countryName}`;
+  const where = held !== null && held.scope.kind === "country" ? ` ${inCountry}` : "";
   const more =
     result !== null && result.total > result.rows.length
       ? `${grouped(result.rows.length)} of ${grouped(result.total)} · type more to narrow`
@@ -565,7 +571,7 @@ function StationList({
         ? (error ?? "loading…")
         : shown.meta === null
           ? shown.status
-          : `${grouped(total)} stations in ${countryName} · ${provenance(shown.meta)}${shown.failed ? " · could not refresh" : ""}`;
+          : `${grouped(total)} stations ${inCountry} · ${provenance(shown.meta)}${shown.failed ? " · could not refresh" : ""}`;
   const cue =
     measureMode() === "perf" && measureParam("m") === "scroll-hand" ? " · SCROLL BY HAND from +10 s to +22 s" : "";
 
@@ -637,6 +643,11 @@ function StationList({
                       return;
                     }
                     void audio.play(s);
+                    // The switching click: a result of another country selects it. One of no
+                    // country keeps the selection; ★'s rows never switch.
+                    if (held !== null && s.country_code !== "" && s.country_code !== cc) {
+                      onSwitchCountry(s.country_code);
+                    }
                   }}
                 >
                   {mixed && (
