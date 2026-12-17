@@ -42,10 +42,10 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use ondar_stations::StationsHandle;
 use ondar_stations::client::{
     BoxFuture, Client, HostSource, Incoming, RealTiming, Request, ReqwestTransport, Transport,
 };
+use ondar_stations::{SearchScope, StationsHandle};
 use tauri::{AppHandle, Runtime, WebviewUrl};
 
 use crate::panel::{self, HideReason, ShowReason};
@@ -305,11 +305,12 @@ struct Probed {
 fn probe(stations: &StationsHandle, cc: &str, stop: &AtomicBool, mut each: impl FnMut(Probed)) {
     while !stop.load(Ordering::Relaxed) {
         let t = Instant::now();
-        let found = tauri::async_runtime::block_on(stations.directory_search("r", PROBE_LIMIT));
+        let found =
+            tauri::async_runtime::block_on(stations.search("r", &SearchScope::All, PROBE_LIMIT));
         each(Probed {
             call: "search",
             latency: t.elapsed(),
-            rows: found.map(|v| v.len()).map_err(|e| e.to_string()),
+            rows: found.map(|f| f.rows.len()).map_err(|e| e.to_string()),
         });
         let t = Instant::now();
         let listed = tauri::async_runtime::block_on(stations.list_stations(cc));

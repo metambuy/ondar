@@ -58,12 +58,20 @@ impl DirectoryIndex {
         }
     }
 
-    /// The ranks whose folded name holds `needle` (already folded), in rank order.
-    pub fn matches<'a>(&'a self, needle: &'a str) -> impl Iterator<Item = usize> + 'a {
+    /// The ranks whose folded name holds `needle` (already folded), in rank order; with a `cc`
+    /// (`""`: the no-country code), only that country's.
+    pub fn matches<'a>(
+        &'a self,
+        needle: &'a str,
+        cc: Option<&str>,
+    ) -> impl Iterator<Item = usize> + 'a {
+        let cc = cc.map(cc_bytes);
         self.entries
             .iter()
             .enumerate()
-            .filter(move |(_, (folded, _))| folded.contains(needle))
+            .filter(move |(_, (folded, code))| {
+                cc.is_none_or(|cc| cc == *code) && folded.contains(needle)
+            })
             .map(|(rank, _)| rank)
     }
 
@@ -170,8 +178,12 @@ mod tests {
             ],
         );
         let needle = filter::fold("jazz");
-        assert_eq!(idx.matches(&needle).collect::<Vec<_>>(), [0, 1, 3]);
-        assert_eq!(idx.matches(&filter::fold("radio")).collect::<Vec<_>>(), [1]);
+        assert_eq!(idx.matches(&needle, None).collect::<Vec<_>>(), [0, 1, 3]);
+        assert_eq!(
+            idx.matches(&filter::fold("radio"), None)
+                .collect::<Vec<_>>(),
+            [1]
+        );
         assert_eq!(idx.entries[1].1, [0, 0]);
         assert_eq!(idx.entries[3].1, [0, 0]);
         assert_eq!(idx.entries[0].1, *b"GB");

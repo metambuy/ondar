@@ -33,7 +33,7 @@ use crate::directory_file;
 use crate::filter;
 use crate::model::{
     CacheSource, Country, CountryGroup, DirectoryState, ListedCountries, ListedStations,
-    RefreshOutcome, SearchHits, Station,
+    RefreshOutcome, SearchBasis, SearchHits, SearchResult, SearchScope, Station,
 };
 use crate::store;
 
@@ -124,9 +124,9 @@ enum Msg {
     DirectoryBuilt(Box<DirectoryOutcome>),
     /// The index of the directory found at launch, built off this thread.
     DirectoryIndexed(Arc<DirectoryIndex>),
-    /// The search over the directory: the first `limit` rows in rank order whose folded name
-    /// holds the folded query.
-    DirectorySearch(String, usize, Reply<Vec<Station>>),
+    /// The search (M5a part 2, P2): the query as typed, the country (validated; `None`: all), the
+    /// most rows to answer.
+    TopMatches(String, Option<String>, usize, Reply<SearchResult>),
     /// The measurement harness's positive control for B7: hold the swap this long.
     SetSwapHold(Duration),
     SearchDone(
@@ -231,18 +231,29 @@ impl StationsHandle {
     pub async fn directory_state(&self) -> Result<DirectoryState, ServiceError> {
         self.ask(Msg::DirectoryGet).await
     }
-    /// The directory's first `limit` rows in rank order whose folded name holds the folded
-    /// `query` (the base of the search across countries); `NoDirectory` without one. A blank
-    /// query is `InvalidQuery`.
-    pub async fn directory_search(
+    /// The search (M5a part 2, P2): the rows whose folded name holds the folded `query`, every
+    /// one counted and the first `limit` of them (1 to [`MAX_SEARCH_ROWS`]) answered whole, in
+    /// rank order. Over the directory when there is one, narrowed to the scope's country before
+    /// the cut; without one, a country's stored list is searched instead, and `All` and `""` are
+    /// `NoDirectory`. Never a fetch. A blank query is `InvalidQuery`.
+    pub async fn search(
         &self,
         query: &str,
+        scope: &SearchScope,
         limit: usize,
-    ) -> Result<Vec<Station>, ServiceError> {
+    ) -> Result<SearchResult, ServiceError> {
+        let cc = match scope {
+            SearchScope::All => None,
+            SearchScope::Country { country_code } => Some(match country_arg(country_code)? {
+                CountryArg::NoCountry => String::new(),
+                CountryArg::Code(cc) => cc,
+            }),
+        };
         if query.trim().is_empty() {
             return Err(ServiceError::InvalidQuery);
         }
-        self.ask(|r| Msg::DirectorySearch(query.to_string(), limit, r))
+        let limit = limit.clamp(1, MAX_SEARCH_ROWS);
+        self.ask(|r| Msg::TopMatches(query.to_string(), cc, limit, r))
             .await
     }
     /// B7's positive control (debug measurement only): the swap holds the DB thread `hold`.
@@ -488,6 +499,9 @@ struct Service {
     /// rank order (M5a, the search within a country): built at `list_stations` and on a
     /// landing (0.9 ms at the US), read from the cache only for a country not yet listed here.
     folded: HashMap<String, Vec<(String, String)>>,
+    /// How many times each country's list has landed in this process: the search's `gen` while
+    /// there is no directory.
+    landings: HashMap<String, i64>,
     /// The attached directory's folded index (P7), replaced in the swap's own handler call (A1).
     directory_index: Option<Arc<DirectoryIndex>>,
     /// When the directory fetch in flight started; `None`: none in flight.
@@ -529,6 +543,7 @@ impl Service {
             pending_stations: HashMap::new(),
             pending_countries: None,
             folded: HashMap::new(),
+            landings: HashMap::new(),
             directory_index: None,
             directory_pending: None,
             directory_error: None,
@@ -537,6 +552,9 @@ impl Service {
         }
     }
 }
+
+/// The most rows a search answers (M5a part 2, decision 1): B3 failed with every match sent.
+pub const MAX_SEARCH_ROWS: usize = 200;
 
 /// The folded index of a list: (uuid, `filter::fold(name)`) in the list's order.
 fn folded_of(items: &[Station]) -> Vec<(String, String)> {
@@ -642,8 +660,8 @@ impl Service {
             }
             Msg::DirectoryBuilt(outcome) => self.directory_built(*outcome),
             Msg::DirectoryIndexed(index) => self.directory_indexed(index),
-            Msg::DirectorySearch(query, limit, reply) => {
-                let _ = reply.send(self.directory_search(&query, limit));
+            Msg::TopMatches(query, cc, limit, reply) => {
+                let _ = reply.send(self.top_matches(&query, cc.as_deref(), limit));
             }
             Msg::SetSwapHold(hold) => self.swap_hold = hold,
         }
@@ -897,15 +915,55 @@ impl Service {
         Ok(index)
     }
 
-    fn directory_search(
+    fn top_matches(
         &mut self,
         query: &str,
+        cc: Option<&str>,
         limit: usize,
-    ) -> Result<Vec<Station>, ServiceError> {
-        let index = self.directory_index_now()?;
+    ) -> Result<SearchResult, ServiceError> {
         let needle = filter::fold(query);
-        let ranks: Vec<usize> = index.matches(&needle).take(limit).collect();
-        Ok(self.cache.directory_rows_by_rank(&ranks)?)
+        let (generation, basis, ranks) = match (self.directory_index_now(), cc) {
+            (Ok(index), cc) => {
+                let ranks: Vec<usize> = index.matches(&needle, cc).collect();
+                (index.generation, SearchBasis::Directory, ranks)
+            }
+            (Err(ServiceError::NoDirectory), Some(cc)) if !cc.is_empty() => {
+                self.ensure_folded(cc)?;
+                let ranks: Vec<usize> = self.folded.get(cc).map_or_else(Vec::new, |index| {
+                    index
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, (_, folded))| folded.contains(&needle))
+                        .map(|(rank, _)| rank)
+                        .collect()
+                });
+                let landings = self.landings.get(cc).copied().unwrap_or(0);
+                (landings, SearchBasis::Country, ranks)
+            }
+            (Err(e), _) => return Err(e),
+        };
+        let best = &ranks[..ranks.len().min(limit)];
+        let rows = match (basis, cc) {
+            (SearchBasis::Country, Some(cc)) => self.cache.stations_by_rank(cc, best)?,
+            _ => self.cache.directory_rows_by_rank(best)?,
+        };
+        Ok(SearchResult {
+            generation,
+            basis,
+            total: u32::try_from(ranks.len()).unwrap_or(u32::MAX),
+            rows,
+        })
+    }
+
+    /// `cc`'s folded index, built from its stored list when this process has not listed it yet;
+    /// a country with nothing stored gets none.
+    fn ensure_folded(&mut self, cc: &str) -> Result<(), ServiceError> {
+        if !self.folded.contains_key(cc)
+            && let Some(stored) = self.cache.stations(cc)?
+        {
+            self.folded.insert(cc.to_string(), folded_of(&stored.items));
+        }
+        Ok(())
     }
 
     /// The no-country entry's count for the countries list, or `None` with no directory.
@@ -1007,17 +1065,9 @@ impl Service {
     /// The search within a country, answered from the folded index (built from the cache when
     /// this process has not listed `cc` yet); a country with nothing stored answers no hits.
     fn search_country(&mut self, cc: &str, query: &str, reply: Reply<SearchHits>) {
-        if !self.folded.contains_key(cc) {
-            match self.cache.stations(cc) {
-                Ok(Some(stored)) => {
-                    self.folded.insert(cc.to_string(), folded_of(&stored.items));
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    let _ = reply.send(Err(e.into()));
-                    return;
-                }
-            }
+        if let Err(e) = self.ensure_folded(cc) {
+            let _ = reply.send(Err(e));
+            return;
         }
         let needle = filter::fold(query);
         let uuids: Vec<String> = self.folded.get(cc).map_or_else(Vec::new, |index| {
@@ -1066,6 +1116,7 @@ impl Service {
                 {
                     Ok(()) => {
                         self.folded.insert(cc.clone(), folded_of(&ranked));
+                        *self.landings.entry(cc.clone()).or_default() += 1;
                         log::info!(
                             "stations fetched cc={cc} source=fresh rows={source_rows} kept={} write_ms={:.1}",
                             ranked.len(),
@@ -2190,10 +2241,10 @@ mod tests {
         block_on(async {
             within(1000, h.directory_ensure()).await.unwrap();
             settle_events(&log).await;
-            let before = within(1000, h.directory_search("radio", 200))
+            let before = within(1000, h.search("radio", &SearchScope::All, 200))
                 .await
                 .unwrap();
-            assert_ne!(before.len(), 0);
+            assert_ne!(before.rows.len(), 0);
             log.lock().unwrap().clear();
             within(1000, h.directory_refresh()).await.unwrap();
             settle_events(&log).await;
@@ -2209,7 +2260,7 @@ mod tests {
                 ),
                 "{events:?}"
             );
-            let after = within(1000, h.directory_search("radio", 200))
+            let after = within(1000, h.search("radio", &SearchScope::All, 200))
                 .await
                 .unwrap();
             assert_eq!(after, before, "the old directory is still searched");
@@ -2271,6 +2322,155 @@ mod tests {
         });
     }
 
+    // ---- M5a part 2, commit 4: one search, the top N, across or within ----
+
+    fn within_country(cc: &str) -> SearchScope {
+        SearchScope::Country {
+            country_code: cc.into(),
+        }
+    }
+
+    /// P2 over a directory, against the ranked fixture itself: `All` answers the first `limit`
+    /// matches in rank order and counts them all; a country's scope narrows before the cut, so
+    /// its rows are the best of that country and not what it has in the overall top; `""` is the
+    /// stations with no country; the basis is the directory and `gen` its own. `rádio` finds what
+    /// `radio` does, a limit past 200 is 200 and one of 0 is 1, and nothing is fetched. Fails if
+    /// the limit is applied before the scope (the named mutation), if `total` counts the rows
+    /// answered, or if the query is not folded.
+    #[test]
+    fn a_search_answers_the_best_rows_of_its_scope_and_counts_them_all() {
+        let (cache, _now, _dir) = directory_cache("top");
+        let transport = FakeTransport::new(vec![ok(&stats_body(295)), ok(DIRECTORY)]);
+        let (h, log) = service_with(cache, transport.clone());
+        let known: HashSet<String> = crate::normalise::countries(COUNTRIES_FIXTURE)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.code)
+            .collect();
+        let ranked = filter::rank(crate::normalise::stations(DIRECTORY).unwrap());
+        let matching = |cc: Option<&str>| -> Vec<String> {
+            ranked
+                .iter()
+                .filter(|s| filter::fold(&s.name).contains("radio"))
+                .filter(|s| {
+                    let code = crate::normalise::no_country(&s.country_code, Some(&known));
+                    cc.is_none_or(|cc| cc == code)
+                })
+                .map(|s| s.uuid.clone())
+                .collect()
+        };
+        let uuids = |r: &SearchResult| r.rows.iter().map(|s| s.uuid.clone()).collect::<Vec<_>>();
+        block_on(async {
+            within(1000, h.directory_ensure()).await.unwrap();
+            settle_events(&log).await;
+            let all = matching(None);
+            assert!(all.len() > 5, "the slice holds {} radios", all.len());
+            let top = within(1000, h.search("rádio", &SearchScope::All, 5))
+                .await
+                .unwrap();
+            assert_eq!(uuids(&top), all[..5], "the best five, in rank order");
+            assert_eq!(top.total as usize, all.len());
+            assert_eq!((top.basis, top.generation), (SearchBasis::Directory, 1));
+
+            // A country whose best match is not in the overall top: the cut must come after.
+            let outside = ranked
+                .iter()
+                .map(|s| s.country_code.as_str())
+                .find(|cc| {
+                    let own = matching(Some(cc));
+                    known.contains(*cc) && !own.is_empty() && !all[..1].contains(&own[0])
+                })
+                .expect("a country outside the top one");
+            let own = matching(Some(outside));
+            let one = within(1000, h.search("radio", &within_country(outside), 1))
+                .await
+                .unwrap();
+            assert_eq!(uuids(&one), own[..1], "the best of {outside}");
+            assert_eq!(one.total as usize, own.len());
+            assert_eq!(one.basis, SearchBasis::Directory);
+
+            let none = within(1000, h.search("radio", &within_country(""), 200))
+                .await
+                .unwrap();
+            assert_eq!(uuids(&none), matching(Some("")));
+            assert!(!none.rows.is_empty() && none.rows.iter().all(|s| s.country_code.is_empty()));
+
+            let most = within(1000, h.search("a", &SearchScope::All, 10_000))
+                .await
+                .unwrap();
+            assert!(most.total as usize > MAX_SEARCH_ROWS, "{}", most.total);
+            assert_eq!(most.rows.len(), MAX_SEARCH_ROWS);
+            let least = within(1000, h.search("a", &SearchScope::All, 0)).await;
+            assert_eq!(least.unwrap().rows.len(), 1);
+            assert_eq!(transport.calls(), 2, "a search never fetches");
+        });
+    }
+
+    /// P2 with no directory: a country's stored list is searched instead (`basis: country`), its
+    /// rows whole, in rank order, cut at the limit and all counted; its `gen` moves when the list
+    /// lands again, so the page asks again. `All` and `""` are `NoDirectory`; a country with
+    /// nothing stored has no match; a blank query and a bad code are refused. Fails if the gen
+    /// stands still over a landing or the rows are read at another country's ranks.
+    #[test]
+    fn with_no_directory_a_search_reads_the_countrys_stored_list() {
+        let ranked = filter::rank(
+            crate::normalise::stations(include_bytes!("../fixtures/stations-PT-60.json")).unwrap(),
+        );
+        let (clock, now) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        cache.put_stations("PT", &ranked, 56, T0).unwrap();
+        cache
+            .put_stations("FR", &named(&["Radio Un", "Deux"], "f"), 2, T0)
+            .unwrap();
+        let transport =
+            FakeTransport::new(vec![ok(include_bytes!("../fixtures/stations-PT-60.json"))]);
+        let (h, log) = service_with(cache, transport.clone());
+        block_on(async {
+            let expected: Vec<&Station> = ranked
+                .iter()
+                .filter(|s| filter::fold(&s.name).contains("radio"))
+                .collect();
+            let first = within(1000, h.search("Rádio", &within_country("pt"), 3))
+                .await
+                .unwrap();
+            assert_eq!(first.rows.iter().collect::<Vec<_>>(), expected[..3]);
+            assert_eq!(first.total, 8, "the fixture's radios");
+            assert_eq!(first.basis, SearchBasis::Country);
+            let fr = within(1000, h.search("radio", &within_country("FR"), 3))
+                .await
+                .unwrap();
+            assert_eq!((fr.total, fr.rows[0].name.as_str()), (1, "Radio Un"));
+            let empty = within(1000, h.search("radio", &within_country("DE"), 3))
+                .await
+                .unwrap();
+            assert_eq!((empty.total, empty.rows.len()), (0, 0));
+            for scope in [SearchScope::All, within_country("")] {
+                assert_eq!(
+                    within(1000, h.search("radio", &scope, 3)).await,
+                    Err(ServiceError::NoDirectory),
+                    "{scope:?}"
+                );
+            }
+            assert_eq!(
+                within(1000, h.search(" ", &within_country("PT"), 3)).await,
+                Err(ServiceError::InvalidQuery)
+            );
+            assert!(matches!(
+                within(1000, h.search("radio", &within_country("P"), 3)).await,
+                Err(ServiceError::InvalidCountry(_))
+            ));
+            assert_eq!(transport.calls(), 0, "a search never fetches");
+
+            *now.lock().unwrap() = T0 + 25 * 3600;
+            within(1000, h.list_stations("PT")).await.unwrap();
+            settle_events(&log).await;
+            let again = within(1000, h.search("radio", &within_country("PT"), 3))
+                .await
+                .unwrap();
+            assert_ne!(again.generation, first.generation, "the list landed again");
+        });
+    }
+
     /// The write never holds the DB thread: with the directory's file writer held open by a
     /// gate, `list_stations("PT")` is answered within 1 s; the landing follows the gate's
     /// release. Fails if the build runs in the DB thread's handler.
@@ -2327,10 +2527,11 @@ mod tests {
 
     fn search_names(svc: &mut Service, query: &str) -> Vec<String> {
         let (r, mut rx) = oneshot::channel();
-        svc.handle(Msg::DirectorySearch(query.into(), 200, r));
+        svc.handle(Msg::TopMatches(query.into(), None, 200, r));
         rx.try_recv()
             .expect("answered in the handler call")
             .expect("searched")
+            .rows
             .into_iter()
             .map(|s| s.name)
             .collect()

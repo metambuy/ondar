@@ -201,6 +201,49 @@ pub struct SearchHits {
     pub total: u32,
 }
 
+/// Where a search looks (M5a part 2, P2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+#[ts(export)]
+pub enum SearchScope {
+    /// Every country, and the stations with none: needs a directory.
+    All,
+    /// One country (`""`: the stations with no country), from the directory when there is one,
+    /// else from the country's stored list.
+    Country {
+        /// The code, any case.
+        country_code: String,
+    },
+}
+
+/// What a search searched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SearchBasis {
+    /// The whole directory.
+    Directory,
+    /// One country's stored list, while there is no directory.
+    Country,
+}
+
+/// A search's answer: the best rows, whole, and how many matched.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SearchResult {
+    /// Which data was searched: the directory's `gen`, or how many times the country's list has
+    /// landed in this process. A new one means the rows may have changed.
+    #[serde(rename = "gen")]
+    #[ts(type = "number")]
+    pub generation: i64,
+    /// What was searched.
+    pub basis: SearchBasis,
+    /// Every match, `rows` being the first of them.
+    pub total: u32,
+    /// The best matches in rank order, at most the limit asked for.
+    pub rows: Vec<Station>,
+}
+
 /// One country's station list with its provenance.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[ts(export)]

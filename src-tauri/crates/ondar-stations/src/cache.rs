@@ -281,6 +281,23 @@ impl Cache {
         Ok(Some(self.stored(items, fetched_at, TTL_STATIONS)))
     }
 
+    /// The stored rows of `cc` at `ranks`, in that order; a rank with no row is skipped.
+    pub fn stations_by_rank(&self, cc: &str, ranks: &[usize]) -> Result<Vec<Station>, CacheError> {
+        let mut stmt = self
+            .conn
+            .prepare_cached("SELECT station_json FROM stations WHERE cc = ?1 AND rank = ?2")?;
+        let mut out = Vec::with_capacity(ranks.len());
+        for rank in ranks {
+            let json: Option<String> = stmt
+                .query_row(rusqlite::params![cc, rank], |r| r.get(0))
+                .optional()?;
+            if let Some(j) = json {
+                out.push(serde_json::from_str::<Station>(&j)?);
+            }
+        }
+        Ok(out)
+    }
+
     /// Replace one country's list (already ranked and capped) in one transaction.
     pub fn put_stations(
         &mut self,

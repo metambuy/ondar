@@ -36,6 +36,11 @@ paths:
   fold), in rank order, every match, with the total; the service keeps the folded names of the
   last list it answered or landed per country and reads the cache only for a country not yet
   listed; never a fetch. The page narrows its list to the uuids, as it does for a map dot.
+- **The search across countries** (M5a part 2, P2): `search(query, scope, limit)` answers the best
+  `limit` rows (1 to 200, `MAX_SEARCH_ROWS`) whole, in rank order, with every match counted; the
+  scope narrows **before** the cut. Its `basis` is the directory, or, while there is none, the
+  country's stored list. `gen` says which data was searched: the directory's own, or the country's
+  landings in this process. Never a fetch.
 - **The placeholder rule is the map's alone** (M5a, `placeholder::map_geo`): the stored list,
   `list_stations` and `search_country` keep every station with its `geo`; only the map's points
   drop a placeholder point's. `psl` is pinned exact; a list refresh is a version bump, its own
