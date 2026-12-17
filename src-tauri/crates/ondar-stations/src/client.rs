@@ -765,9 +765,10 @@ impl ReqwestTransport {
     )]
     /// The app's transport: reqwest with `user_agent` (`Ondar/<version>`), the connect and read
     /// timeouts above, at most five redirects, and no idle connection kept: one the other end has
-    /// forgotten takes a request and never answers it, and the request waits out its timeout (B6,
-    /// 2026-12-16: 15 s; a click on 2026-10-22: 10 s, its vote lost). The cost is a connection and
-    /// its TLS handshake a request, and they are few.
+    /// forgotten takes a request and never answers it, and the request waits out its timeout. That
+    /// was the suspected cause of B6's 15 s (2026-12-16) and is not shown to be it: new connections
+    /// wait too, which [`FIRST_BYTE`] bounds. The cost is a connection and its TLS handshake a
+    /// request, and they are few.
     pub fn new(user_agent: &str) -> ReqwestTransport {
         let client = reqwest::Client::builder()
             .user_agent(user_agent)
