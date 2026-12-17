@@ -73,6 +73,12 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 pub const ATTEMPTS: u32 = 3;
 /// The waits before attempts 2 and 3.
 pub const BACKOFF: [Duration; 2] = [Duration::from_secs(1), Duration::from_secs(2)];
+/// How long each attempt waits for its answer's head, from the send (DNS, TCP and TLS included).
+/// Measured 2026-12-16: a new connection now and then gets no first byte, for 3.4 s once and for
+/// more than 15 s once in 17 requests, while the others, that one's retry included, were answered
+/// whole in under 0.7 s. It grows, so a server that is slow every time is still answered.
+pub const FIRST_BYTE: [Duration; ATTEMPTS as usize] =
+    [Duration::from_secs(3), Duration::from_secs(8), READ_TIMEOUT];
 /// Wall-clock budget for the whole retry sequence (F5): attempts × `TOTAL_LIST` may not add
 /// up to ~9 minutes while a usable cached list waits.
 pub const RETRY_BUDGET: Duration = Duration::from_secs(200);
@@ -107,14 +113,18 @@ pub struct Request {
     pub url: String,
     /// Sent as `If-None-Match` when set; a 304 then answers "unchanged".
     pub if_none_match: Option<String>,
+    /// How long to wait for the answer's head, from the send ([`FIRST_BYTE`]); `None` leaves it to
+    /// the transport's read timeout and the request's total.
+    pub first_byte: Option<Duration>,
 }
 
 impl Request {
-    /// A plain GET of `url`.
+    /// A plain GET of `url`, with no limit of its own on the first byte (the click's).
     pub fn get(url: String) -> Request {
         Request {
             url,
             if_none_match: None,
+            first_byte: None,
         }
     }
 }
@@ -648,9 +658,9 @@ impl Client {
     }
 
     /// G3 + F5: `ATTEMPTS` on the same host with `BACKOFF` between them, the host list
-    /// re-resolved before attempt 2, the whole sequence stopped when the next attempt could not
-    /// finish inside `budget`. A 4xx other than 429 is returned at once, not retried. Answers the
-    /// whole body: for the small requests.
+    /// re-resolved before attempt 2, each attempt's head awaited for its [`FIRST_BYTE`], the whole
+    /// sequence stopped when the next attempt could not finish inside `budget`. A 4xx other than
+    /// 429 is returned at once, not retried. Answers the whole body: for the small requests.
     pub async fn fetch_with_retries(
         &self,
         path_query: &str,
@@ -700,9 +710,16 @@ impl Client {
             let host = self.host(attempt == 2).await;
             let url = format!("https://{host}{path_query}");
             attempts = attempt;
+            let first_byte = FIRST_BYTE[(attempt - 1) as usize];
             let req = Request {
                 url,
                 if_none_match: if_none_match.clone(),
+                first_byte: Some(first_byte),
+            };
+            let failed = |why: &str| {
+                log::warn!(
+                    "stations fetch {path_query} attempt {attempt} (first byte within {first_byte:?}): {why}"
+                );
             };
             match self.transport.open(req, total).await {
                 Ok(r) if (200..300).contains(&r.status) || (conditional && r.status == 304) => {
@@ -711,18 +728,18 @@ impl Client {
                         Err(ReadError::Answer(e)) => return Err(e),
                         Err(ReadError::Transport(e)) => {
                             last = e;
-                            log::warn!("stations fetch {path_query} attempt {attempt}: {last}");
+                            failed(&last);
                         }
                     }
                 }
                 Ok(r) if r.status == 429 || r.status >= 500 => {
                     last = format!("HTTP {}", r.status);
-                    log::warn!("stations fetch {path_query} attempt {attempt}: {last}");
+                    failed(&last);
                 }
                 Ok(r) => return Err(ClientError::Http { status: r.status }),
                 Err(e) => {
                     last = e;
-                    log::warn!("stations fetch {path_query} attempt {attempt}: {last}");
+                    failed(&last);
                 }
             }
         }
@@ -771,7 +788,14 @@ impl Transport for ReqwestTransport {
             if let Some(tag) = &req.if_none_match {
                 builder = builder.header(reqwest::header::IF_NONE_MATCH, tag);
             }
-            let resp = builder.send().await.map_err(why)?;
+            let sent = builder.send();
+            let resp = match req.first_byte {
+                Some(limit) => tokio::time::timeout(limit, sent)
+                    .await
+                    .map_err(|_| format!("timeout: no first byte within {limit:?}"))?,
+                None => sent.await,
+            }
+            .map_err(why)?;
             let status = resp.status().as_u16();
             let etag = resp
                 .headers()
@@ -908,6 +932,8 @@ pub(crate) mod fakes {
         /// Each call's `If-None-Match`, in call order.
         pub if_none_match: Mutex<Vec<Option<String>>>,
         pub totals: Mutex<Vec<Duration>>,
+        /// Each call's limit on the first byte, in call order.
+        pub first_byte: Mutex<Vec<Option<Duration>>>,
         pub timing: Option<Arc<FakeTiming>>,
         pub takes: Duration,
         /// When set, every call waits for one permit before answering — the service tests hold
@@ -922,6 +948,7 @@ pub(crate) mod fakes {
                 urls: Mutex::new(Vec::new()),
                 if_none_match: Mutex::new(Vec::new()),
                 totals: Mutex::new(Vec::new()),
+                first_byte: Mutex::new(Vec::new()),
                 timing: None,
                 takes: Duration::ZERO,
                 gate: None,
@@ -937,6 +964,7 @@ pub(crate) mod fakes {
                 urls: Mutex::new(Vec::new()),
                 if_none_match: Mutex::new(Vec::new()),
                 totals: Mutex::new(Vec::new()),
+                first_byte: Mutex::new(Vec::new()),
                 timing: Some(timing),
                 takes,
                 gate: None,
@@ -948,6 +976,7 @@ pub(crate) mod fakes {
                 urls: Mutex::new(Vec::new()),
                 if_none_match: Mutex::new(Vec::new()),
                 totals: Mutex::new(Vec::new()),
+                first_byte: Mutex::new(Vec::new()),
                 timing: None,
                 takes: Duration::ZERO,
                 gate: Some(Arc::new(tokio::sync::Semaphore::new(0))),
@@ -966,6 +995,7 @@ pub(crate) mod fakes {
             self.urls.lock().unwrap().push(req.url);
             self.if_none_match.lock().unwrap().push(req.if_none_match);
             self.totals.lock().unwrap().push(total);
+            self.first_byte.lock().unwrap().push(req.first_byte);
             if let Some(t) = &self.timing {
                 t.advance(self.takes);
             }
@@ -1218,7 +1248,8 @@ mod tests {
 
     /// Three same-host attempts with one re-resolve: a transport that always fails is
     /// `Exhausted { attempts: 3 }` — three requests to the one host, the hosts resolved at first
-    /// use and once more before attempt 2, the sleeps exactly `BACKOFF`.
+    /// use and once more before attempt 2, the sleeps exactly `BACKOFF`, the first byte awaited
+    /// 3 s, then 8 s, then 15 s.
     #[test]
     fn three_attempts_same_host_then_exhausted() {
         let transport = FakeTransport::new(vec![Err("connect refused".into())]);
@@ -1244,6 +1275,10 @@ mod tests {
             "resolved at first use and once more before attempt 2"
         );
         assert_eq!(*timing.slept.lock().unwrap(), BACKOFF.to_vec());
+        assert_eq!(
+            *transport.first_byte.lock().unwrap(),
+            [3, 8, 15].map(|s| Some(Duration::from_secs(s))).to_vec()
+        );
     }
 
     #[test]
@@ -1723,6 +1758,78 @@ mod tests {
         assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
+    /// A server that reads each request and answers it with its connection's number (`1`, `2`, …),
+    /// the first `slow` connections only after `silence`. Answers its address and the count of
+    /// connections it has accepted.
+    fn serve_numbered(
+        slow: usize,
+        silence: Duration,
+    ) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+        use std::io::Write;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let host = listener.local_addr().unwrap().to_string();
+        let accepted = Arc::new(AtomicUsize::new(0));
+        let count = accepted.clone();
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut s = stream.unwrap();
+                let n = count.fetch_add(1, Ordering::SeqCst) + 1;
+                std::thread::spawn(move || {
+                    let mut head = Vec::new();
+                    let mut byte = [0];
+                    while !head.ends_with(b"\r\n\r\n") && s.read(&mut byte).unwrap_or(0) == 1 {
+                        head.push(byte[0]);
+                    }
+                    if n <= slow {
+                        std::thread::sleep(silence);
+                    }
+                    // the client may have given this connection up: that is the test's point
+                    let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\n{n}");
+                });
+            }
+        });
+        (host, accepted)
+    }
+
+    /// The real transport, clock and backoff against `host`; the answer and the time it took.
+    fn fetch_for_real(host: &str) -> (Result<Vec<u8>, ClientError>, Duration) {
+        let c = Client::new(
+            Arc::new(PlainHttp(ReqwestTransport::new("Ondar/test"), TOTAL_SMALL)),
+            FakeHosts::new(&[host]),
+            Arc::new(RealTiming),
+        );
+        let start = Instant::now();
+        let got = block_on(c.fetch_with_retries("/b6/first-byte", TOTAL_SMALL, RETRY_BUDGET));
+        (got, start.elapsed())
+    }
+
+    /// B6 (2026-12-16): a new connection that gets no first byte is given up after 3 s and asked
+    /// again. The first connection is silent for 5 s and the second prompt: the answer is the
+    /// second's, after 3 s and the 1 s backoff, sooner than the first would have given it. Fails
+    /// if attempt 1 waits longer than the silence (the answer is then `1`, at 5 s).
+    #[test]
+    fn a_silent_first_connection_is_given_up_and_asked_again() {
+        let silence = Duration::from_secs(5);
+        let (host, accepted) = serve_numbered(1, silence);
+        let (got, took) = fetch_for_real(&host);
+        assert_eq!(got, Ok(b"2".to_vec()), "answered by connection 2");
+        assert!(took < silence, "{took:?}");
+        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
+    /// The limit grows with the attempt, so a server that is slow every time is still answered: each
+    /// connection is silent for 5 s, attempt 1 gives up at 3 s and attempt 2, with 8 s, gets its
+    /// answer. Fails with one fixed 3 s limit (`Exhausted` after three connections): the named
+    /// mutation; and with the old 15 s on attempt 1 (the answer is then `1`).
+    #[test]
+    fn a_server_slow_every_time_is_answered_on_the_second_attempt() {
+        let (host, accepted) = serve_numbered(usize::MAX, Duration::from_secs(5));
+        let (got, _) = fetch_for_real(&host);
+        assert_eq!(got, Ok(b"2".to_vec()), "answered by connection 2");
+        assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 2);
+    }
+
     /// The WARN lines of this process's tests; each test finds its own by a path it alone uses.
     struct Warnings(Mutex<Vec<String>>);
     static WARNINGS: Warnings = Warnings(Mutex::new(Vec::new()));
@@ -1749,11 +1856,11 @@ mod tests {
         }
     }
 
-    /// A retry names the error it retries: one WARN an attempt, with the request's path, the kind
-    /// and the innermost cause, against real failures of the real transport. B6's line said only
+    /// A retry names the error it retries: one WARN an attempt, with the request's path, the
+    /// attempt and its limit on the first byte, the kind and the innermost cause, against real failures of the real transport. B6's line said only
     /// "error sending request for url (…)", which a timeout, a refusal and a reset all read as.
-    /// Fails if the error's kind or its sources are dropped (reqwest's own text has neither), or if
-    /// an attempt is not logged.
+    /// Fails if the error's kind or its sources are dropped (reqwest's own text has neither), if
+    /// an attempt is not logged, or if its limit is missing or another attempt's.
     #[test]
     fn a_retry_logs_the_kind_and_the_cause_of_the_error_it_retries() {
         log::set_logger(&WARNINGS).expect("the crate's only test logger");
@@ -1782,8 +1889,11 @@ mod tests {
                 .cloned()
                 .collect();
             assert_eq!(lines.len(), 3, "one line an attempt: {lines:?}");
-            for (n, line) in lines.iter().enumerate() {
-                let head = format!("stations fetch {path} attempt {}: {kind}", n + 1);
+            for (n, (line, limit)) in lines.iter().zip(["3s", "8s", "15s"]).enumerate() {
+                let head = format!(
+                    "stations fetch {path} attempt {} (first byte within {limit}): {kind}",
+                    n + 1
+                );
                 assert!(line.starts_with(&head), "{line:?} against {head:?}");
                 assert!(line.contains(cause), "{line:?} names no {cause:?}");
             }
@@ -1819,7 +1929,8 @@ mod tests {
     /// `fetch_with_retries`. Fails if the retry loop is reused (three calls for the error
     /// script) or the path is wrong. `/code-review` finding 7: a failed click's error is its own
     /// shape and its message names the cause and nothing a click never had — fails if it reads
-    /// "after 1 attempt(s) in 0.00s" again (the code before it).
+    /// "after 1 attempt(s) in 0.00s" again (the code before it). It carries no limit of its own on
+    /// the first byte: with no retry behind it, 3 s would only lose votes.
     #[test]
     fn click_is_one_request_never_retried() {
         let transport = FakeTransport::new(vec![Err("connection reset".into())]);
@@ -1837,6 +1948,7 @@ mod tests {
         assert_eq!(transport.calls(), 1, "one attempt");
         assert_eq!(transport.urls.lock().unwrap()[0], "https://h/json/url/u1");
         assert_eq!(transport.totals.lock().unwrap()[0], TOTAL_CLICK);
+        assert_eq!(transport.first_byte.lock().unwrap()[0], None);
 
         let transport = FakeTransport::new(vec![ok(
             br#"{"ok":"true","message":"retrieved station url"}"#,
