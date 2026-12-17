@@ -15,13 +15,8 @@
 import { useEffect, useState } from "react";
 import { audio, onMetadata, onState, onStreamInfo } from "../api";
 import type { PlaybackState, Station, StreamInfo } from "../api";
+import { flag } from "./flag";
 import styles from "./panel.module.css";
-
-/** `FR` → 🇫🇷: the two regional-indicator symbols; anything but two ASCII letters → none. */
-export function flag(countryCode: string): string {
-  if (!/^[A-Z]{2}$/.test(countryCode)) return "";
-  return String.fromCodePoint(...[...countryCode].map((c) => 0x1f1e6 + c.charCodeAt(0) - 65));
-}
 
 function stateText(s: PlaybackState): string | null {
   switch (s.kind) {

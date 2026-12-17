@@ -5,6 +5,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ListedStations, MapHit, Station, StationsUpdated } from "../api";
+import { NO_COUNTRY_GLYPH } from "./flag";
 import StationList from "./StationList";
 import type { ListSource } from "./source";
 
@@ -216,13 +217,30 @@ describe("StationList", () => {
     expect(screen.queryByText(/Jazz FM/)).toBeNull();
     await resolve(requests()[2], [station("FIP", "FR"), station("Jazz FM", "GB")]);
     expect(screen.getAllByRole("button").map((b) => b.textContent)).toEqual([
-      expect.stringMatching(/^★ Jazz FM/),
-      expect.stringMatching(/^FIP/),
+      expect.stringMatching(/^🇬🇧★ Jazz FM/),
+      expect.stringMatching(/^🇫🇷FIP/),
     ]);
     expect(screen.getByText("1 favourites · 2 recents")).toBeTruthy();
     await resolve(requests()[0], listed("PT", ["Antena 1"]));
     expect(screen.queryByText("Antena 1")).toBeNull();
     expect(screen.getByText("★ Jazz FM")).toBeTruthy();
+  });
+
+  // F1. Rows carry their flag only in a list that can mix countries (Martín's answer 2): ★'s do,
+  //     the placeholder for a station with no country; a single country's, the no-country list's
+  //     included, do not. Fails if every list's rows are flagged (the named mutation), or none.
+  it("F1. ★'s rows carry flags, a country's and the no-country list's do not", async () => {
+    const flags = () => Array.from(document.querySelectorAll("[data-measure='row_flag']")).map((e) => e.textContent);
+    const view = render(list(mine));
+    await resolve(requests()[0], [station("Jazz FM", "GB")]);
+    await resolve(requests()[1], [station("Nowhere", "")]);
+    expect(flags()).toEqual(["🇬🇧", NO_COUNTRY_GLYPH]);
+    for (const [cc, name] of [["FR", "FIP"], ["", "Nowhere"]]) {
+      view.rerender(list(country(cc)));
+      await resolve(requests()[requests().length - 1], listed(cc, [name]));
+      expect(screen.getByText(name)).toBeTruthy();
+      expect(flags(), cc).toEqual([]);
+    }
   });
 
   // 6. The guard the other way: a ★ reply landing after ★ was turned off is dropped. Fails if

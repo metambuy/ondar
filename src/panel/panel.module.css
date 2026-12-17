@@ -242,6 +242,12 @@
   white-space: nowrap;
 }
 
+/* A row's flag, where the list can mix countries: a fixed slot, so the names align. */
+.flag {
+  flex: none;
+  width: var(--flag-slot);
+}
+
 /* One line; a long name ends in an ellipsis rather than wrapping (decision 2, R1). */
 .stationName {
   flex: 1;

@@ -80,6 +80,7 @@ import {
 } from "../measure";
 import type { MountMarks, SearchMarks } from "../measure";
 import { dotText } from "./dots";
+import { flag } from "./flag";
 import styles from "./panel.module.css";
 import { describeError, provenance } from "./provenance";
 import { sourceKey } from "./source";
@@ -377,6 +378,8 @@ function StationList({
   const all = shown === null ? [] : rows === null ? shown.items : shown.items.slice(0, rows);
   const narrow = filterSet ?? hitSet;
   const items = narrow === null ? all : all.filter((s) => narrow.has(s.uuid));
+  // Rows say their country only where they can be of several (M5a part 2, Martín's answer 2).
+  const mixed = source.kind === "mine";
 
   // The window plus the focused row (brief 2026-12-02, amendment a): a row that holds focus and
   // scrolls out of the window is not removed, or focus would fall to the body.
@@ -569,6 +572,11 @@ function StationList({
                     void audio.play(s);
                   }}
                 >
+                  {mixed && (
+                    <span className={styles.flag} data-measure="row_flag">
+                      {flag(s.country_code)}
+                    </span>
+                  )}
                   <span className={styles.stationName}>
                     {shown?.starred.has(s.uuid) ? `★ ${s.name}` : s.name}
                   </span>

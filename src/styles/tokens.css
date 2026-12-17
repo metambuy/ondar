@@ -64,6 +64,9 @@
      (`reportList`: row_height 16, pitch 24 uniform; M3b, and 2026-11-30 at 7 169 rows). The
      virtualised list (M5a) places its rows at it, so it is a token, not a flex gap. */
   --list-row-pitch: 24px;
+  /* The slot a row's flag takes where a list mixes countries (M5a part 2), so the names align
+     whatever the glyph's width. DECISION, not a measurement. */
+  --flag-slot: 20px;
   /* DECISION: separators are one CSS px (= 1 pt), the thinnest line the webview draws crisply
      at 1x; the system's own separators read the same. */
   --hairline: 1px;

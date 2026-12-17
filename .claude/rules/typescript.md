@@ -31,6 +31,9 @@ paths:
   `src/test-setup.ts` gives the list's viewport its measured size and sets the pitch on the root,
   scoped to `[data-measure="list_viewport"]`: a stub that changes what another test measures is
   an instrument fault.
+- **Flags** (M5a part 2): `flag.ts` is the only place a code becomes a glyph, `NO_COUNTRY_GLYPH`
+  for `""` included. Now Playing always shows it; rows only in a list that can mix countries (★),
+  in the fixed `--flag-slot`; never in a single country's list.
 - **The search's display rule** (M5a, review F1, `9e5e84f`): one `search_country` in flight, the
   latest wins; a result narrows the list only when it is for this source and this list
   (`hits.gen === shown.gen`), so a reload shows whole until its own reply lands, and the empty line
