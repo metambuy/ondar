@@ -32,15 +32,19 @@ paths:
   scoped to `[data-measure="list_viewport"]`: a stub that changes what another test measures is
   an instrument fault.
 - **Flags** (M5a part 2): `flag.ts` is the only place a code becomes a glyph, `NO_COUNTRY_GLYPH`
-  for `""` included. Now Playing always shows it; rows only in a list that can mix countries (★),
-  in the fixed `--flag-slot`; never in a single country's list.
-- **The search's display rule** (M5a, review F1, `9e5e84f`): one `search_country` in flight, the
-  latest wins; a result narrows the list only when it is for this source and this list
-  (`hits.gen === shown.gen`), so a reload shows whole until its own reply lands, and the empty line
-  names the shown result's query (`No stations match "${hits.query}"`), never the query being
-  typed; the review's `hits.query === q` would flash the whole list between every keystroke and its
-  reply. A failed search shows no rows and `Could not search: <error>`. The search and the dot
-  filter narrow one at a time, never together (`.claude/rules/ipc.md`).
+  for `""` included. Now Playing always shows it; rows only in a list that can mix countries (★,
+  a search across countries), in the fixed `--flag-slot`; never in a single country's list.
+- **The search's display rule** (M5a part 2): with a query the rows are `search`'s, as they come.
+  One in flight, the latest wins; a reply is applied only if it answers the query and scope wanted
+  now. The result held stays until a newer lands, and every line names **its** query and scope,
+  never the typed ones. Asked again when its data changed (another directory `gen`, never a 304; with
+  no directory, the country's list applied again). A failed search shows `Could not search: <error>`,
+  no rows and no count line. The list returns to its top when the result's identity (query, scope,
+  basis, gen) or the dot filter changes (F6); the focused row is held by uuid (F5).
+- **Whether the search can cross countries follows `has_directory`, never `ready`** (A4,
+  `directory.ts`): a refresh, or a failed one, keeps it. With no directory the `<Country> only`
+  toggle is on and disabled, and the line under the field says why. `Panel` takes a call's
+  `DirectoryState` only if no `directory:state` came since it asked.
 - `measure.ts` and the `?measure=` drivers are debug-only and must stay inert otherwise; the
   release binary's `strings` carries no `measure[`.
 - `vite.config.ts` builds the one entry, `panel.html`; its explicit input map is what ships it.

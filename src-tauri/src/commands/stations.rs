@@ -7,7 +7,7 @@
 use tauri::State;
 
 use ondar_stations::{
-    DirectoryState, ListedCountries, ListedStations, SearchHits, SearchResult, SearchScope, Station,
+    DirectoryState, ListedCountries, ListedStations, SearchResult, SearchScope, Station,
 };
 
 use crate::AppState;
@@ -25,30 +25,6 @@ pub async fn list_stations(
     country_code: String,
 ) -> Result<ListedStations, OndarError> {
     Ok(state.stations.list_stations(&country_code).await?)
-}
-
-/// Server-side search (offline: a local search over the cached lists), ranked, uncapped.
-#[tauri::command]
-pub async fn search_stations(
-    state: State<'_, AppState>,
-    query: String,
-) -> Result<Vec<Station>, OndarError> {
-    if query.trim().is_empty() {
-        return Err(OndarError::InvalidArgument("query is empty".into()));
-    }
-    Ok(state.stations.search_stations(&query).await?)
-}
-
-/// The search within one country (M5a): the uuids of the stored list's rows whose folded name
-/// holds the folded query, in rank order, every match, and their count; never a fetch. A blank
-/// query or a bad code is `invalid_argument`.
-#[tauri::command]
-pub async fn search_country(
-    state: State<'_, AppState>,
-    country_code: String,
-    query: String,
-) -> Result<SearchHits, OndarError> {
-    Ok(state.stations.search_country(&country_code, &query).await?)
 }
 
 /// The search (M5a part 2): the best `limit` rows (1 to 200) whose folded name holds the folded

@@ -4,7 +4,7 @@
 // test's comment states what it pins and what it would have to see to fail.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ListedStations, MapHit, Station, StationsUpdated } from "../api";
+import type { ListedStations, MapHit, SearchResult, SearchScope, Station, StationsUpdated } from "../api";
 import { NO_COUNTRY_GLYPH } from "./flag";
 import StationList from "./StationList";
 import type { ListSource } from "./source";
@@ -44,7 +44,8 @@ const mock = vi.hoisted(() => {
     listStations: (countryCode: string) => defer(`cc:${countryCode}`),
     listFavourites: () => defer("favourites"),
     listRecents: () => defer("recents"),
-    searchCountry: (countryCode: string, query: string) => defer(`search:${countryCode}:${query}`),
+    search: (query: string, scope: SearchScope, limit: number) =>
+      defer(`search:${scope.kind === "all" ? "all" : `${scope.country_code} only`}:${query}:${limit}`),
     onStationsUpdated: (cb: (u: unknown) => void) => {
       stationsListeners.push(cb);
       return Promise.resolve(() => {});
@@ -61,7 +62,7 @@ vi.mock("../api", () => ({
     listStations: mock.listStations,
     listFavourites: mock.listFavourites,
     listRecents: mock.listRecents,
-    searchCountry: mock.searchCountry,
+    search: mock.search,
   },
   audio: { play: mock.play, resume: mock.resume },
   onStationsUpdated: mock.onStationsUpdated,
@@ -123,6 +124,7 @@ const list = (
   playingUuid: string | null = null,
   filter: MapHit | null = null,
   query = "",
+  directory: { gen: number | null; only?: boolean } | null = null,
 ) => (
   <StationList
     source={source}
@@ -135,6 +137,9 @@ const list = (
       cleared += 1;
     }}
     query={query}
+    across={directory !== null && directory.only !== true}
+    hasDirectory={directory !== null}
+    directoryGen={directory?.gen ?? null}
     onListFailed={(f) => {
       listFailed = f;
     }}
@@ -521,137 +526,240 @@ describe("StationList", () => {
     expect(screen.getByText("No stations for PT after filtering.")).toBeTruthy();
   });
 
-  // ---- M5a commit 7: the search ----
-
-  const line = () => document.querySelector("[data-measure='stations_provenance']")!.textContent;
-  const hits = (uuids: string[]) => ({ uuids, total: uuids.length });
-
-  // S1. The count line counts the kept rows and names the country (the dropdown no longer
-  //     counts): loading, the list, a search with matches, a search with none (the body names the
-  //     query and the country), and a failed refresh. Fails on the old line (`3 stations ·
-  //     cached …`, no country), if a search does not say how many of how many, or if the empty
-  //     text is the dot filter's.
-  it("S1. the count line: loading, the list, matches, none, a failed refresh", async () => {
-    const view = render(list(country("FR")));
-    expect(line()).toBe("loading…");
-    await resolve(requests()[0], listed("FR", ["FIP", "France Inter", "Radio Nova"]));
-    expect(line()).toBe("3 stations in France · cached 60 min ago");
-    view.rerender(list(country("FR"), 0, 0, null, null, "fi"));
-    expect(whats()).toEqual(["cc:FR", "search:FR:fi"]);
-    await resolve(requests()[1], hits(["FR-FIP"]));
-    expect(line()).toBe("1 of 3 stations in France");
-    expect(rowNames()).toEqual(["FIP"]);
-    view.rerender(list(country("FR"), 0, 0, null, null, "xyz"));
-    await resolve(requests()[2], hits([]));
-    expect(line()).toBe("0 of 3 stations in France");
-    expect(rowNames()).toEqual([]);
-    expect(screen.getByText('No stations match "xyz" in France.')).toBeTruthy();
-    view.rerender(list(country("FR")));
-    await emit({ country_code: "FR", outcome: "failed" });
-    expect(line()).toBe("3 stations in France · cached 60 min ago · could not refresh");
-  });
-
-  // S2. A count groups its thousands with a no-break space ("7 169", never broken between its
-  //     digits). Fails on a bare `1234` or a breaking space.
-  it("S2. the count groups thousands with a no-break space", async () => {
+  // V5. The focused row is its station's, not its place's (review F5): a list that lands again with
+  //     forty rows more above it moves the station out of the window, and its row stays mounted
+  //     with the focus. Fails if the focus is held by index: row 3 is kept, which is now another
+  //     station, and S3's row goes with the focus.
+  it("V5. a focused row keeps focus when a reload moves it out of the window", async () => {
     render(list(country("US")));
-    await resolve(requests()[0], listed("US", Array.from({ length: 1234 }, (_, i) => `S${i}`)));
-    expect(line()).toBe("1\u00a0234 stations in United States · cached 60 min ago");
+    const names = Array.from({ length: 10 }, (_, i) => `S${i}`);
+    await resolve(requests()[0], listed("US", names));
+    act(() => screen.getByRole("button", { name: "Play S3" }).focus());
+    await emit({ country_code: "US", outcome: "landed" });
+    const above = Array.from({ length: 40 }, (_, i) => `N${i}`);
+    await resolve(requests()[1], listed("US", [...above, ...names]));
+    expect(focusedName()).toBe("Play S3");
+    expect(document.activeElement!.closest("li")!.getAttribute("data-index")).toBe("43");
+    act(() => key("ArrowDown"));
+    expect(focusedName()).toBe("Play S4");
   });
 
-  // S3. The search narrows to the hits in the list's order, not the reply's; a blank query
-  //     narrows nothing and asks nothing. Fails if the reply's order is used, or if a blank
-  //     query is sent (Rust refuses it).
-  it("S3. the search narrows in list order; a blank query asks nothing", async () => {
-    const view = render(list(country("PT"), 0, 0, null, null, "   "));
-    await resolve(requests()[0], listed("PT", ["A", "B", "C", "D"]));
+  // ---- the search (M5a part 2) ----
+
+  const line = () => document.querySelector("[data-measure='stations_provenance']")?.textContent ?? null;
+  const flags = () => Array.from(document.querySelectorAll("[data-measure='row_flag']")).map((e) => e.textContent);
+  const more = () => document.querySelector("[data-measure='more_matches']");
+  const found = (rows: Station[], over: Partial<SearchResult> = {}): SearchResult => ({
+    gen: 1,
+    basis: "directory",
+    total: rows.length,
+    rows,
+    ...over,
+  });
+  const jazz = [station("Jazz FM", "GB"), station("FIP Jazz", "FR"), station("Nowhere Jazz", "")];
+  // The list with a search: across countries over directory `gen`, unless told otherwise.
+  const searching = (
+    query: string,
+    directory: { gen: number | null; only?: boolean } | null = { gen: 1 },
+    cc = "PT",
+    show = 0,
+  ) => list(country(cc), show, 0, null, null, query, directory);
+
+  // S1. The rows are the result's, in its order, whatever the country's list holds, asked for with
+  //     the cap of 200; a blank query asks nothing. Their flags say the country, as they can be of
+  //     several. Fails if the page narrows its own list to the result (no row of it is in PT's), or
+  //     re-orders it.
+  it("S1. the rows are the search's own, in its order, with their flags", async () => {
+    const view = render(searching("   "));
+    await resolve(requests()[0], listed("PT", ["A", "B"]));
     expect(whats()).toEqual(["cc:PT"]);
-    expect(rowNames()).toEqual(["A", "B", "C", "D"]);
-    view.rerender(list(country("PT"), 0, 0, null, null, "x"));
-    await resolve(requests()[1], hits(["PT-D", "PT-B"]));
-    expect(rowNames()).toEqual(["B", "D"]);
+    expect(rowNames()).toEqual(["A", "B"]);
+    view.rerender(searching("jazz"));
+    expect(whats()).toEqual(["cc:PT", "search:all:jazz:200"]);
+    await resolve(requests()[1], found(jazz));
+    expect(rowNames()).toEqual(["Jazz FM", "FIP Jazz", "Nowhere Jazz"]);
+    expect(flags()).toEqual(["🇬🇧", "🇫🇷", NO_COUNTRY_GLYPH]);
+    expect(line()).toBe("3 matches");
+    view.rerender(searching(""));
+    expect(rowNames()).toEqual(["A", "B"]);
+    expect(flags()).toEqual([]);
   });
 
-  // S4. One search in flight, the latest wins: while "r" is out, "ra" and "rad" ask nothing;
-  //     "r"'s reply lands late and is dropped, and the latest query ("rad") is asked then and
-  //     applied. Fails if each keystroke sends (three requests at once), or if a late reply for
-  //     an older query narrows the list.
-  it("S4. a late reply for an older query is dropped; the latest is asked once it lands", async () => {
-    const view = render(list(country("PT")));
-    await resolve(requests()[0], listed("PT", ["Radar", "Rádio Comercial", "RFM"]));
-    view.rerender(list(country("PT"), 0, 0, null, null, "r"));
-    view.rerender(list(country("PT"), 0, 0, null, null, "ra"));
-    view.rerender(list(country("PT"), 0, 0, null, null, "rad"));
-    expect(whats()).toEqual(["cc:PT", "search:PT:r"]);
-    await resolve(requests()[1], hits(["PT-Radar", "PT-Rádio Comercial", "PT-RFM"]));
-    expect(whats()).toEqual(["cc:PT", "search:PT:r", "search:PT:rad"]);
-    expect(line()).not.toBe("3 of 3 stations in Portugal");
-    await resolve(requests()[2], hits(["PT-Radar", "PT-Rádio Comercial"]));
-    expect(rowNames()).toEqual(["Radar", "Rádio Comercial"]);
-    expect(line()).toBe("2 of 3 stations in Portugal");
+  // S2. Within the country (the toggle on): asked with its code, the lines say where, and the rows
+  //     carry no flag, as they are all of one country. Fails if the scope is not sent, or the line
+  //     reads as if every country had been searched.
+  it("S2. within the country: its scope, its name in the lines, no flags", async () => {
+    const view = render(searching("fi", { gen: 1, only: true }, "FR"));
+    await resolve(requests()[0], listed("FR", ["FIP"]));
+    expect(whats()).toContain("search:FR only:fi:200");
+    await resolve(requests()[1], found([station("FIP", "FR")]));
+    expect(line()).toBe("1 match in France");
+    expect(flags()).toEqual([]);
+    view.rerender(searching("xyz", { gen: 1, only: true }, "FR"));
+    await resolve(requests()[2], found([]));
+    expect(line()).toBe("0 matches in France");
+    expect(screen.getByText('No stations match "xyz" in France')).toBeTruthy();
   });
 
-  // S5. Offline with nothing cached the line is the error, and the list reports that there is
-  //     nothing to search (`Panel` disables the field); a list landing reports it searchable.
-  //     Fails if the field is never told, or told before the list's fate is known.
-  it("S5. no list to search reports the field disabled; a landed list enables it", async () => {
-    render(list(country("FR")));
+  // S3. A cut result says so twice, in the count line and in a last line that is no row: no button,
+  //     no index, one pitch past the last row. One that is whole says neither. Fails if the total is
+  //     the rows' count, or if the last line can be focused or played.
+  it("S3. a cut result: the count line and the last line say so", async () => {
+    const view = render(searching("radio"));
+    const rows = Array.from({ length: 200 }, (_, i) => station(`R${i}`, "PT"));
+    await resolve(requests()[1], found(rows, { total: 49827 }));
+    const text = "200 of 49 827 · type more to narrow";
+    expect(line()).toBe(text);
+    expect(more()!.textContent).toBe(text);
+    expect(more()!.querySelector("button")).toBeNull();
+    expect((more() as HTMLElement).style.getPropertyValue("--row-index")).toBe("200");
+    expect(more()!.parentElement!.style.getPropertyValue("--list-total")).toBe("201");
+    view.rerender(searching("jazz"));
+    await resolve(requests()[2], found(jazz));
+    expect(more()).toBeNull();
+  });
+
+  // S4. One search in flight, the latest wins: while "r" is out, "ra" and "rad" ask nothing; its
+  //     reply is dropped, and "rad" is asked then and shown. A reply for the other scope is dropped
+  //     the same way. Fails if each keystroke sends, or if a late reply shows.
+  it("S4. a late reply for an older query or scope is dropped; the latest is asked once it lands", async () => {
+    const view = render(searching("r"));
+    await resolve(requests()[0], listed("PT", ["Radar"]));
+    view.rerender(searching("ra"));
+    view.rerender(searching("rad"));
+    expect(whats()).toEqual(["cc:PT", "search:all:r:200"]);
+    await resolve(requests()[1], found(jazz));
+    expect(rowNames()).toEqual(["Radar"]);
+    expect(whats().slice(2)).toEqual(["search:all:rad:200"]);
+    view.rerender(searching("rad", { gen: 1, only: true }));
+    await resolve(requests()[2], found(jazz));
+    expect(rowNames()).toEqual(["Radar"]);
+    expect(whats().slice(3)).toEqual(["search:PT only:rad:200"]);
+    await resolve(requests()[3], found([station("Radar", "PT")]));
+    expect(line()).toBe("1 match in Portugal");
+  });
+
+  // S5. Offline with nothing cached the line is the error, and the list reports that the country has
+  //     no list (`Panel` disables the field when there is no directory either); a list landing
+  //     reports it. With a directory the search runs all the same. Fails if the field is never told,
+  //     or if the search waits for the country's list.
+  it("S5. no list for the country is reported, and does not stop a search of the directory", async () => {
+    const view = render(list(country("FR")));
     expect(listFailed).not.toBe(true);
     await reject(requests()[0], offline);
     expect(line()).toMatch(/radio-browser unreachable/);
     expect(listFailed).toBe(true);
+    view.rerender(searching("jazz", { gen: 1 }, "FR"));
+    await resolve(requests()[1], found(jazz));
+    expect(line()).toBe("3 matches");
+    view.rerender(list(country("FR")));
     await emit({ country_code: "FR", outcome: "landed" });
-    await resolve(requests()[1], listed("FR", ["FIP"]));
+    await resolve(requests()[2], listed("FR", ["FIP"]));
     expect(listFailed).toBe(false);
   });
 
-  // ---- 0.1.5 Part 0: the search shows the result it holds (review F1, F2, 2026-12-13) ----
-
-  // S6. While a query's reply is held, the last result for this list stays shown and the page
-  //     names that result's own query: "zz" matched nothing, "z" is typed and still out, so the
-  //     empty line says "zz", never "z" (a "z" that matched nothing was never answered). Fails
-  //     if the empty line reads the typed query (`q`) instead of the result's (`hits.query`).
-  it("S6. a held reply: the empty line names the query whose result is shown", async () => {
-    const view = render(list(country("PT")));
-    await resolve(requests()[0], listed("PT", ["Radar", "RFM"]));
-    view.rerender(list(country("PT"), 0, 0, null, null, "zz"));
-    await resolve(requests()[1], hits([]));
-    expect(screen.getByText('No stations match "zz" in Portugal.')).toBeTruthy();
-    view.rerender(list(country("PT"), 0, 0, null, null, "z"));
-    expect(whats()).toEqual(["cc:PT", "search:PT:zz", "search:PT:z"]);
-    expect(screen.getByText('No stations match "zz" in Portugal.')).toBeTruthy();
-    expect(screen.queryByText('No stations match "z" in Portugal.')).toBeNull();
+  // S6. The result held stays shown while the next is out, under its own query and scope: "zz"
+  //     matched nothing, "z" is typed and out, then the toggle pressed, and the line still says "zz",
+  //     everywhere. Fails if it names the typed query or the new scope, neither of which was answered.
+  it("S6. a held reply: the empty line names the query and scope whose result is shown", async () => {
+    const view = render(searching("zz"));
+    await resolve(requests()[1], found([]));
+    expect(screen.getByText('No stations match "zz"')).toBeTruthy();
+    view.rerender(searching("z"));
+    view.rerender(searching("z", { gen: 1, only: true }));
+    expect(screen.getByText('No stations match "zz"')).toBeTruthy();
+    expect(line()).toBe("0 matches");
   });
 
-  // S7. A `landed` reload while searching: the result was for the old list, so it narrows
-  //     nothing on the new one; the new list shows whole until its own search answers, then
-  //     narrows to that. Fails if a result for an older list (`hits.gen`) narrows the new list
-  //     (the old code showed ["A"], the old hits over the new rows, with "1 of 4").
-  it("S7. a landed reload while searching shows the new list whole until its reply lands", async () => {
-    render(list(country("PT"), 0, 0, null, null, "a"));
-    await resolve(requests()[0], listed("PT", ["A", "B", "C"]));
-    await resolve(requests()[1], hits(["PT-A"]));
-    expect(rowNames()).toEqual(["A"]);
+  // S7. A3: the search is asked again when the directory is another one (`gen`), and not after a
+  //     304, which keeps it; nor when the page learns the `gen` it already searched (mounted during a
+  //     refresh that ended in a 304). The old result stays until the new one lands. Fails if a 304
+  //     re-asks, or if a new directory does not.
+  it("S7. a new directory asks again, a 304 does not", async () => {
+    const view = render(searching("jazz", { gen: null }));
+    await resolve(requests()[1], found(jazz, { gen: 3 }));
+    const asked = () => whats().filter((w) => w.startsWith("search:")).length;
+    view.rerender(searching("jazz", { gen: 3 }));
+    view.rerender(searching("jazz", { gen: 3 }));
+    expect(asked()).toBe(1);
+    view.rerender(searching("jazz", { gen: 4 }));
+    expect(asked()).toBe(2);
+    expect(rowNames()).toEqual(["Jazz FM", "FIP Jazz", "Nowhere Jazz"]);
+    await resolve(requests()[2], found([jazz[1]], { gen: 4 }));
+    expect(rowNames()).toEqual(["FIP Jazz"]);
+  });
+
+  // S8. With no directory the country's list is searched: not before it is in, and again when it
+  //     lands again; another country's landing asks nothing. The first directory then searches all
+  //     countries. Fails if a landed list leaves the old rows, or if the search is asked of a country
+  //     with nothing stored yet ("No stations match" while it loads).
+  it("S8. with no directory: the country's list, and again when it lands", async () => {
+    const view = render(searching("a", null));
+    expect(whats()).toEqual(["cc:PT"]);
+    await resolve(requests()[0], listed("PT", ["A", "B"]));
+    expect(whats().slice(1)).toEqual(["search:PT only:a:200"]);
+    await resolve(requests()[1], found([station("A", "PT")], { basis: "country" }));
+    expect(line()).toBe("1 match in Portugal");
+    await emit({ country_code: "FR", outcome: "landed" });
+    expect(whats()).toHaveLength(2);
     await emit({ country_code: "PT", outcome: "landed" });
-    await resolve(requests()[2], listed("PT", ["A", "B", "C", "D"]));
-    expect(whats()).toEqual(["cc:PT", "search:PT:a", "cc:PT", "search:PT:a"]);
-    expect(rowNames()).toEqual(["A", "B", "C", "D"]);
-    expect(line()).toBe("4 stations in Portugal · cached 60 min ago");
-    await resolve(requests()[3], hits(["PT-A", "PT-D"]));
-    expect(rowNames()).toEqual(["A", "D"]);
-    expect(line()).toBe("2 of 4 stations in Portugal");
+    await resolve(requests()[2], listed("PT", ["A", "Antena"]));
+    expect(whats().slice(3)).toEqual(["search:PT only:a:200"]);
+    await resolve(requests()[3], found([station("A", "PT"), station("Antena", "PT")], { basis: "country", gen: 2 }));
+    expect(rowNames()).toEqual(["A", "Antena"]);
+    view.rerender(searching("a", { gen: 1 }));
+    expect(whats().slice(4)).toEqual(["search:all:a:200"]);
   });
 
-  // S8. A failed search is said, not shown as no match: no rows, and the line in the list reads
+  // S9. A failed search is said, not shown as no match: no rows, no count line, and in the list
   //     `Could not search: <the error>`. Fails if the rejection is rendered as an empty result
-  //     ("No stations match …"), or if the error's text is dropped.
-  it("S8. a failed search says so; never 'No stations match'", async () => {
-    const view = render(list(country("FR")));
-    await resolve(requests()[0], listed("FR", ["FIP", "France Inter", "Radio Nova"]));
-    view.rerender(list(country("FR"), 0, 0, null, null, "fi"));
+  //     ("No stations match …"), if a count line stays ("0 matches"), or if the error is dropped.
+  it("S9. a failed search says so, with no count line", async () => {
+    render(searching("fi"));
+    await resolve(requests()[0], listed("PT", ["A"]));
     await reject(requests()[1], { code: "cache", message: "database is locked" });
     expect(rowNames()).toEqual([]);
     expect(screen.getByText("Could not search: cache: database is locked")).toBeTruthy();
     expect(screen.queryByText(/No stations match/)).toBeNull();
+    expect(line()).toBeNull();
+  });
+
+  // S10. Review F6: the list goes back to its top when the rows are another result's (a new query,
+  //      scope or directory) or a dot's, and stays where it is when the same result is asked again
+  //      (a show). jsdom scrolls nothing, so the viewport's `scrollTo` is recorded. Fails if a
+  //      narrower result opens scrolled past its best match, or if a show throws the place away.
+  it("S10. another result or a dot's rows start at the top; the same result keeps its place", async () => {
+    const view = render(searching("radio"));
+    const tops: number[] = [];
+    const viewport = document.querySelector<HTMLElement>('[data-measure="list_viewport"]')!;
+    viewport.scrollTo = ((o: ScrollToOptions) => tops.push(o.top!)) as typeof viewport.scrollTo;
+    await resolve(requests()[0], listed("PT", ["A", "B"]));
+    await resolve(requests()[1], found(jazz));
+    expect(tops).toEqual([0]);
+    view.rerender(searching("radio", { gen: 1 }, "PT", 1));
+    await resolve(requests()[2], listed("PT", ["A", "B"]));
+    expect(tops).toEqual([0]);
+    view.rerender(searching("radi", { gen: 1 }, "PT", 1));
+    await resolve(requests()[3], found(jazz));
+    expect(tops).toEqual([0, 0]);
+    view.rerender(searching("radi", { gen: 2 }, "PT", 1));
+    await resolve(requests()[4], found(jazz, { gen: 2 }));
+    expect(tops).toEqual([0, 0, 0]);
+    view.rerender(list(country("PT"), 1));
+    expect(tops).toHaveLength(4);
+    view.rerender(list(country("PT"), 1, 0, null, { uuids: ["PT-B"], n: 1, place: "" }));
+    expect(tops).toHaveLength(5);
+  });
+
+  // S11. The count line without a search: the country's kept rows, thousands grouped with a
+  //      no-break space ("1 234", never broken between its digits), and a failed refresh. Fails on
+  //      a bare `1234` or a breaking space, or if the failure is not said.
+  it("S11. the list's own count line", async () => {
+    render(list(country("US")));
+    expect(line()).toBe("loading…");
+    await resolve(requests()[0], listed("US", Array.from({ length: 1234 }, (_, i) => `S${i}`)));
+    expect(line()).toBe("1 234 stations in United States · cached 60 min ago");
+    await emit({ country_code: "US", outcome: "failed" });
+    expect(line()).toBe("1 234 stations in United States · cached 60 min ago · could not refresh");
   });
 });

@@ -95,6 +95,9 @@ describe("StationList under ?measure=perf", () => {
         onClearFilter={() => {}}
         countryName="United States"
         query=""
+        across={false}
+        hasDirectory={false}
+        directoryGen={null}
         onListFailed={() => {}}
       />,
     );
@@ -115,6 +118,9 @@ describe("StationList under ?measure=perf", () => {
         onClearFilter={() => {}}
         countryName="United States"
         query=""
+        across={false}
+        hasDirectory={false}
+        directoryGen={null}
         onListFailed={() => {}}
       />,
     );

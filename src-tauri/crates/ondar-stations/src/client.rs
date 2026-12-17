@@ -17,7 +17,6 @@ use std::sync::Arc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-use crate::filter;
 use crate::model::{Country, Station};
 use crate::normalise::{self, ParseError};
 use crate::sync::lock;
@@ -53,9 +52,7 @@ pub const TRUNCATION_FACTOR: f64 = 0.5;
     reason = "const-evaluated from two constants"
 )]
 pub const RULE3_MIN_EXPECTED: u32 = (SERVER_DEFAULT_LIMIT as f64 / TRUNCATION_FACTOR) as u32;
-/// Search page size (server-side search is for `search_stations` only, G1).
-pub const SEARCH_LIMIT: u32 = 50;
-/// Per-request totals sized from the byte count (F4): countries and search are ≤ 240 KB;
+/// Per-request totals sized from the byte count (F4): the countries are ≤ 240 KB;
 /// a station list is up to 9.5 MB (US), which a 0.5 Mbit/s line delivers in 152 s.
 pub const TOTAL_SMALL: Duration = Duration::from_secs(30);
 /// The total for one station-list request (the 9.5 MB case above).
@@ -414,7 +411,7 @@ pub fn stats_path() -> String {
 /// The whole directory (P3): `limit` and nothing else. No `hidebroken`, `order`, `reverse` or
 /// `offset`: this is the complete-list request as radio-browser's docs describe it, the one
 /// their prepared file and `ETag` are promised for. The broken rows it carries (53 of 68 678 on
-/// 2026-12-14) are [`filter::rank`]'s to drop.
+/// 2026-12-14) are [`crate::filter::rank`]'s to drop.
 pub fn directory_path(limit: u32) -> String {
     format!("/json/stations?limit={limit}")
 }
@@ -452,15 +449,6 @@ pub struct DirectoryRows {
 /// The click counter: one GET per play (M3b commit 5).
 pub fn click_path(uuid: &str) -> String {
     format!("/json/url/{}", qenc(uuid))
-}
-
-/// The search across countries' path (`search_stations`): by name, working stations only, the
-/// most voted first, `SEARCH_LIMIT` at most.
-pub fn search_path(query: &str) -> String {
-    format!(
-        "/json/stations/search?name={}&hidebroken=true&order=votes&reverse=true&limit={SEARCH_LIMIT}",
-        qenc(query.trim())
-    )
 }
 
 /// What a click answered, for the log.
@@ -624,14 +612,6 @@ impl Client {
         }))
     }
 
-    /// Server-side search, then the same drop/dedupe/sort rules as a list, without the cap (S1).
-    pub async fn search(&self, query: &str) -> Result<Vec<Station>, ClientError> {
-        let body = self
-            .fetch_with_retries(&search_path(query), TOTAL_SMALL, self.budget)
-            .await?;
-        Ok(filter::rank(normalise::stations(&body)?))
-    }
-
     /// The host to use; resolved on first use and again when `refresh` is set (before attempt
     /// 2). The guard never lives across the await, so the future stays `Send`.
     async fn host(&self, refresh: bool) -> String {
@@ -752,7 +732,7 @@ impl Client {
 }
 
 /// reqwest with the measured bounds: connect 10 s, 15 s without a byte, `total` per request
-/// (`RequestBuilder::timeout`, not on the client — a list needs 180 s, a search 30 s, the
+/// (`RequestBuilder::timeout`, not on the client — a list needs 180 s, the countries 30 s, the
 /// directory 600 s), no gzip (Martín, 2026-12-14: ONDAR.md, "M5a part 2").
 pub struct ReqwestTransport {
     client: reqwest::Client,
@@ -1402,28 +1382,13 @@ mod tests {
         );
     }
 
+    /// A path's parts keep only RFC 3986's unreserved characters; the rest go as UTF-8 bytes, so
+    /// nothing in a uuid or a code can add a segment or a parameter. Fails if a byte is left as is.
     #[test]
-    fn search_query_is_percent_encoded_and_results_are_ranked() {
-        // S1: `Rádio &` must not split the parameter; results pass through rank without the cap.
-        let mut body = String::from_utf8(rows(3)).unwrap();
-        // add a broken row and a duplicate of "Station 0" with fewer votes
-        body.truncate(body.len() - 1);
-        body.push_str(r#",{"stationuuid":"b","name":"Broken","url_resolved":"http://b/","countrycode":"PT","codec":"MP3","bitrate":128,"hls":0,"lastcheckok":0,"votes":99,"clickcount":0,"clicktrend":0},{"stationuuid":"d","name":" station 0 ","url_resolved":"http://s0/","countrycode":"PT","codec":"MP3","bitrate":128,"hls":0,"lastcheckok":1,"votes":1,"clickcount":0,"clicktrend":0}]"#);
-        let transport = FakeTransport::new(vec![ok(body.as_bytes())]);
-        let c = client(transport.clone(), FakeHosts::new(&["h"]), FakeTiming::new());
-        let out = block_on(c.search("Rádio &")).unwrap();
-        let url = transport.urls.lock().unwrap()[0].clone();
-        assert!(url.contains("name=R%C3%A1dio%20%26&"), "{url}");
+    fn path_parts_are_percent_encoded() {
         assert_eq!(
-            out.len(),
-            3,
-            "broken row dropped, duplicate merged: {:?}",
-            out.iter().map(|s| &s.uuid).collect::<Vec<_>>()
-        );
-        assert!(out.windows(2).all(|w| w[0].votes >= w[1].votes));
-        assert_eq!(
-            out[0].uuid, "u0",
-            "the higher-votes row of the duplicate pair survives"
+            qenc("Rádio & a/b?c-d_e.f~1"),
+            "R%C3%A1dio%20%26%20a%2Fb%3Fc-d_e.f~1"
         );
     }
 

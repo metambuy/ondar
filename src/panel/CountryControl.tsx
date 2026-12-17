@@ -14,7 +14,10 @@
 //
 // The search (M5a commit 7, Martín 2026-11-27: the mock's option B): a magnifier after the ★
 // toggle; open, the row is the field and a close button. The open state and the query are
-// `Panel`'s (Esc and a dot hit close it; the list narrows by it); this renders them and reports.
+// `Panel`'s (Esc and a dot hit close it; the list shows its result); this renders them and reports.
+// M5a part 2: the search runs across countries, and the toggle `<Country> only` after the field
+// limits it to the selected one. With no directory there is only the country to search: the toggle
+// is on and disabled, and a line of its own under the row says why (`directory.ts`).
 // The options carry the country's name alone: the station count is the list's line, which counts
 // the kept rows (radio-browser's `stationcount` counted broken rows too).
 //
@@ -24,7 +27,8 @@
 // why Monaco is at the bottom, where a bare line would not.
 import { useEffect, useState } from "react";
 import { onCountriesUpdated, stations } from "../api";
-import type { Country, CountryGroup, ListedCountries } from "../api";
+import type { Country, CountryGroup, DirectoryState, ListedCountries } from "../api";
+import { directoryLine, hasDirectory } from "./directory";
 import styles from "./panel.module.css";
 import { describeError, provenance } from "./provenance";
 
@@ -46,6 +50,11 @@ type Props = {
   query: string;
   /** Nothing to search (no list for the country, offline): the field opens disabled. */
   searchDisabled: boolean;
+  /** Where the directory stands, or `null` before Rust has said. `Panel`'s. */
+  directory: DirectoryState | null;
+  /** Whether the search is limited to the selected country. `Panel`'s. */
+  countryOnly: boolean;
+  onToggleCountryOnly: () => void;
   /** The magnifier was pressed. */
   onOpenSearch: () => void;
   /** A keystroke in the field: its whole text. */
@@ -80,6 +89,9 @@ export default function CountryControl({
   searchOpen,
   query,
   searchDisabled,
+  directory,
+  countryOnly,
+  onToggleCountryOnly,
   onOpenSearch,
   onQuery,
   onCloseSearch,
@@ -130,6 +142,9 @@ export default function CountryControl({
   // provenance or `loading…`.
   const failed = countries === null && error !== null;
   if (searchOpen) {
+    const across = hasDirectory(directory);
+    const line = directoryLine(directory, name);
+    const only = `${name} only`;
     return (
       <div className={styles.stack}>
         <div className={styles.row} data-measure="country_row">
@@ -137,17 +152,33 @@ export default function CountryControl({
             type="search"
             className={styles.grow}
             data-measure="search_field"
-            aria-label={`Search in ${name}`}
+            aria-label={across && !countryOnly ? "Search all countries" : `Search in ${name}`}
             autoFocus
             value={query}
             disabled={searchDisabled}
             placeholder={searchDisabled ? "Nothing to search yet" : undefined}
             onChange={(e) => onQuery(e.target.value)}
           />
+          <button
+            type="button"
+            className={styles.toggle}
+            data-measure="country_only"
+            aria-pressed={!across || countryOnly}
+            disabled={!across}
+            title={only}
+            onClick={onToggleCountryOnly}
+          >
+            <span className={styles.nowrapClamp}>{only}</span>
+          </button>
           <button type="button" aria-label="Close search" title="Close search" onClick={onCloseSearch}>
             ✕
           </button>
         </div>
+        {line !== null && (
+          <p className={`${styles.muted} ${styles.nowrapClamp}`} data-measure="directory_line">
+            {line}
+          </p>
+        )}
       </div>
     );
   }

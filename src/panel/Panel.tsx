@@ -4,11 +4,12 @@
 // of it: the height comes from Rust (decision D1 — "expanded" is a function of the display), and
 // a click on the control is a report, answered by the next `panel:layout`.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { audio, onPanelLayout, onStation, panel, stations } from "../api";
-import type { Country, MapHit, PanelLayout, PanelView, Station } from "../api";
+import { audio, onDirectoryState, onPanelLayout, onStation, panel, stations } from "../api";
+import type { Country, DirectoryState, MapHit, PanelLayout, PanelView, Station } from "../api";
 import { markKey, measureMode, measureParam, report, reportBlocks } from "../measure";
 import About from "./About";
 import CountryControl from "./CountryControl";
+import { hasDirectory } from "./directory";
 import MapPane from "./MapPane";
 import NowPlaying from "./NowPlaying";
 import styles from "./panel.module.css";
@@ -22,7 +23,7 @@ import UpdateLine from "./UpdateLine";
 // B3's cycle (`?measure=perf&m=search&q=r`, M5a commit 7): the search opened with the query every
 // 3 s from +10 s, five times, and closed after 2 s, so `StationList` reports each search's marks.
 // M5a part 2 (B7): `reps=`, `period=` and `up=` (ms) override the cycle, so samples can be dense
-// across a directory refresh.
+// across a directory refresh; `scope=country` limits the search to the country (the toggle on).
 function cycle(): { reps: number; firstMs: number; periodMs: number; upMs: number } {
   const num = (k: string, d: number) => {
     const v = Number(measureParam(k));
@@ -78,13 +79,48 @@ export default function Panel() {
     setDotFilterState(f);
   }, []);
   // The search (M5a commit 7): open, and its query; mirrored in a ref for the key listener. One
-  // narrowing at a time, both ways: opening it clears the dot filter, a dot hit closes it. It
-  // searches the selected country, so opening it turns ★ off. `listFailed`: the list has nothing
-  // to search (offline, nothing cached), so the field opens disabled.
+  // narrowing at a time, both ways: opening it clears the dot filter, a dot hit closes it. Opening
+  // it turns ★ off. `listFailed`: the country has no list (offline, nothing cached); with no
+  // directory either there is nothing to search, and the field opens disabled.
   const [searchOpen, setSearchOpenState] = useState(false);
   const searchOpenRef = useRef(false);
   const [query, setQuery] = useState("");
   const [listFailed, setListFailed] = useState(false);
+  // M5a part 2: the directory as Rust last reported it, the `gen` of the last one ready (a fetch
+  // running or failed names none), and whether the search is limited to the selected country. The
+  // state comes by an event and by two calls (the mount read, and `directoryEnsure` when the field
+  // opens), with no order between the channels: a call's answer is taken only if no event came
+  // since it was made, as an event is the end of a fetch and the answer may be from before it.
+  const [directory, setDirectory] = useState<DirectoryState | null>(null);
+  const [directoryGen, setDirectoryGen] = useState<number | null>(null);
+  const [countryOnly, setCountryOnly] = useState(measureParam("scope") === "country");
+  const directoryEvents = useRef(0);
+  const takeDirectory = useCallback((s: DirectoryState) => {
+    setDirectory(s);
+    if (s.state === "ready") setDirectoryGen(s.gen);
+  }, []);
+  const askDirectory = useCallback(
+    (ask: () => Promise<DirectoryState>) => {
+      const at = directoryEvents.current;
+      ask().then(
+        (s) => {
+          if (directoryEvents.current === at) takeDirectory(s);
+        },
+        () => {},
+      );
+    },
+    [takeDirectory],
+  );
+  useEffect(() => {
+    const unlisten = onDirectoryState((s) => {
+      directoryEvents.current += 1;
+      takeDirectory(s);
+    });
+    askDirectory(stations.directoryState);
+    return () => {
+      unlisten.then((un) => un());
+    };
+  }, [askDirectory, takeDirectory]);
   const openSearch = useCallback(
     (seed: string) => {
       searchOpenRef.current = true;
@@ -92,8 +128,10 @@ export default function Panel() {
       setQuery(seed);
       setDotFilter(null);
       setMine(false);
+      // Rust decides whether this fetches: only with no directory, or one a week old.
+      askDirectory(stations.directoryEnsure);
     },
-    [setDotFilter],
+    [setDotFilter, askDirectory],
   );
   const closeSearch = useCallback(() => {
     searchOpenRef.current = false;
@@ -270,6 +308,14 @@ export default function Panel() {
     return () => timers.forEach(clearTimeout);
   }, [openSearch, closeSearch]);
 
+  // B5's result arm (`?measure=perf&m=scroll&q=r`): the search open before the scroll starts.
+  useEffect(() => {
+    const q = measureParam("q");
+    if (measureMode() !== "perf" || measureParam("m") !== "scroll" || q === null) return;
+    const timer = setTimeout(() => openSearch(q), 5_000);
+    return () => clearTimeout(timer);
+  }, [openSearch]);
+
   useEffect(() => {
     // Escape → Rust, which hides the popover (`reason=esc`). `preventDefault()` because the key
     // is handled: left to its default it continues as `cancelOperation:` up the responder
@@ -331,7 +377,10 @@ export default function Panel() {
           onCountries={onCountries}
           searchOpen={searchOpen}
           query={query}
-          searchDisabled={listFailed}
+          searchDisabled={listFailed && !hasDirectory(directory)}
+          directory={directory}
+          countryOnly={countryOnly}
+          onToggleCountryOnly={() => setCountryOnly(!countryOnly)}
           onOpenSearch={() => openSearch("")}
           onQuery={setQuery}
           onCloseSearch={closeSearch}
@@ -342,6 +391,9 @@ export default function Panel() {
             source={source}
             countryName={names.get(country) ?? country}
             query={searchOpen ? query : ""}
+            across={hasDirectory(directory) && !countryOnly}
+            hasDirectory={hasDirectory(directory)}
+            directoryGen={directoryGen}
             onListFailed={setListFailed}
             showGeneration={showGeneration}
             storeGeneration={storeGeneration}

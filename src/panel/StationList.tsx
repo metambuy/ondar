@@ -32,21 +32,28 @@
 // reload: a `landed` re-request is filtered again by uuid, and a station gone from the new list
 // drops out. Rust ranked the rows; the page only hides the ones not under the dot.
 //
-// **The search** (M5a commit 7): `Panel`'s query narrows the country's list to the uuids Rust's
-// `search_country` answers (the folded name, every match), shown in the list's order. One search
-// in flight; a reply is applied only if it is for the query, the country and the list wanted now
-// (the wrong-source guard keyed on all three), and a stale one sends the latest query instead: the
-// latest wins, no timer. A blank query asks nothing. A list that lands again (a show, a refresh)
-// is searched again, since its rows changed. One narrowing at a time: `Panel` never sets the dot
-// filter and the query together. **The result shown is the one held** (0.1.5, review F1/F2,
-// 2026-12-13): while a newer query is out, the last result for this list stays shown, and the
-// page names that result's query, not the one typed; a result for an older list (`gen`) narrows
-// nothing, so a reload shows whole until its own reply lands; a failed search says
-// `Could not search: <error>`, never "No stations match".
+// **The search** (M5a part 2): with a query the rows are Rust's answer (`search`), the best
+// `SEARCH_ROWS` in rank order with every match counted, shown as they come: the page ranks and
+// filters nothing. Across countries when `Panel` says so (`across`: a directory exists and the
+// toggle is off), else within the selected country, which Rust answers from the directory or,
+// with none, from the country's stored list (`basis`).
+// - One search in flight; a reply is applied only if it answers the request wanted now (query and
+//   scope), and a stale one sends that request instead: the latest wins, no timer. A blank query
+//   asks nothing, and with no directory nothing is asked before the country's list is in.
+// - **The result shown is the one held** (0.1.5, review F1/F2, 2026-12-13): while a newer request is
+//   out the last result stays, and the lines name that result's query and scope, not the typed one.
+// - It is asked again when its data changed: a directory with another `gen` (a 304 keeps it, A3), or,
+//   with no directory, the country's list applied again.
+// - A failed search says `Could not search: <error>`, with no count line, never "No stations match".
+// One narrowing at a time: `Panel` never sets the dot filter and the query together.
 //
 // **The count line** counts the kept rows and names the country: `2 808 stations in France ·
-// cached 2 h ago`; searching, `4 of 2 808 stations in France`; `· could not refresh` after a
-// failed refresh. A placeholder-cut station (no dot) is a row like any other and is counted.
+// cached 2 h ago`; `· could not refresh` after a failed refresh; searching, `12 matches` (`in
+// France` within it), or `200 of 49 827 · type more to narrow`, said again by a last line that is
+// not a row. A placeholder-cut station (no dot) is a row like any other and is counted.
+//
+// **Scroll** (review F6): back to the top when the rows shown are another result's (query, scope,
+// basis, gen) or the dot filter's, so the best match is never above the window.
 //
 // **The list is virtualised** (M5a commit 3, for the lifted cap: 7 169 US rows mounted in 373 ms
 // plain, Step 0). `@tanstack/react-virtual` is headless: it answers which rows are in the window
@@ -61,12 +68,13 @@
 // total (`aria-setsize`, `aria-posinset`), since only the window exists. The keyboard reaches
 // every row: ArrowUp/ArrowDown move focus to the neighbour, Home/End to the first and last, each
 // scrolled into the window first; and a focused row stays mounted when a scroll takes it out of
-// the window (`rangeExtractor` adds it), or focus would fall to the body.
+// the window (`rangeExtractor` adds it), or focus would fall to the body. The focused row is held by
+// its station's uuid, not its index (review F5): a list that lands again may have moved it.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import type { Range } from "@tanstack/react-virtual";
 import { audio, onRecentsUpdated, onState, onStationsUpdated, stations } from "../api";
-import type { MapHit, PlaybackState, Station } from "../api";
+import type { MapHit, PlaybackState, SearchResult, SearchScope, Station } from "../api";
 import {
   measureMode,
   measureParam,
@@ -100,9 +108,18 @@ type Shown = {
   gen: number;
 };
 
-/** A search's answer, for the country, query and list it was asked for; `error` when the search
- * failed (no rows, and the list says so instead of "No stations match"). */
-type Hits = { key: string; query: string; gen: number; uuids: Set<string>; error: string | null };
+/** A search as it is asked: the query, where, and which data it would search (`data`: the
+ * directory's `gen` or the list applied), so a change of any asks again. */
+type Wanted = { query: string; scope: SearchScope; data: string };
+
+/** The search shown: what was asked, and Rust's answer or the error it failed with. */
+type Held = { query: string; scope: SearchScope } & ({ result: SearchResult } | { error: string });
+
+/** The most rows a search is asked for (Rust's own cap, `MAX_SEARCH_ROWS`). */
+const SEARCH_ROWS = 200;
+
+const sameScope = (a: SearchScope, b: SearchScope): boolean =>
+  a.kind === "all" ? b.kind === "all" : b.kind === "country" && a.country_code === b.country_code;
 
 /** `7169` → `7 169`, the thousands grouped with a no-break space so a count never wraps. */
 export function grouped(n: number): string {
@@ -113,8 +130,13 @@ type Props = {
   source: ListSource;
   /** The selected country's name for the count line (the code until the countries list answers). */
   countryName: string;
-  /** `Panel`'s search query; blank (or the search closed) narrows nothing. */
+  /** `Panel`'s search query; blank (or the search closed) asks nothing. */
   query: string;
+  /** Whether the search runs across countries; else within the selected one. */
+  across: boolean;
+  /** Whether there is a directory to search, and the `gen` of the last one Rust reported. */
+  hasDirectory: boolean;
+  directoryGen: number | null;
   /** Whether there is no list to search (an error and no rows): `Panel` disables the field. */
   onListFailed: (failed: boolean) => void;
   /** Bumped by `Panel` on every effective show; a change re-requests the list. */
@@ -193,6 +215,9 @@ function StationList({
   source,
   countryName,
   query,
+  across,
+  hasDirectory,
+  directoryGen,
   onListFailed,
   showGeneration,
   storeGeneration,
@@ -208,18 +233,18 @@ function StationList({
   const sourceRef = useRef(source);
   const listRef = useRef<HTMLDivElement>(null);
   const autoPlayed = useRef(false);
-  // The row holding focus (its index in `items`), kept in the rendered range whatever the scroll;
-  // and the row a key asked focus to move to, focused once its render is committed.
-  const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
-  const pendingFocus = useRef<number | null>(null);
+  // The station whose row holds focus, kept in the rendered range whatever the scroll; and the one
+  // a key asked focus to move to, focused once its render is committed.
+  const [focused, setFocused] = useState<string | null>(null);
+  const pendingFocus = useRef<string | null>(null);
   const [pitch] = useState(rowPitch);
   // The harness's mount marks (`?measure=perf&m=mount`): request → reply → commit → paint.
   const marks = useRef<Partial<MountMarks>>({});
   // The lists applied so far (`Shown.gen`), the search's answer, the search wanted now and
   // whether one is in flight; and the harness's search marks (`?measure=perf&m=search`).
   const listGen = useRef(0);
-  const [hits, setHits] = useState<Hits | null>(null);
-  const wanted = useRef<{ key: string; cc: string; query: string; gen: number } | null>(null);
+  const [hits, setHits] = useState<Held | null>(null);
+  const wanted = useRef<Wanted | null>(null);
   const inFlight = useRef(false);
   const searchMarks = useRef<Partial<SearchMarks>>({});
 
@@ -333,60 +358,75 @@ function StationList({
     onListFailed(nothingToSearch);
   }, [nothingToSearch, onListFailed]);
 
-  // The search: ask for the query wanted now, unless one is in flight; on a reply, apply it if it
-  // is still the one wanted, else ask for the one that is (the latest wins).
+  // The search: ask for the one wanted now, unless one is in flight; on a reply, apply it if it
+  // answers the one wanted by then, else ask for that (the latest wins).
   const sendSearch = () => {
     const w = wanted.current;
     if (w === null || inFlight.current) return;
     inFlight.current = true;
     if (measureMode() === "perf") searchMarks.current = { t_key: keyMark(), t_request: performance.now() };
-    const current = (now: typeof w | null) =>
-      now !== null && now.key === w.key && now.query === w.query && now.gen === w.gen;
-    stations.searchCountry(w.cc, w.query).then(
-      (h) => {
-        inFlight.current = false;
-        if (!current(wanted.current)) return sendSearch();
-        if (measureMode() === "perf") searchMarks.current.t_reply = performance.now();
-        setHits({ key: w.key, query: w.query, gen: w.gen, uuids: new Set(h.uuids), error: null });
-      },
-      (e) => {
-        inFlight.current = false;
-        if (!current(wanted.current)) return sendSearch();
-        setHits({ key: w.key, query: w.query, gen: w.gen, uuids: new Set(), error: describeError(e) });
-      },
+    const landed = (held: Held) => {
+      inFlight.current = false;
+      const now = wanted.current;
+      if (now === null || now.query !== w.query || !sameScope(now.scope, w.scope)) return sendSearch();
+      if (measureMode() === "perf") searchMarks.current.t_reply = performance.now();
+      setHits(held);
+      // The data changed while this was out: shown, and asked again.
+      if (now.data !== w.data) sendSearch();
+    };
+    stations.search(w.query, w.scope, SEARCH_ROWS).then(
+      (result) => landed({ query: w.query, scope: w.scope, result }),
+      (e) => landed({ query: w.query, scope: w.scope, error: describeError(e) }),
     );
   };
   const q = source.kind === "country" ? query.trim() : "";
+  const cc = source.kind === "country" ? source.cc : "";
+  // Which data a search would read: the directory by its `gen`, or the list applied last; `null`
+  // while there is neither.
+  const data = hasDirectory ? `directory:${directoryGen ?? ""}` : shown === null ? null : `list:${shown.gen}`;
   useEffect(() => {
-    if (q === "" || shown === null || source.kind !== "country") {
+    if (q === "" || data === null) {
       wanted.current = null;
       setHits(null);
       return;
     }
-    wanted.current = { key, cc: source.cc, query: q, gen: shown.gen };
-    sendSearch();
-    // `sendSearch` reads refs only; `shown.gen` stands for the list, `key` for the source.
+    const scope: SearchScope = across ? { kind: "all" } : { kind: "country", country_code: cc };
+    wanted.current = { query: q, scope, data };
+    // `gen` learnt after the answer (the page mounted during a refresh, then a 304): the result
+    // held is already that directory's.
+    const answered =
+      hits !== null &&
+      "result" in hits &&
+      hits.query === q &&
+      sameScope(hits.scope, scope) &&
+      hits.result.basis === "directory" &&
+      hits.result.gen === directoryGen;
+    if (!answered) sendSearch();
+    // `sendSearch` reads refs only; `hits` is read for the one case above and must not re-ask.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key, q, shown?.gen]);
-  // The result held, if it is for this source and this list (a reload's rows are not narrowed by
-  // the old list's result); while a newer query is out, it stays shown under its own query.
-  const held = q !== "" && shown !== null && hits !== null && hits.key === key && hits.gen === shown.gen ? hits : null;
-  const hitSet = held === null ? null : held.uuids;
+  }, [q, across, cc, data]);
+  // The result shown: the last one, under its own query and scope, until a newer lands; never
+  // another country's.
+  const held =
+    q !== "" && hits !== null && (hits.scope.kind === "all" || hits.scope.country_code === cc) ? hits : null;
+  const result = held !== null && "result" in held ? held.result : null;
 
   const rows = perfRows();
   const filterSet = useMemo(() => (filter === null ? null : new Set(filter.uuids)), [filter]);
   const all = shown === null ? [] : rows === null ? shown.items : shown.items.slice(0, rows);
-  const narrow = filterSet ?? hitSet;
-  const items = narrow === null ? all : all.filter((s) => narrow.has(s.uuid));
-  // Rows say their country only where they can be of several (M5a part 2, Martín's answer 2).
-  const mixed = source.kind === "mine";
+  const items =
+    filterSet !== null ? all.filter((s) => filterSet.has(s.uuid)) : held !== null ? (result?.rows ?? []) : all;
+  // Rows say their country only where they can be of several (M5a part 2, Martín's answer 2): ★'s,
+  // and a search's across countries.
+  const mixed = source.kind === "mine" || (held !== null && held.scope.kind === "all");
+  const focusedIndex = focused === null ? -1 : items.findIndex((s) => s.uuid === focused);
 
   // The window plus the focused row (brief 2026-12-02, amendment a): a row that holds focus and
   // scrolls out of the window is not removed, or focus would fall to the body.
   const rangeExtractor = useCallback(
     (range: Range) => {
       const indexes = defaultRangeExtractor(range);
-      if (focusedIndex !== null && focusedIndex < range.count && !indexes.includes(focusedIndex)) {
+      if (focusedIndex >= 0 && focusedIndex < range.count && !indexes.includes(focusedIndex)) {
         indexes.push(focusedIndex);
         indexes.sort((a, b) => a - b);
       }
@@ -406,20 +446,29 @@ function StationList({
     rangeExtractor,
   });
 
+  // Another result, or a dot's rows: from the top (review F6). Not a reload of the same rows.
+  const resultId =
+    held === null ? null : JSON.stringify([held.query, held.scope, result?.basis ?? null, result?.gen ?? null]);
+  useLayoutEffect(() => {
+    virtualizer.scrollToOffset(0);
+    // The virtualiser is one object for the component's life.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [resultId, filter]);
+
   // A key moved focus: the target is in the range (`focusedIndex`) and scrolled into the window;
   // once this render is committed, its button takes focus. The row that has focus already (Home on
   // the first, End on the last) is only scrolled to: nothing would render, and a target left
   // pending would take focus back from the next click (review F4).
   const moveFocus = (index: number) => {
     if (index !== focusedIndex) {
-      setFocusedIndex(index);
-      pendingFocus.current = index;
+      setFocused(items[index].uuid);
+      pendingFocus.current = items[index].uuid;
     }
     virtualizer.scrollToIndex(index, { align: "auto" });
   };
   useEffect(() => {
-    const index = pendingFocus.current;
-    if (index === null) return;
+    if (pendingFocus.current === null) return;
+    const index = items.findIndex((s) => s.uuid === pendingFocus.current);
     pendingFocus.current = null;
     listRef.current?.querySelector<HTMLButtonElement>(`li[data-index="${index}"] button`)?.focus();
   });
@@ -469,13 +518,13 @@ function StationList({
   }, [shown, items.length]);
 
   // The harness's search marks (`?measure=perf&m=search`, B3): the commit that rendered a
-  // search's rows and the first frame after it.
+  // search's rows (B1's, for a result) and the first frame after it.
   useLayoutEffect(() => {
     if (measureMode() !== "perf" || measureParam("m") !== "search" || hits === null) return;
     const m = searchMarks.current;
     if (m.t_request === undefined || m.t_reply === undefined) return;
     m.t_commit = performance.now();
-    const matches = hits.uuids.size;
+    const matches = "result" in hits ? hits.result.total : -1;
     requestAnimationFrame(() => {
       reportSearch({
         query: hits.query,
@@ -501,23 +550,33 @@ function StationList({
   }, [shown]);
 
   const total = shown?.items.length ?? 0;
+  // A search's lines name the result held: its scope, not the toggle's newest position.
+  const where = held !== null && held.scope.kind === "country" ? ` in ${countryName}` : "";
+  const more =
+    result !== null && result.total > result.rows.length
+      ? `${grouped(result.rows.length)} of ${grouped(result.total)} · type more to narrow`
+      : null;
   const status =
-    shown === null
-      ? (error ?? "loading…")
-      : shown.meta === null
-        ? shown.status
-        : hitSet !== null
-          ? `${grouped(items.length)} of ${grouped(total)} stations in ${countryName}`
+    held !== null
+      ? result === null
+        ? null
+        : (more ?? `${grouped(result.total)} ${result.total === 1 ? "match" : "matches"}${where}`)
+      : shown === null
+        ? (error ?? "loading…")
+        : shown.meta === null
+          ? shown.status
           : `${grouped(total)} stations in ${countryName} · ${provenance(shown.meta)}${shown.failed ? " · could not refresh" : ""}`;
   const cue =
     measureMode() === "perf" && measureParam("m") === "scroll-hand" ? " · SCROLL BY HAND from +10 s to +22 s" : "";
 
   return (
     <section className={styles.fill} aria-label="Stations">
-      <p className={`${styles.muted} ${styles.clamp}`} data-measure="stations_provenance">
-        {status}
-        {cue}
-      </p>
+      {status !== null && (
+        <p className={`${styles.muted} ${styles.clamp}`} data-measure="stations_provenance">
+          {status}
+          {cue}
+        </p>
+      )}
       {/* The filter's chip: its only clear control besides Esc, so a button (keyboard-reachable,
           labelled). The count is the dot's, as the hover label reads. */}
       {filter !== null && (
@@ -528,17 +587,25 @@ function StationList({
         </div>
       )}
       <div ref={listRef} className={styles.list} data-measure="list_viewport">
-        <ul className={styles.listRows} ref={(el) => el?.style.setProperty("--list-total", String(items.length))}>
-          {shown && (shown.items.length === 0 || (narrow !== null && items.length === 0)) && (
+        <ul
+          className={styles.listRows}
+          ref={(el) => el?.style.setProperty("--list-total", String(items.length + (more === null ? 0 : 1)))}
+        >
+          {held !== null && items.length === 0 ? (
             <li className={styles.muted}>
-              {source.kind !== "country"
-                ? "No favourites or recents yet — ☆ in Now Playing adds the playing station."
-                : held !== null && filterSet === null && shown.items.length > 0
-                  ? held.error !== null
-                    ? `Could not search: ${held.error}`
-                    : `No stations match "${held.query}" in ${countryName}.`
-                  : `No stations for ${source.cc} after filtering.`}
+              {"error" in held
+                ? `Could not search: ${held.error}`
+                : `No stations match "${held.query}"${where}`}
             </li>
+          ) : (
+            shown !== null &&
+            items.length === 0 && (
+              <li className={styles.muted}>
+                {source.kind !== "country"
+                  ? "No favourites or recents yet — ☆ in Now Playing adds the playing station."
+                  : `No stations for ${source.cc} after filtering.`}
+              </li>
+            )
           )}
           {virtualizer.getVirtualItems().map((row) => {
             const s = items[row.index];
@@ -555,8 +622,8 @@ function StationList({
                   type="button"
                   className={styles.station}
                   aria-label={`Play ${s.name}`}
-                  onFocus={() => setFocusedIndex(row.index)}
-                  onBlur={() => setFocusedIndex((f) => (f === row.index ? null : f))}
+                  onFocus={() => setFocused(s.uuid)}
+                  onBlur={() => setFocused((f) => (f === s.uuid ? null : f))}
                   onKeyDown={(e) => {
                     const target = keyTarget(e.key, row.index, items.length);
                     if (target === null) return;
@@ -585,6 +652,16 @@ function StationList({
               </li>
             );
           })}
+          {/* The end of a cut result: not a row (no station, no focus), one pitch below the last. */}
+          {more !== null && (
+            <li
+              className={`${styles.listRow} ${styles.muted}`}
+              data-measure="more_matches"
+              ref={(el) => el?.style.setProperty("--row-index", String(items.length))}
+            >
+              {more}
+            </li>
+          )}
         </ul>
       </div>
     </section>

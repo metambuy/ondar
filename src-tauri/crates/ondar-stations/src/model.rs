@@ -194,17 +194,6 @@ pub struct ListedCountries {
     pub refreshing: bool,
 }
 
-/// The search within one country (M5a): the uuids of the stored list's rows whose folded name
-/// holds the folded query, in the list's rank order, every match, and their count.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
-#[ts(export)]
-pub struct SearchHits {
-    /// The matching stations' uuids, in the stored list's rank order.
-    pub uuids: Vec<String>,
-    /// How many matched (every match is in `uuids`).
-    pub total: u32,
-}
-
 /// Where a search looks (M5a part 2, P2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "kind", rename_all = "snake_case")]

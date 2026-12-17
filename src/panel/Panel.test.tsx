@@ -3,7 +3,7 @@
 // Each test's comment states what it pins and what it would have to see to fail.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ListedCountries, ListedStations, MapHit, PanelLayout, Station } from "../api";
+import type { DirectoryState, ListedCountries, ListedStations, MapHit, PanelLayout, Station } from "../api";
 import Panel from "./Panel";
 
 const orbital: Station = {
@@ -58,8 +58,13 @@ let stationReply: Station | null = null;
 let stationRejects = false;
 let stationListener: ((s: Station) => void) | null = null;
 const stateListeners: ((s: unknown) => void)[] = [];
-// M5a commit 7: what `search_country` answers.
-let searchReply = { uuids: [] as string[], total: 0 };
+// M5a part 2: the searches asked, what `directory_state` and `directory_ensure` answer, how often
+// the latter was asked, and the page's `directory:state` listener.
+const searches: string[] = [];
+let directoryReply: DirectoryState = { state: "none" };
+let ensureReply: Promise<DirectoryState> | null = null;
+let ensures = 0;
+let directoryListener: ((s: DirectoryState) => void) | null = null;
 
 vi.mock("../api", () => {
   const listener = () => Promise.resolve(() => {});
@@ -112,10 +117,22 @@ vi.mock("../api", () => {
       listRecents: () => Promise.resolve([]),
       addFavourite: () => Promise.resolve(),
       removeFavourite: () => Promise.resolve(true),
-      searchCountry: () => Promise.resolve(searchReply),
+      search: (query: string, scope: { kind: string; country_code?: string }) => {
+        searches.push(`${scope.kind === "all" ? "all" : scope.country_code}:${query}`);
+        return Promise.resolve({ gen: 1, basis: "directory", total: 0, rows: [] });
+      },
+      directoryState: () => Promise.resolve(directoryReply),
+      directoryEnsure: () => {
+        ensures += 1;
+        return ensureReply ?? Promise.resolve(directoryReply);
+      },
     },
     onState: (cb: (s: unknown) => void) => {
       stateListeners.push(cb);
+      return Promise.resolve(() => {});
+    },
+    onDirectoryState: (cb: (s: DirectoryState) => void) => {
+      directoryListener = cb;
       return Promise.resolve(() => {});
     },
     onStreamInfo: listener,
@@ -139,7 +156,11 @@ beforeEach(() => {
   stationRejects = false;
   stationListener = null;
   stateListeners.length = 0;
-  searchReply = { uuids: [], total: 0 };
+  searches.length = 0;
+  directoryReply = { state: "none" };
+  ensureReply = null;
+  ensures = 0;
+  directoryListener = null;
 });
 afterEach(() => {
   cleanup();
@@ -433,6 +454,48 @@ describe("Panel's dot filter", () => {
     expect(field()).toBeNull();
     expect(chip()).not.toBeNull();
     expect(rows()).toEqual(["B"]);
+  });
+
+  // D1. Opening the search asks Rust for the directory, once each time it opens; the search is the
+  //     country's while there is none, goes across countries as soon as the first one lands, and
+  //     stays across during a refresh and after one that failed (A4); the toggle limits it to the
+  //     country. Fails if the page never asks, or if the search waits for `ready`.
+  it("D1. the search follows the directory: the country, then all, through a refresh", async () => {
+    await expandedWithPT();
+    expect(ensures).toBe(0);
+    directoryReply = { state: "fetching", has_directory: false };
+    act(() => fireEvent.click(magnifier()));
+    await settle();
+    expect(ensures).toBe(1);
+    const ask = async (q: string) => {
+      fireEvent.change(field()!, { target: { value: q } });
+      await settle();
+      return searches[searches.length - 1];
+    };
+    expect(await ask("a")).toBe("PT:a");
+    const say = (s: DirectoryState) => act(async () => directoryListener!(s));
+    await say({ state: "ready", gen: 1, age_secs: 0, rows: 3 });
+    expect(searches[searches.length - 1]).toBe("all:a");
+    await say({ state: "fetching", has_directory: true });
+    expect(await ask("ab")).toBe("all:ab");
+    await say({ state: "failed", error: "offline", has_directory: true });
+    expect(await ask("abc")).toBe("all:abc");
+    act(() => fireEvent.click(screen.getByRole("button", { name: "Portugal only" })));
+    await settle();
+    expect(searches[searches.length - 1]).toBe("PT:abc");
+  });
+
+  // D2. The event and the calls' answers are separate channels: a fetch that ends at once can report
+  //     `ready` before `directory_ensure`'s older "fetching" is delivered. The later delivery is
+  //     dropped. Fails if it wins: the page would say "in a moment" with the directory there.
+  it("D2. an answer overtaken by the event does not roll the directory back", async () => {
+    await expandedWithPT();
+    let answer: (s: DirectoryState) => void = () => {};
+    ensureReply = new Promise((r) => (answer = r));
+    act(() => fireEvent.click(magnifier()));
+    await act(async () => directoryListener!({ state: "ready", gen: 1, age_secs: 0, rows: 3 }));
+    await act(async () => answer({ state: "fetching", has_directory: false }));
+    expect((screen.getByRole("button", { name: "Portugal only" }) as HTMLButtonElement).disabled).toBe(false);
   });
 
   // 8. MT's line names the country, not its code: `Panel` passes the countries list's name.

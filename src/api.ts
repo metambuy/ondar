@@ -17,7 +17,6 @@ import type { DirectoryState } from "./bindings/DirectoryState";
 import type { ListedCountries } from "./bindings/ListedCountries";
 import type { ListedStations } from "./bindings/ListedStations";
 import type { SearchBasis } from "./bindings/SearchBasis";
-import type { SearchHits } from "./bindings/SearchHits";
 import type { SearchResult } from "./bindings/SearchResult";
 import type { SearchScope } from "./bindings/SearchScope";
 import type { Station } from "./bindings/Station";
@@ -49,7 +48,6 @@ export type {
   ListedStations,
   RefreshOutcome,
   SearchBasis,
-  SearchHits,
   SearchResult,
   SearchScope,
   Station,
@@ -151,16 +149,10 @@ export const onStation = (cb: (s: Station) => void): Promise<UnlistenFn> =>
 // expired list is served at once while Rust refreshes it — `onStationsUpdated` says how that
 // refresh ended: `landed` (ask again) or `failed` (the expired list stays; stop showing
 // "refreshing"). The page never fetches or ranks anything itself, and filters only by a map dot's
-// uuids (`map.hit`'s answer, M4c) — never by a rule of its own.
+// uuids (`map.hit`'s answer, M4c) — never by a rule of its own; a search's rows are Rust's.
 export const stations = {
   listCountries: () => invoke<ListedCountries>("list_countries"),
   listStations: (countryCode: string) => invoke<ListedStations>("list_stations", { countryCode }),
-  searchStations: (query: string) => invoke<Station[]>("search_stations", { query }),
-  // The search within the selected country (M5a): the uuids of the stored list's matches, in
-  // rank order, every match, with the total; the page narrows its list to them, as the map
-  // dot's filter does. Rust folds the query and the names; the page sends it as typed.
-  searchCountry: (countryCode: string, query: string) =>
-    invoke<SearchHits>("search_country", { countryCode, query }),
   // The search (M5a part 2): the best `limit` rows (at most 200) whole, in rank order, with every
   // match counted, across countries or within one. `basis` says what was searched (the directory,
   // or the country's stored list while there is none) and `gen` which data: a new one, ask again.

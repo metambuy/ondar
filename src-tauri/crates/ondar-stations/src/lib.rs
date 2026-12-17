@@ -56,6 +56,6 @@ mod sync;
 
 pub use model::{
     CacheSource, Codec, Country, DirectoryState, ListedCountries, ListedStations, SearchBasis,
-    SearchHits, SearchResult, SearchScope, Station,
+    SearchResult, SearchScope, Station,
 };
 pub use service::{Event, EventSink, ServiceError, StationsHandle, StationsService};

@@ -388,8 +388,6 @@ pub fn run() {
             commands::map::map_hit,
             commands::stations::list_countries,
             commands::stations::list_stations,
-            commands::stations::search_stations,
-            commands::stations::search_country,
             commands::stations::search,
             commands::stations::directory_ensure,
             commands::stations::directory_state,
