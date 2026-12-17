@@ -403,6 +403,24 @@ describe("StationList", () => {
     expect(focusedName()).toBe("Play S0");
   });
 
+  // V3b. A key that moves focus nowhere leaves nothing behind (review F4): Home on row 0 and End on
+  //      the last row, then a click on row 5 and Space, which plays row 5. Fails if the key's
+  //      target stays pending: the click's render then hands focus back to it, and Space plays it.
+  it.each([
+    ["Home", "S0"],
+    ["End", "S7"],
+  ])("V3b. %s on the row it leads to does not take focus back from a later click", async (k, from) => {
+    render(list(country("US")));
+    await resolve(requests()[0], listed("US", Array.from({ length: 8 }, (_, i) => `S${i}`)));
+    act(() => screen.getByRole("button", { name: `Play ${from}` }).focus());
+    act(() => key(k));
+    expect(focusedName()).toBe(`Play ${from}`);
+    act(() => screen.getByRole("button", { name: "Play S5" }).focus());
+    expect(focusedName()).toBe("Play S5");
+    act(() => (document.activeElement as HTMLElement).click());
+    expect(mock.plays.map((s) => s.name)).toEqual(["S5"]);
+  });
+
   // V4. A focused row stays mounted when the list scrolls it out of the window (brief 2026-12-02,
   //     amendment a): removed, it would drop focus to the body. The viewport is scrolled 500 rows
   //     down (jsdom keeps the `scrollTop` it is given; the virtualiser reads it on `scroll`).

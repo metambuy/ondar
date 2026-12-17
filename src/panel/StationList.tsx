@@ -404,10 +404,14 @@ function StationList({
   });
 
   // A key moved focus: the target is in the range (`focusedIndex`) and scrolled into the window;
-  // once this render is committed, its button takes focus.
+  // once this render is committed, its button takes focus. The row that has focus already (Home on
+  // the first, End on the last) is only scrolled to: nothing would render, and a target left
+  // pending would take focus back from the next click (review F4).
   const moveFocus = (index: number) => {
-    setFocusedIndex(index);
-    pendingFocus.current = index;
+    if (index !== focusedIndex) {
+      setFocusedIndex(index);
+      pendingFocus.current = index;
+    }
     virtualizer.scrollToIndex(index, { align: "auto" });
   };
   useEffect(() => {
