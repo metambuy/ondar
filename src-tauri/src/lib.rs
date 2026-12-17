@@ -87,6 +87,9 @@ pub mod events {
     /// A play was recorded in the recents (M3b commit 4). No payload: the page showing the
     /// recents re-requests `list_recents`; any other page ignores it.
     pub const RECENTS_UPDATED: &str = "recents:updated";
+    /// A fetch of the whole directory ended (M5a part 2): exactly one per fetch, payload
+    /// `DirectoryState`, the state after it. The page asks `directory_state` on mount.
+    pub const DIRECTORY_STATE: &str = "directory:state";
     /// The selected country's dots were installed (M4c): after a `map_select`, or after a refresh
     /// of its list landed. No payload: the page pulls, and the frame comes at the view it has.
     pub const MAP_CHANGED: &str = "map:changed";
@@ -109,6 +112,30 @@ pub struct StationsUpdated {
 #[ts(export)]
 pub struct CountriesUpdated {
     pub outcome: RefreshOutcome,
+}
+
+/// A stations event as the page receives it: the event's name and its payload.
+fn forwarded(ev: StationsEvent) -> serde_json::Result<(&'static str, serde_json::Value)> {
+    Ok(match ev {
+        StationsEvent::StationsUpdated {
+            country_code,
+            outcome,
+        } => (
+            events::STATIONS_UPDATED,
+            serde_json::to_value(StationsUpdated {
+                country_code,
+                outcome,
+            })?,
+        ),
+        StationsEvent::CountriesUpdated { outcome } => (
+            events::COUNTRIES_UPDATED,
+            serde_json::to_value(CountriesUpdated { outcome })?,
+        ),
+        StationsEvent::RecentsUpdated => (events::RECENTS_UPDATED, serde_json::Value::Null),
+        StationsEvent::DirectoryState(state) => {
+            (events::DIRECTORY_STATE, serde_json::to_value(state)?)
+        }
+    })
 }
 
 /// A measurement run must not vote (M3b F6 review, F1): with the harness active the stations
@@ -202,32 +229,18 @@ pub fn run() {
             // (`/code-review` finding 2, 2026-09-22).
             let sink_handle = app.handle().clone();
             let sink: ondar_stations::EventSink = std::sync::Arc::new(move |ev| {
-                let result = match ev {
-                    StationsEvent::StationsUpdated {
-                        country_code,
-                        outcome,
-                    } => {
-                        // The map regathers the selected country's dots in a spawned task, never
-                        // here: this is the DB thread, and that task's read is answered by it.
-                        if outcome == RefreshOutcome::Landed {
-                            map::on_landed(&sink_handle, country_code.clone());
-                        }
-                        sink_handle.emit(
-                            events::STATIONS_UPDATED,
-                            StationsUpdated {
-                                country_code,
-                                outcome,
-                            },
-                        )
-                    }
-                    StationsEvent::CountriesUpdated { outcome } => {
-                        sink_handle.emit(events::COUNTRIES_UPDATED, CountriesUpdated { outcome })
-                    }
-                    StationsEvent::RecentsUpdated => sink_handle.emit(events::RECENTS_UPDATED, ()),
-                    // M5a part 2: forwarded to the page with its command (commit 5); the
-                    // service logs every directory fetch's end itself.
-                    StationsEvent::DirectoryState(_) => Ok(()),
-                };
+                // The map regathers the selected country's dots in a spawned task, never here:
+                // this is the DB thread, and that task's read is answered by it.
+                if let StationsEvent::StationsUpdated {
+                    country_code,
+                    outcome: RefreshOutcome::Landed,
+                } = &ev
+                {
+                    map::on_landed(&sink_handle, country_code.clone());
+                }
+                let result = forwarded(ev)
+                    .map_err(tauri::Error::from)
+                    .and_then(|(name, payload)| sink_handle.emit(name, payload));
                 if let Err(e) = result {
                     log::warn!("failed to emit stations event: {e}");
                 }
@@ -377,6 +390,9 @@ pub fn run() {
             commands::stations::list_stations,
             commands::stations::search_stations,
             commands::stations::search_country,
+            commands::stations::search,
+            commands::stations::directory_ensure,
+            commands::stations::directory_state,
             commands::stations::list_favourites,
             commands::stations::add_favourite,
             commands::stations::remove_favourite,
@@ -408,6 +424,60 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
+    use super::{RefreshOutcome, StationsEvent, forwarded};
+    use ondar_stations::DirectoryState;
+    use serde_json::json;
+
+    /// Every stations event reaches the page under the name and with the payload `api.ts`
+    /// listens for; `directory:state` carries the state itself, `gen` by that name. Fails if an
+    /// event is dropped, renamed or sent with another's payload.
+    #[test]
+    fn every_stations_event_is_forwarded_with_its_payload() {
+        let ready = DirectoryState::Ready {
+            generation: 3,
+            age_secs: 60,
+            rows: 69_321,
+        };
+        let failed = DirectoryState::Failed {
+            error: "offline".into(),
+            has_directory: true,
+        };
+        for (ev, name, payload) in [
+            (
+                StationsEvent::StationsUpdated {
+                    country_code: "PT".into(),
+                    outcome: RefreshOutcome::Landed,
+                },
+                "stations:updated",
+                json!({"country_code": "PT", "outcome": "landed"}),
+            ),
+            (
+                StationsEvent::CountriesUpdated {
+                    outcome: RefreshOutcome::Failed,
+                },
+                "countries:updated",
+                json!({"outcome": "failed"}),
+            ),
+            (
+                StationsEvent::RecentsUpdated,
+                "recents:updated",
+                json!(null),
+            ),
+            (
+                StationsEvent::DirectoryState(ready),
+                "directory:state",
+                json!({"state": "ready", "gen": 3, "age_secs": 60, "rows": 69_321}),
+            ),
+            (
+                StationsEvent::DirectoryState(failed),
+                "directory:state",
+                json!({"state": "failed", "error": "offline", "has_directory": true}),
+            ),
+        ] {
+            assert_eq!(forwarded(ev).expect("serialises"), (name, payload));
+        }
+    }
+
     /// Pins the updater's configuration (M6-lite commit 4b) by executing the rules it stands for:
     /// the bundler makes the updater artefact (`Ondar.app.tar.gz` + `.sig`), the feed is exactly
     /// one https endpoint on `CrabNebula` Cloud that carries the three variables the plugin

@@ -42,8 +42,9 @@ pub enum CountryGroup {
 /// Where the whole directory stands (M5a part 2): what `directory_ensure`, `directory_state`
 /// and the `DirectoryState` event carry. The page's toggle and lines follow `has_directory`,
 /// not `ready` (A4): a refresh or a failed one keeps the search across countries.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(tag = "state", rename_all = "snake_case")]
+#[ts(export)]
 pub enum DirectoryState {
     /// Never fetched (or deleted, or purged), and no fetch running.
     None,
@@ -56,10 +57,13 @@ pub enum DirectoryState {
     Ready {
         /// The swap counter (A3): moves only with a new file; the page re-asks on a new one.
         #[serde(rename = "gen")]
+        #[ts(type = "number")]
         generation: i64,
         /// Seconds since its last check (a landing or a 304).
+        #[ts(type = "number")]
         age_secs: u64,
         /// Its rows.
+        #[ts(type = "number")]
         rows: u64,
     },
     /// The last fetch failed; `has_directory`: the older one stays attached and searched.

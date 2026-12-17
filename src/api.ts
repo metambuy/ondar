@@ -13,9 +13,13 @@ import type { CacheSource } from "./bindings/CacheSource";
 import type { Codec } from "./bindings/Codec";
 import type { Country } from "./bindings/Country";
 import type { CountryGroup } from "./bindings/CountryGroup";
+import type { DirectoryState } from "./bindings/DirectoryState";
 import type { ListedCountries } from "./bindings/ListedCountries";
 import type { ListedStations } from "./bindings/ListedStations";
+import type { SearchBasis } from "./bindings/SearchBasis";
 import type { SearchHits } from "./bindings/SearchHits";
+import type { SearchResult } from "./bindings/SearchResult";
+import type { SearchScope } from "./bindings/SearchScope";
 import type { Station } from "./bindings/Station";
 import type { StationsUpdated } from "./bindings/StationsUpdated";
 import type { CountriesUpdated } from "./bindings/CountriesUpdated";
@@ -40,10 +44,14 @@ export type {
   Country,
   CountryGroup,
   CountriesUpdated,
+  DirectoryState,
   ListedCountries,
   ListedStations,
   RefreshOutcome,
+  SearchBasis,
   SearchHits,
+  SearchResult,
+  SearchScope,
   Station,
   StationsUpdated,
 };
@@ -153,6 +161,15 @@ export const stations = {
   // dot's filter does. Rust folds the query and the names; the page sends it as typed.
   searchCountry: (countryCode: string, query: string) =>
     invoke<SearchHits>("search_country", { countryCode, query }),
+  // The search (M5a part 2): the best `limit` rows (at most 200) whole, in rank order, with every
+  // match counted, across countries or within one. `basis` says what was searched (the directory,
+  // or the country's stored list while there is none) and `gen` which data: a new one, ask again.
+  search: (query: string, scope: SearchScope, limit: number) =>
+    invoke<SearchResult>("search", { query, scope, limit }),
+  // The search field opened: Rust decides whether the directory needs fetching and answers where
+  // it stands now; the fetch's end is `onDirectoryState`.
+  directoryEnsure: () => invoke<DirectoryState>("directory_ensure"),
+  directoryState: () => invoke<DirectoryState>("directory_state"),
   listFavourites: () => invoke<Station[]>("list_favourites"),
   addFavourite: (station: Station) => invoke<void>("add_favourite", { station }),
   removeFavourite: (uuid: string) => invoke<boolean>("remove_favourite", { uuid }),
@@ -182,6 +199,9 @@ export const onStationsUpdated = (cb: (u: StationsUpdated) => void): Promise<Unl
   listen<StationsUpdated>("stations:updated", (e) => cb(e.payload));
 export const onCountriesUpdated = (cb: (u: CountriesUpdated) => void): Promise<UnlistenFn> =>
   listen<CountriesUpdated>("countries:updated", (e) => cb(e.payload));
+// A fetch of the whole directory ended (M5a part 2): the state after it, once per fetch.
+export const onDirectoryState = (cb: (s: DirectoryState) => void): Promise<UnlistenFn> =>
+  listen<DirectoryState>("directory:state", (e) => cb(e.payload));
 // A play was recorded (M3b commit 4): the recents changed; no payload.
 export const onRecentsUpdated = (cb: () => void): Promise<UnlistenFn> =>
   listen<null>("recents:updated", () => cb());

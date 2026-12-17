@@ -6,7 +6,9 @@
 
 use tauri::State;
 
-use ondar_stations::{ListedCountries, ListedStations, SearchHits, Station};
+use ondar_stations::{
+    DirectoryState, ListedCountries, ListedStations, SearchHits, SearchResult, SearchScope, Station,
+};
 
 use crate::AppState;
 use crate::error::OndarError;
@@ -16,7 +18,7 @@ pub async fn list_countries(state: State<'_, AppState>) -> Result<ListedCountrie
     Ok(state.stations.list_countries().await?)
 }
 
-/// `country_code`: ISO 3166-1 alpha-2, any case.
+/// `country_code`: ISO 3166-1 alpha-2, any case, or `""`: the directory's stations with no country.
 #[tauri::command]
 pub async fn list_stations(
     state: State<'_, AppState>,
@@ -47,6 +49,33 @@ pub async fn search_country(
     query: String,
 ) -> Result<SearchHits, OndarError> {
     Ok(state.stations.search_country(&country_code, &query).await?)
+}
+
+/// The search (M5a part 2): the best `limit` rows (1 to 200) whose folded name holds the folded
+/// query, whole and in rank order, with every match counted, across countries or within one. Over
+/// the directory, or the country's stored list while there is none (`basis`); never a fetch. A
+/// blank query or a bad code is `invalid_argument`.
+#[tauri::command]
+pub async fn search(
+    state: State<'_, AppState>,
+    query: String,
+    scope: SearchScope,
+    limit: usize,
+) -> Result<SearchResult, OndarError> {
+    Ok(state.stations.search(&query, &scope, limit).await?)
+}
+
+/// The search field opened: fetch the directory if there is none or it is a week old, unless a
+/// fetch is running. Answers the state at once; the fetch's end is `directory:state`.
+#[tauri::command]
+pub async fn directory_ensure(state: State<'_, AppState>) -> Result<DirectoryState, OndarError> {
+    Ok(state.stations.directory_ensure().await?)
+}
+
+/// Where the directory stands, for the page's mount; never a fetch.
+#[tauri::command]
+pub async fn directory_state(state: State<'_, AppState>) -> Result<DirectoryState, OndarError> {
+    Ok(state.stations.directory_state().await?)
 }
 
 #[tauri::command]

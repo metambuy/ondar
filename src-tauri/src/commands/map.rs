@@ -24,7 +24,8 @@ use crate::sync::lock;
 /// lookup=…` — so a normal run (no measure mode) shows the map following the dropdown (acceptance
 /// review A2). The country's stations are read, gathered and installed by a task spawned here and
 /// never awaited (S3: no station work in front of the first pull; this command is not `async`, so
-/// it cannot wait on it); the task logs `map dots …` and emits `map:changed` when they land.
+/// it cannot wait on it); the task logs `map dots …` and emits `map:changed` when they land. The
+/// no-country code, `""`, spawns none: its pulls answer `no_country`.
 #[tauri::command]
 pub fn map_select(
     app: tauri::AppHandle,

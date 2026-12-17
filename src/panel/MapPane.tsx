@@ -52,6 +52,8 @@ function statusMessage(status: MapStatus): string | null {
       return null;
     case "no_map":
       return "No map for this country";
+    case "no_country":
+      return "No map for stations with no country";
     case "unavailable":
       return "Map unavailable";
     case "no_band":

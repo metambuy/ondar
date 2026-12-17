@@ -315,7 +315,7 @@ describe("MapPane", () => {
   // 8. A theme change pulls nothing: recolouring is CSS. Fails if the pane requests a frame on
   //    `prefers-color-scheme`.
   // 12. Each status renders its text or nothing: `frame` draws the paths and no line,
-  //     `no_map` and `unavailable` their line and no path, `no_band` neither (the band is Rust's;
+  //     `no_map`, `no_country` and `unavailable` their line and no path, `no_band` neither (the band is Rust's;
   //     with none the page draws nothing). Fails if a status's text changes or `no_band` shows
   //     a line. That a status the switch does not know fails typecheck is the `never` arm's, not
   //     this test's (M4b's review, latent 14).
@@ -323,6 +323,7 @@ describe("MapPane", () => {
     const cases: [MapStatus, string | null, number][] = [
       ["frame", null, 2],
       ["no_map", "No map for this country", 0],
+      ["no_country", "No map for stations with no country", 0],
       ["unavailable", "Map unavailable", 0],
       ["no_band", null, 0],
     ];

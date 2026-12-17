@@ -65,6 +65,8 @@ pub enum MapStatus {
     Frame,
     /// R7: no shape for the selected code (`XX`, an unknown code).
     NoMap,
+    /// "No country" is selected (M5a part 2, decision 6): those stations have no map.
+    NoCountry,
     /// The resource did not load (or has not loaded yet): the app runs without a map.
     Unavailable,
     /// The layout has no band (collapsed, or an expanded height under the floor).
@@ -103,6 +105,8 @@ pub enum Selected {
     #[default]
     None,
     NoMap,
+    /// The no-country code, `""`.
+    NoCountry,
     Country(usize),
 }
 
@@ -177,10 +181,11 @@ impl Session {
 
     /// A country was selected (or re-selected): the view returns to the fit, the pending inputs
     /// are dropped, and the next pull frames. `store` is `None` while the resource is unavailable.
-    /// Returns what the lookup found, as the command's log line names it (`country`, `no_map`,
-    /// `unavailable`) — the one line a normal run leaves per dropdown change (acceptance review A2).
+    /// The no-country code, exactly `""`, is not looked up. Returns what the lookup found, as the
+    /// command's log line names it (`country`, `no_map`, `no_country`, `unavailable`) — the one line a normal run leaves per dropdown change (acceptance review A2).
     pub fn select(&mut self, store: Option<&Store>, code: &str) -> &'static str {
         self.selected = match store.map(|s| s.lookup(code)) {
+            _ if code.is_empty() => Selected::NoCountry,
             None => Selected::None,
             Some(Lookup::NoMap) => Selected::NoMap,
             Some(Lookup::Country(i)) => Selected::Country(i),
@@ -196,6 +201,7 @@ impl Session {
         match self.selected {
             Selected::None => "unavailable",
             Selected::NoMap => "no_map",
+            Selected::NoCountry => "no_country",
             Selected::Country(_) => "country",
         }
     }
@@ -247,6 +253,10 @@ impl Session {
             Selected::NoMap => {
                 self.pending = MapInputs::default();
                 return reply(MapStatus::NoMap, self.seq);
+            }
+            Selected::NoCountry => {
+                self.pending = MapInputs::default();
+                return reply(MapStatus::NoCountry, self.seq);
             }
             // nothing selected yet: nothing to frame, nothing to say
             Selected::None => {
@@ -894,6 +904,28 @@ mod session_tests {
                 .unwrap(),
             "the pending zoom was cleared by the no-band reply"
         );
+    }
+
+    /// "No country" (`""`) is its own state: `no_country` at the select's seq, no frame, and no
+    /// ticket, so no gather is spawned, and the country before it leaves neither dots to click nor
+    /// a ticket that installs. Whitespace is not the code. Fails if `""` is looked up (`no_map`,
+    /// the named mutation) or keeps the last country selected.
+    #[test]
+    fn no_country_has_no_frame_and_no_gather() {
+        let s = store();
+        let mut ses = Session::default();
+        ses.select(Some(s), "PT");
+        let of_pt = ses.ticket_for("PT").expect("a country gathers");
+        assert_eq!(ses.select(Some(s), ""), "no_country");
+        let r = ses
+            .pull_sync(Some(s), band(178.0), inputs([5.0, 5.0], 1, false))
+            .unwrap();
+        assert_eq!((r.status, r.seq), (MapStatus::NoCountry, 2));
+        assert!(r.view.is_none() && r.frame.is_none());
+        assert_eq!(ses.ticket_for(""), None, "nothing to gather");
+        assert!(!ses.install(&of_pt, Gathered::default()));
+        assert_eq!(ses.select(Some(s), " "), "no_map");
+        assert_eq!(ses.select(None, ""), "no_country", "known without the map");
     }
 
     /// Round 3, C1: RU, US and IN at 300 and RU, US at 178 are coarser than 8 km/pt and flagged,
