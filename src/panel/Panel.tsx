@@ -6,7 +6,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { audio, onDirectoryState, onPanelLayout, onStation, panel, stations } from "../api";
 import type { Country, DirectoryState, MapHit, PanelLayout, PanelView, Station } from "../api";
-import { markKey, measureMode, measureParam, report, reportBlocks } from "../measure";
+import { markKey, measureMode, measureParam, report, reportBlocks, rowToClick } from "../measure";
 import About from "./About";
 import CountryControl from "./CountryControl";
 import { hasDirectory } from "./directory";
@@ -326,15 +326,17 @@ export default function Panel() {
     return () => clearTimeout(timer);
   }, [openSearch]);
 
-  // B4's cycle on the switching click (`?measure=map&m=switch&q=…&row=<index>&back=<cc>&n=20`): the
-  // search opened with `q`, muted, then every 3 s the station stopped and `back` selected, and
-  // 1.5 s later the result's row clicked, which plays it and switches the country.
+  // B4's cycle on the switching click (`?measure=map&m=switch&q=…&row=<index>&uuid=<station>&back=<cc>&n=20`):
+  // the search opened with `q`, muted, then every 3 s the station stopped and `back` selected, and
+  // 1.5 s later the result's row clicked, which plays it and switches the country. The row is
+  // clicked only if it holds `uuid` (`rowToClick`); otherwise `switch_row_refused` and no play.
   useEffect(() => {
     const q = measureParam("q");
     if (measureMode() !== "map" || measureParam("m") !== "switch" || q === null) return;
     const back = measureParam("back") ?? "PT";
     const n = Number(measureParam("n") ?? "20");
-    const row = `[data-measure="list_viewport"] li[data-index="${measureParam("row") ?? "0"}"] button`;
+    const row = measureParam("row") ?? "0";
+    const uuid = measureParam("uuid");
     const timers = [
       setTimeout(() => {
         void audio.setVolume(0);
@@ -350,8 +352,13 @@ export default function Panel() {
           selectCountry(back);
         }, at),
         setTimeout(() => {
+          const button = rowToClick(document, row, uuid);
+          if (button === null) {
+            report("switch_row_refused", { k, row, uuid });
+            return;
+          }
           report("paint_select", { k, code: "row" });
-          document.querySelector<HTMLButtonElement>(row)?.click();
+          button.click();
         }, at + 1_500),
       );
     }

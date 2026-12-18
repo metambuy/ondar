@@ -408,6 +408,15 @@ describe("StationList", () => {
     ]);
   });
 
+  // V6. Every rendered row names its station (`data-uuid` on the `listitem`), which is what the
+  //     measurement harness's switching click checks before it clicks (`rowToClick`). Fails if the
+  //     attribute is missing or names another row's station.
+  it("V6. rows carry their station's uuid", async () => {
+    render(list(country("PT")));
+    await resolve(requests()[0], listed("PT", ["A", "B", "C"]));
+    expect(rendered().map((li) => li.getAttribute("data-uuid"))).toEqual(["PT-A", "PT-B", "PT-C"]);
+  });
+
   // V3. The keyboard reaches every row: ArrowDown moves focus to the next row, which exists
   //     though it is far outside the window; Home and End to the first and last; ArrowUp back.
   //     Fails if the arrows do nothing (Tab reaches only the rendered rows), or if the target row

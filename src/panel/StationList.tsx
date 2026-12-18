@@ -620,6 +620,7 @@ function StationList({
                 key={s.uuid}
                 className={styles.listRow}
                 data-index={row.index}
+                data-uuid={s.uuid}
                 aria-setsize={items.length}
                 aria-posinset={row.index + 1}
                 ref={(el) => el?.style.setProperty("--row-index", String(row.index))}

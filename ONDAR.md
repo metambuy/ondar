@@ -2912,6 +2912,9 @@ backoff, worked. Everything else took about 5.5 s, our own rank, write and swap 
   2026-12-18: 0.1.5 103/111, so ≤ 113/122; commit 9 met it (101/109 and 102/107).
 - **To the backlog** (BUILD_PLAN): the US list read during a switch (≈ 17 ms, in 0.1.5 too), and commit
   9's map alone 3/11 ms slower than 0.1.5's.
+- **The harness** clicks a result only if its row holds the station the run names (`uuid=`,
+  `rowToClick`): in one void launch, a key typed into the popover moved row 0 to a real broadcaster,
+  played 20 times with its clicks suppressed.
 
 ### Defect B: an unbounded `Connecting` — the build bound and the ADTS front end, built, accepted, reviewed twice and redesigned (2026-09-29/30)
 

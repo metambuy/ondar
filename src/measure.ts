@@ -21,6 +21,18 @@ export function measureParam(name: string): string | null {
   return params?.get(name) ?? null;
 }
 
+/**
+ * The row B4's switching-click driver may click: the list row at `index`, only if it holds the
+ * station `uuid` (`data-uuid`). Anything else (no station named, no such row, another station there)
+ * is `null`, and the driver does not click: a changed result never plays a station the run did not
+ * name (2026-12-18: a key typed into the popover moved row 0 to a real broadcaster, played 20 times).
+ */
+export function rowToClick(root: ParentNode, index: string, uuid: string | null): HTMLButtonElement | null {
+  if (uuid === null) return null;
+  const li = root.querySelector<HTMLElement>(`[data-measure="list_viewport"] li[data-index="${index}"]`);
+  return li !== null && li.dataset.uuid === uuid ? li.querySelector<HTMLButtonElement>("button") : null;
+}
+
 export type Fields = Record<string, string | number | boolean | null | undefined>;
 
 function format(v: string | number | boolean | null | undefined): string {
