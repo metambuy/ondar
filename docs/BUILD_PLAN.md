@@ -572,6 +572,14 @@ state has a test.
 - **M5a part 2, B7's background stalls** (2026-12-16; ONDAR.md, "M5a part 2"): one System Trace recording
   (Instruments), to name what the stations DB thread waits for in the kernel when a `list_stations(US)`
   takes 36 ms or more, about 1 call in 1 760, with or without a directory refresh.
+- **M5a part 2, B4's diagnosis** (2026-12-18; ONDAR.md, "B4 missed as first written, and was restated";
+  `_handover/m5a2/c9-b4diag/RESULT.md`):
+  - The US list read during a country switch: the map's read takes 39 to 41 ms against 22 to 23 with
+    the map alone, ≈ 17 ms of the switch's ≈ 100, in 0.1.5 too. Whether it waits behind
+    `list_stations(US)` on the one DB thread or runs beside it is not shown (`list_stations` logs
+    nothing).
+  - Commit 9's map alone is 3 ms (median) and 11 ms (p90) slower than 0.1.5's (80/96 against 77/85),
+    equal up to "dots ready": the difference is in the page. Not diagnosed.
 
 ### Beta (decided 2026-11-06)
 
