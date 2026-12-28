@@ -15,6 +15,7 @@ use std::io::{BufReader, Read};
 use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use crate::model::{Country, Station};
@@ -126,6 +127,29 @@ impl Request {
     }
 }
 
+/// How much of the directory a failed fetch had received: what the failure cost, and so how long
+/// the next one waits (`service`, the review's F4, 2026-12-28).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Received {
+    /// No byte of it: offline, a refused connect, no first byte, a bad status, a failed stats
+    /// request.
+    Nothing,
+    /// Its body began on some attempt, and none arrived whole.
+    Part,
+    /// It arrived, and could not be used: refused by the parse or a guard, not built, not
+    /// swapped in.
+    Whole,
+}
+
+/// Why the directory could not be had, and what the attempt cost.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DirectoryFailure {
+    /// The failure.
+    pub error: ClientError,
+    /// How much had arrived.
+    pub received: Received,
+}
+
 /// A body still arriving, read chunk by chunk.
 pub trait Body: Send {
     /// The next bytes, or `None` at the body's end; an error is the transport's text (a cut
@@ -223,7 +247,12 @@ impl Read for ChunkReader {
 /// nor a second copy of it is ever held. A body that breaks off is a transport failure whatever
 /// the parser made of its start, and its rows are dropped here; a parser that refuses the bytes
 /// ends the download. Returns only once the parser has ended, so a retry never runs beside it.
-async fn read_rows(mut body: Box<dyn Body>, expected: usize) -> Result<ParsedRows, ReadError> {
+/// `began` is set at the body's first chunk.
+async fn read_rows(
+    mut body: Box<dyn Body>,
+    expected: usize,
+    began: &AtomicBool,
+) -> Result<ParsedRows, ReadError> {
     let (tx, rx) = tokio::sync::mpsc::channel(BODY_CHUNKS);
     let parser = tokio::task::spawn_blocking(move || {
         let start = Instant::now();
@@ -242,6 +271,7 @@ async fn read_rows(mut body: Box<dyn Body>, expected: usize) -> Result<ParsedRow
     loop {
         match body.chunk().await {
             Ok(Some(chunk)) => {
+                began.store(true, Ordering::Relaxed);
                 if tx.send(chunk).await.is_err() {
                     break; // the parser refused the bytes and ended
                 }
@@ -530,13 +560,14 @@ impl Client {
         expected: Option<u32>,
     ) -> Result<Vec<Station>, ClientError> {
         let hint = expected.map_or(0, |e| e as usize);
+        let began = AtomicBool::new(false);
         let rows = self
             .fetch(
                 &stations_path(cc),
                 TOTAL_LIST,
                 self.budget,
                 None,
-                |incoming| read_rows(incoming.body, hint),
+                |incoming| read_rows(incoming.body, hint, &began),
             )
             .await?
             .stations;
@@ -565,8 +596,32 @@ impl Client {
     /// with `L = max(100 000, 2 × stats)`, under `TOTAL_DIRECTORY` and `DIRECTORY_BUDGET`, with
     /// `If-None-Match` when `etag` is given (a 304 is [`DirectoryFetch::NotModified`]). The rows
     /// are parsed as the body arrives ([`read_rows`]) and checked by [`check_complete`] against
-    /// `L` and the stats count. Not ranked: the service ranks.
-    pub async fn directory(&self, etag: Option<String>) -> Result<DirectoryFetch, ClientError> {
+    /// `L` and the stats count. Not ranked: the service ranks. A failure says how much of the
+    /// directory had arrived ([`Received`]).
+    pub async fn directory(
+        &self,
+        etag: Option<String>,
+    ) -> Result<DirectoryFetch, DirectoryFailure> {
+        let began = AtomicBool::new(false);
+        self.directory_answer(etag, &began)
+            .await
+            .map_err(|error| DirectoryFailure {
+                received: match error {
+                    // Only the directory's own body sets `began`, so a stats answer that does not
+                    // parse is `Nothing`: its cost is a hundred bytes.
+                    _ if !began.load(Ordering::Relaxed) => Received::Nothing,
+                    ClientError::Parse(_) | ClientError::Truncated { .. } => Received::Whole,
+                    _ => Received::Part,
+                },
+                error,
+            })
+    }
+
+    async fn directory_answer(
+        &self,
+        etag: Option<String>,
+        began: &AtomicBool,
+    ) -> Result<DirectoryFetch, ClientError> {
         let start = self.timing.now();
         let stats = self
             .fetch_with_retries(&stats_path(), TOTAL_SMALL, self.budget)
@@ -584,7 +639,7 @@ impl Client {
                     if incoming.status == 304 {
                         return Ok(None);
                     }
-                    let rows = read_rows(incoming.body, hint).await?;
+                    let rows = read_rows(incoming.body, hint, began).await?;
                     Ok(Some((rows, incoming.etag)))
                 },
             )
@@ -1481,7 +1536,7 @@ mod tests {
         );
         let transport = FakeTransport::new(vec![ok(&stats(2000)), ok(&rows(999))]);
         let c = client(transport, FakeHosts::new(&["h"]), FakeTiming::new());
-        let err = block_on(c.directory(None)).unwrap_err();
+        let err = block_on(c.directory(None)).unwrap_err().error;
         assert!(
             matches!(
                 err,
@@ -1500,7 +1555,7 @@ mod tests {
     }
 
     fn directory_rows(c: &Client) -> Result<Vec<Station>, ClientError> {
-        match block_on(c.directory(None))? {
+        match block_on(c.directory(None)).map_err(|f| f.error)? {
             DirectoryFetch::Rows(r) => Ok(r.stations),
             DirectoryFetch::NotModified => panic!("a 200 is rows"),
         }
@@ -1883,7 +1938,7 @@ mod tests {
             Duration::from_secs(300),
         );
         let c = client(transport.clone(), FakeHosts::new(&["h"]), timing);
-        let err = block_on(c.directory(None)).unwrap_err();
+        let err = block_on(c.directory(None)).unwrap_err().error;
         assert!(
             matches!(err, ClientError::Exhausted { attempts: 2, .. }),
             "{err:?}"

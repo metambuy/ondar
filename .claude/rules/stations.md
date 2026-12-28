@@ -11,7 +11,9 @@ paths:
   (`discover.rs`, 0.1.2), with the measured fallbacks; the click endpoint
   once per play, **never retried** (a retry could be a second vote); cache countries 7 days and
   station lists 24 h, and serve the cache offline; the whole directory only when the search is opened,
-  at most once a week (`TTL_DIRECTORY`), with `If-None-Match` when an ETag is stored. The page's row does nothing on the station
+  at most once a week (`TTL_DIRECTORY`), with `If-None-Match` when an ETag is stored; after a failure the
+  next one waits by what this one cost (`Received`, F4): nothing received (offline), no wait; cut,
+  10 minutes; arrived and not usable, 24 hours; in memory. The page's row does nothing on the station
   already playing and resumes a paused one, so a double click is not two votes.
 - **The DB thread never awaits the network.** Fetches run on the service's own 2-worker runtime,
   coalesced per country; stale-while-revalidate. Every fetch ends with exactly one event, and
@@ -31,7 +33,7 @@ paths:
   Time Machine, attached read-only. Built fresh as `directory-next.sqlite` off the DB thread, then
   swapped in **one** DB-thread message: flush the statement cache, `DETACH`, rename, `ATTACH`, install
   the new folded index. Never written in place (freed pages would stay in the file). A staging file
-  left by a quit is deleted at the next open; a missing or corrupt directory reads as none.
+  left by a quit is deleted at the next open; the folder is made again at each build; a missing or corrupt directory reads as none.
 - **The no-country code is `""`** (P1), set at the landing. `country_arg` is the one validator: exactly
   `""`, or two letters once trimmed and upper-cased; anything else is `InvalidCountry`.
 - **`station_by_uuid`** (what a play records and clicks) reads the country lists, the directory, the

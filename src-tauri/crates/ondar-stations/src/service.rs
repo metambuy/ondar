@@ -24,8 +24,11 @@ use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot;
 
-use crate::cache::{Cache, CacheError, Stored, TTL_DIRECTORY, system_clock};
-use crate::client::{Client, ClientError, DirectoryFetch};
+use crate::cache::{
+    Cache, CacheError, Stored, TTL_DIRECTORY, WAIT_DIRECTORY_CUT, WAIT_DIRECTORY_UNUSABLE,
+    system_clock,
+};
+use crate::client::{Client, ClientError, DirectoryFailure, DirectoryFetch, Received};
 use crate::directory::{
     self, DirectoryBuilder, DirectoryIndex, DirectoryOutcome, Prepare, file_builder,
 };
@@ -481,6 +484,9 @@ struct Service {
     directory_pending: Option<Instant>,
     /// The last directory fetch's failure, cleared by the next landing or 304.
     directory_error: Option<String>,
+    /// Until when no directory fetch starts unless forced, on the cache's clock (F4): set by a
+    /// failure that cost a download. In memory: a relaunch asks again.
+    directory_wait_until: Option<i64>,
     /// Writes the directory file (the tests' gate holds it).
     builder: DirectoryBuilder,
     /// B7's positive control: the swap sleeps this long on this thread (zero outside it).
@@ -520,6 +526,7 @@ impl Service {
             directory_index: None,
             directory_pending: None,
             directory_error: None,
+            directory_wait_until: None,
             builder,
             swap_hold: Duration::ZERO,
         }
@@ -658,7 +665,8 @@ impl Service {
 
     /// Decision 3: fetch when there is no directory or its last check is 7 days old (`force`:
     /// whatever its age); never two fetches at once. Sends `If-None-Match` with the stored
-    /// `ETag`. Answers the state after the decision.
+    /// `ETag`. After a failure that cost a download, none starts for a while unless forced
+    /// ([`Service::directory_failed`]). Answers the state after the decision.
     fn directory_ensure(&mut self, force: bool) -> DirectoryState {
         if self.directory_pending.is_some() {
             return self.directory_state();
@@ -686,6 +694,9 @@ impl Service {
                 return self.directory_state();
             }
         }
+        if !force && self.directory_wait_until.is_some_and(|until| now < until) {
+            return self.directory_state();
+        }
         let known: Option<HashSet<String>> = match self.cache.countries() {
             Ok(Some(c)) => Some(c.items.into_iter().map(|c| c.code).collect()),
             _ => None,
@@ -707,7 +718,10 @@ impl Service {
         let tx = self.tx.clone();
         self.runtime.spawn(async move {
             let outcome = match client.directory(etag).await {
-                Err(e) => DirectoryOutcome::Failed(e.to_string()),
+                Err(DirectoryFailure { error, received }) => DirectoryOutcome::Failed {
+                    error: error.to_string(),
+                    received,
+                },
                 Ok(DirectoryFetch::NotModified) => DirectoryOutcome::NotModified,
                 Ok(DirectoryFetch::Rows(rows)) => {
                     log::info!("directory build start rows={}", rows.stations.len());
@@ -723,10 +737,14 @@ impl Service {
                             );
                             DirectoryOutcome::Built(Box::new(b))
                         }
-                        Ok(Err(e)) => DirectoryOutcome::Failed(e.to_string()),
-                        Err(e) => {
-                            DirectoryOutcome::Failed(format!("the build did not finish: {e}"))
-                        }
+                        Ok(Err(e)) => DirectoryOutcome::Failed {
+                            error: e.to_string(),
+                            received: Received::Whole,
+                        },
+                        Err(e) => DirectoryOutcome::Failed {
+                            error: format!("the build did not finish: {e}"),
+                            received: Received::Whole,
+                        },
                     }
                 }
             };
@@ -742,9 +760,9 @@ impl Service {
         let started = self.directory_pending.take();
         let mut swapped = false;
         match outcome {
-            DirectoryOutcome::Failed(e) => {
-                log::warn!("directory fetch failed: {e} (the stored directory, if any, stays)");
-                self.directory_error = Some(e);
+            DirectoryOutcome::Failed { error, received } => {
+                log::warn!("directory fetch failed: {error} (the stored directory, if any, stays)");
+                self.directory_failed(error, received);
             }
             DirectoryOutcome::NotModified => {
                 if let Err(e) = self.cache.touch_directory_check(self.cache.now()) {
@@ -752,6 +770,7 @@ impl Service {
                 }
                 log::info!("directory not modified (304)");
                 self.directory_error = None;
+                self.directory_wait_until = None;
             }
             DirectoryOutcome::Built(b) => {
                 let t_swap = Instant::now();
@@ -768,6 +787,7 @@ impl Service {
                             log::warn!("directory: the check stamp not written: {e}");
                         }
                         self.directory_error = None;
+                        self.directory_wait_until = None;
                         swapped = true;
                         let ms = |d: Duration| d.as_secs_f64() * 1e3;
                         log::info!("directory swap done swap_ms={:.1}", ms(t_swap.elapsed()));
@@ -789,7 +809,7 @@ impl Service {
                         if !self.cache.directory_attached().unwrap_or(false) {
                             self.directory_index = None;
                         }
-                        self.directory_error = Some(e.to_string());
+                        self.directory_failed(e.to_string(), Received::Whole);
                     }
                 }
             }
@@ -799,6 +819,22 @@ impl Service {
             (self.sink)(Event::CountriesUpdated {
                 outcome: RefreshOutcome::Landed,
             });
+        }
+    }
+
+    /// The state after a failed fetch, and how long the next one waits (F4): by what this one
+    /// cost, so a failure that received nothing (offline) waits for nothing and the next ask after
+    /// reconnecting fetches at once.
+    fn directory_failed(&mut self, error: String, received: Received) {
+        self.directory_error = Some(error);
+        let wait = match received {
+            Received::Nothing => None,
+            Received::Part => Some(WAIT_DIRECTORY_CUT),
+            Received::Whole => Some(WAIT_DIRECTORY_UNUSABLE),
+        };
+        self.directory_wait_until = wait.map(|w| self.cache.now() + w);
+        if let Some(w) = wait {
+            log::info!("directory: the next fetch waits {w} s (received {received:?})");
         }
     }
 
@@ -2135,6 +2171,164 @@ mod tests {
                 );
             }
         });
+    }
+
+    // ---- The review's F4 (2026-12-28): how long a failed fetch keeps the next one away ----
+
+    /// One ask, to its end: the state the fetch it started ended with, or `None` if it started
+    /// none (the state it answered was not `Fetching`).
+    async fn ask_directory(
+        h: &StationsHandle,
+        log: &Mutex<Vec<Event>>,
+        force: bool,
+    ) -> Option<DirectoryState> {
+        log.lock().unwrap().clear();
+        let answered = if force {
+            within(1000, h.directory_refresh()).await.unwrap()
+        } else {
+            within(1000, h.directory_ensure()).await.unwrap()
+        };
+        if !matches!(answered, DirectoryState::Fetching { .. }) {
+            return None;
+        }
+        settle_events(log).await;
+        Some(
+            directory_events(log)
+                .pop()
+                .expect("a fetch ends with one event"),
+        )
+    }
+
+    fn failed(state: Option<&DirectoryState>) -> bool {
+        matches!(state, Some(DirectoryState::Failed { .. }))
+    }
+
+    fn ready(state: Option<&DirectoryState>) -> bool {
+        matches!(state, Some(DirectoryState::Ready { .. }))
+    }
+
+    /// A directory whose body began and was cut, on all three attempts, is not asked for again
+    /// for 10 minutes: each ask may cost up to 81 MB. A cut before the body's first byte cost
+    /// nothing, and the next ask fetches at once. Fails if a cut download sets no wait (the code
+    /// before F4), or if a head with no body counts as a download.
+    #[test]
+    fn a_cut_directory_download_waits_ten_minutes() {
+        let cut = |bytes: &[u8]| -> crate::client::fakes::ChunkList {
+            let mut chunks: crate::client::fakes::ChunkList = Vec::new();
+            if !bytes.is_empty() {
+                chunks.push(Ok(bytes.to_vec()));
+            }
+            chunks.push(Err("connection reset".into()));
+            chunks
+        };
+        for (part, wait) in [(&DIRECTORY[..500], 600), (&DIRECTORY[..0], 0)] {
+            let (cache, now, _dir) = directory_cache("cut");
+            let transport = ChunkedTransport::new(
+                Some(295),
+                vec![
+                    cut(part),
+                    cut(part),
+                    cut(part),
+                    vec![Ok(DIRECTORY.to_vec())],
+                ],
+            );
+            let (sink, log) = events();
+            let client = client(transport.clone(), FakeHosts::new(&["h"]), FakeTiming::new());
+            let h = StationsService::start_with(cache, Arc::new(client), sink, false);
+            block_on(async {
+                assert!(failed(ask_directory(&h, &log, false).await.as_ref()));
+                assert_eq!(*transport.lists.lock().unwrap(), 3, "three attempts");
+                if wait > 0 {
+                    *now.lock().unwrap() = T0 + wait - 1;
+                    assert_eq!(ask_directory(&h, &log, false).await, None, "under {wait} s");
+                }
+                *now.lock().unwrap() = T0 + wait;
+                assert!(ready(ask_directory(&h, &log, false).await.as_ref()));
+            });
+        }
+    }
+
+    /// A directory that arrived whole and was not usable is not asked for again for 24 hours,
+    /// whatever refused it: the parse, the truncation guard, the file's build, or the swap,
+    /// which fails in `directory_built`, outside the fetch. The harness's forced refresh is
+    /// exempt. Fails if any of the four sets no wait, or a shorter one (each would download 81 MB
+    /// at the next opening of the search), or if a forced refresh waits.
+    #[test]
+    fn a_directory_that_arrived_and_was_not_usable_waits_a_day() {
+        const DAY: i64 = 24 * 3600;
+        let refuses: DirectoryBuilder =
+            Arc::new(|_, _, _| Err(std::io::Error::other("disk full").into()));
+        // Says it wrote the staging file and did not: the swap finds none.
+        let writes_nothing: DirectoryBuilder =
+            Arc::new(|dir, _, _| Ok(directory_file::staging_path(dir)));
+        for (refused_by, stats, body, builder) in [
+            ("parse", 295, b"<html>".as_slice(), file_builder()),
+            ("guard", 100_000, DIRECTORY, file_builder()),
+            ("build", 295, DIRECTORY, refuses),
+            ("swap", 295, DIRECTORY, writes_nothing),
+        ] {
+            let (cache, now, _dir) = directory_cache(refused_by);
+            let transport = FakeTransport::new(vec![
+                ok(&stats_body(stats)),
+                ok(body),
+                ok(&stats_body(stats)),
+                ok(body),
+            ]);
+            let (sink, log) = events();
+            let client = client(transport.clone(), FakeHosts::new(&["h"]), FakeTiming::new());
+            let h =
+                StationsService::start_with_builder(cache, Arc::new(client), sink, false, builder);
+            block_on(async {
+                let first = ask_directory(&h, &log, false).await;
+                assert!(failed(first.as_ref()), "{refused_by}: {first:?}");
+                assert_eq!(transport.calls(), 2, "{refused_by}");
+                *now.lock().unwrap() = T0 + DAY - 1;
+                assert_eq!(
+                    ask_directory(&h, &log, false).await,
+                    None,
+                    "{refused_by}: asked again under a day"
+                );
+                let forced = ask_directory(&h, &log, true).await;
+                assert!(failed(forced.as_ref()), "{refused_by}: {forced:?}");
+                assert_eq!(
+                    transport.calls(),
+                    4,
+                    "{refused_by}: a forced refresh waits for none"
+                );
+                *now.lock().unwrap() = T0 + DAY - 1 + DAY;
+                assert!(
+                    ask_directory(&h, &log, false).await.is_some(),
+                    "{refused_by}"
+                );
+            });
+        }
+    }
+
+    /// Offline, then connected again: the next ask fetches at once, on the same second, and
+    /// lands. No body was received, so nothing was spent: with the network down (the stats
+    /// request fails), and with the stats answered and the directory's request failing or
+    /// answered 503. Fails if one wait covers every failure (the brief's constraint on F4: the
+    /// review's F6 would then ask on the next show and be refused).
+    #[test]
+    fn an_offline_failure_waits_for_nothing() {
+        let down = || Err("dns error".to_string());
+        let stats = || ok(&stats_body(295));
+        for first in [
+            vec![down(), down(), down()],
+            vec![stats(), down(), down(), down()],
+            vec![stats(), status(503), status(503), status(503)],
+        ] {
+            let (cache, _now, _dir) = directory_cache("offline");
+            let script = [first, vec![stats(), ok(DIRECTORY)]].concat();
+            let calls = script.len();
+            let transport = FakeTransport::new(script);
+            let (h, log) = service_with(cache, transport.clone());
+            block_on(async {
+                assert!(failed(ask_directory(&h, &log, false).await.as_ref()));
+                assert!(ready(ask_directory(&h, &log, false).await.as_ref()));
+                assert_eq!(transport.calls(), calls);
+            });
+        }
     }
 
     /// A5 and P1, through the handle: `list_stations("")` is `NoDirectory` with no directory,

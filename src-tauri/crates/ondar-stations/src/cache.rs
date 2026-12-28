@@ -26,6 +26,12 @@ pub const TTL_STATIONS: i64 = 24 * 3600;
 /// How long the whole directory is fresh, seconds: 7 days (M5a part 2, decision 3: on demand,
 /// at most weekly), counted from its last check (a landing or a 304).
 pub const TTL_DIRECTORY: i64 = 7 * 24 * 3600;
+/// How long a directory download that was cut keeps the next one away, seconds (F4, 2026-12-28):
+/// each may cost up to 81 MB of the reader's connection and radio-browser's.
+pub const WAIT_DIRECTORY_CUT: i64 = 10 * 60;
+/// The same for a directory that arrived whole and could not be used: asked again, the answer
+/// would most likely be the same 81 MB.
+pub const WAIT_DIRECTORY_UNUSABLE: i64 = 24 * 3600;
 
 /// Unix seconds. Injected so the TTL tests use a fake clock, never `sleep`.
 pub type Clock = Arc<dyn Fn() -> i64 + Send + Sync>;

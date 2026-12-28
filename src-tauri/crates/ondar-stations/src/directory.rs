@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use crate::cache::CacheError;
-use crate::client::DirectoryRows;
+use crate::client::{DirectoryRows, Received};
 use crate::directory_file::DirectoryMeta;
 use crate::filter;
 use crate::model::Station;
@@ -107,7 +107,12 @@ pub enum DirectoryOutcome {
     /// A new file is built and waits to be swapped in.
     Built(Box<Built>),
     /// The fetch, the parse, the guard or the build failed; nothing changed.
-    Failed(String),
+    Failed {
+        /// The failure, as text.
+        error: String,
+        /// How much of the directory had arrived: how long the next fetch waits.
+        received: Received,
+    },
 }
 
 /// What the fetch task needs from the DB thread, read before it starts.
