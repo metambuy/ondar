@@ -2105,6 +2105,38 @@ mod tests {
         });
     }
 
+    /// The review's F8 (2026-12-28): the cache folder may be deleted while the app runs (it is in
+    /// `~/Library/Caches`), and the next build makes it again: with it gone, a first directory
+    /// lands, and with it gone again under an attached directory, so does the refresh. Fails if
+    /// the build does not create its folder: both end `Failed` until a relaunch.
+    #[test]
+    fn a_directory_folder_deleted_while_running_is_made_again() {
+        let (cache, _now, dir) = directory_cache("deleted");
+        let transport = FakeTransport::new(vec![
+            ok(&stats_body(295)),
+            ok(DIRECTORY),
+            ok(&stats_body(295)),
+            ok(DIRECTORY),
+        ]);
+        let (h, log) = service_with(cache, transport);
+        block_on(async {
+            for generation in [1, 2] {
+                std::fs::remove_dir_all(&dir).unwrap();
+                log.lock().unwrap().clear();
+                within(1000, h.directory_refresh()).await.unwrap();
+                settle_events(&log).await;
+                assert_eq!(
+                    directory_events(&log),
+                    [DirectoryState::Ready {
+                        generation,
+                        age_secs: 0,
+                        rows: KEPT
+                    }]
+                );
+            }
+        });
+    }
+
     /// A5 and P1, through the handle: `list_stations("")` is `NoDirectory` with no directory,
     /// then, after a landing, the no-country rows (each with code `""`, `Cached`); the
     /// countries list carries "No country" (code `""`, its own group, last, the count of those

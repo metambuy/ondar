@@ -65,7 +65,8 @@ pub fn remove_staging(dir: &Path) -> std::io::Result<()> {
 
 /// Build `directory-next.sqlite` in `dir` from `ranked` (already ranked, in rank order, with
 /// their stored country codes) and `meta`, closed and synced; returns its path. Any earlier
-/// staging file is deleted first. Runs off the DB thread: it opens its own connection.
+/// staging file is deleted first, and `dir` is created if it is gone. Runs off the DB thread: it
+/// opens its own connection.
 pub fn build(dir: &Path, ranked: &[Station], meta: &DirectoryMeta) -> Result<PathBuf, CacheError> {
     write(dir, ranked, meta, None)
 }
@@ -88,6 +89,8 @@ fn write(
     meta: &DirectoryMeta,
     cut: Option<usize>,
 ) -> Result<PathBuf, CacheError> {
+    // The folder is a cache folder, which may be deleted while the app runs (F8, 2026-12-28).
+    std::fs::create_dir_all(dir)?;
     remove_staging(dir)?;
     let path = staging_path(dir);
     let mut conn = Connection::open(&path)?;
