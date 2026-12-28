@@ -4,7 +4,7 @@
 // test's comment states what it pins and what it would have to see to fail.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { ListedStations, MapHit, SearchResult, SearchScope, Station, StationsUpdated } from "../api";
+import type { DirectoryState, ListedStations, MapHit, SearchResult, SearchScope, Station, StationsUpdated } from "../api";
 import { NO_COUNTRY_GLYPH } from "./flag";
 import StationList from "./StationList";
 import type { ListSource } from "./source";
@@ -16,6 +16,7 @@ const mock = vi.hoisted(() => {
   const stationsListeners: ((u: unknown) => void)[] = [];
   const recentsListeners: (() => void)[] = [];
   const stateListeners: ((s: unknown) => void)[] = [];
+  const directoryListeners: ((s: unknown) => void)[] = [];
   const plays: Station[] = [];
   let resumes = 0;
   const defer = (what: string) =>
@@ -27,6 +28,7 @@ const mock = vi.hoisted(() => {
     stationsListeners,
     recentsListeners,
     stateListeners,
+    directoryListeners,
     plays,
     resumed: () => resumes,
     play: (s: Station) => {
@@ -39,6 +41,10 @@ const mock = vi.hoisted(() => {
     },
     onState: (cb: (s: unknown) => void) => {
       stateListeners.push(cb);
+      return Promise.resolve(() => {});
+    },
+    onDirectoryState: (cb: (s: unknown) => void) => {
+      directoryListeners.push(cb);
       return Promise.resolve(() => {});
     },
     listStations: (countryCode: string) => defer(`cc:${countryCode}`),
@@ -68,6 +74,7 @@ vi.mock("../api", () => ({
   onStationsUpdated: mock.onStationsUpdated,
   onRecentsUpdated: mock.onRecentsUpdated,
   onState: mock.onState,
+  onDirectoryState: mock.onDirectoryState,
 }));
 
 function station(name: string, cc: string): Station {
@@ -112,6 +119,7 @@ const reject = (r: Deferred, e: unknown) => act(async () => r.reject(e));
 const offline = { code: "stations", message: "radio-browser unreachable after 3 attempt(s) in 3.01s" };
 const emit = (u: StationsUpdated) => act(async () => mock.stationsListeners.forEach((cb) => cb(u)));
 const emitRecents = () => act(async () => mock.recentsListeners.forEach((cb) => cb()));
+const emitDirectory = (s: DirectoryState) => act(async () => mock.directoryListeners.forEach((cb) => cb(s)));
 const emitState = (kind: string) => act(async () => mock.stateListeners.forEach((cb) => cb({ kind })));
 let cleared = 0;
 // The countries the list asked `Panel` to select (the switching click).
@@ -155,6 +163,7 @@ afterEach(() => {
   mock.stationsListeners.length = 0;
   mock.recentsListeners.length = 0;
   mock.stateListeners.length = 0;
+  mock.directoryListeners.length = 0;
   mock.plays.length = 0;
   cleared = 0;
   switched.length = 0;
@@ -804,6 +813,37 @@ describe("StationList", () => {
     expect(whats()[1]).toBe("search: only:now:200");
     await resolve(requests()[1], found([station("Nowhere", "")]));
     expect(line()).toBe("1 match with no country");
+  });
+
+  // S14. "No country" is served from the directory, so it follows `directory:state` and not
+  //      `stations:updated`, never sent for `""` (the review's F1, 2026-12-28): a refresh that ended
+  //      ready → asked again, the new rows and no `refreshing…`; one that failed → the flag cleared,
+  //      `could not refresh`, and nothing asked. A country's list and ★ ignore both. Fails if the
+  //      list stays on `refreshing…` with the old rows until the next show, if a failure asks
+  //      again, or if every list re-asks on a directory event.
+  it("S14. the no-country list follows the directory's refresh", async () => {
+    const ready: DirectoryState = { state: "ready", gen: 2, age_secs: 0, rows: 2 };
+    const failed: DirectoryState = { state: "failed", error: "offline", has_directory: true };
+    const view = render(list(country("")));
+    await resolve(requests()[0], listed("", ["Nowhere"], true));
+    expect(line()).toBe("1 stations with no country · cached 60 min ago · refreshing…");
+    await emitDirectory(failed);
+    expect(line()).toBe("1 stations with no country · cached 60 min ago · could not refresh");
+    expect(whats()).toEqual(["cc:"]);
+    await emitDirectory(ready);
+    expect(whats()).toEqual(["cc:", "cc:"]);
+    await resolve(requests()[1], listed("", ["Nowhere", "Elsewhere"]));
+    expect(line()).toBe("2 stations with no country · cached 60 min ago");
+    expect(screen.getByText("Elsewhere")).toBeTruthy();
+    view.rerender(list(country("FR")));
+    await resolve(requests()[2], listed("FR", ["FIP"], true));
+    await emitDirectory(ready);
+    await emitDirectory(failed);
+    expect(line()).toBe("1 stations in France · cached 60 min ago · refreshing…");
+    view.rerender(list(mine));
+    const asked = whats().length;
+    await emitDirectory(ready);
+    expect(whats()).toHaveLength(asked);
   });
 
   // S11. The count line without a search: the country's kept rows, thousands grouped with a

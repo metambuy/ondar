@@ -67,6 +67,8 @@ const plays: string[] = [];
 let directoryReply: DirectoryState = { state: "none" };
 let ensureReply: Promise<DirectoryState> | null = null;
 let ensures = 0;
+// Both `Panel` and the station list hear it: `directoryListener` tells every one registered.
+const directoryListeners: ((s: DirectoryState) => void)[] = [];
 let directoryListener: ((s: DirectoryState) => void) | null = null;
 
 vi.mock("../api", () => {
@@ -138,7 +140,8 @@ vi.mock("../api", () => {
       return Promise.resolve(() => {});
     },
     onDirectoryState: (cb: (s: DirectoryState) => void) => {
-      directoryListener = cb;
+      directoryListeners.push(cb);
+      directoryListener = (s) => directoryListeners.forEach((l) => l(s));
       return Promise.resolve(() => {});
     },
     onStreamInfo: listener,
@@ -169,6 +172,7 @@ beforeEach(() => {
   ensureReply = null;
   ensures = 0;
   directoryListener = null;
+  directoryListeners.length = 0;
 });
 afterEach(() => {
   cleanup();

@@ -27,6 +27,7 @@ vi.mock("../api", () => ({
   stations: { listStations: mock.listStations, listFavourites: () => new Promise(() => {}), listRecents: () => new Promise(() => {}) },
   audio: { play: () => Promise.resolve(), resume: () => Promise.resolve() },
   onStationsUpdated: () => Promise.resolve(() => {}),
+  onDirectoryState: () => Promise.resolve(() => {}),
   onRecentsUpdated: () => Promise.resolve(() => {}),
   onState: () => Promise.resolve(() => {}),
 }));

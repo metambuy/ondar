@@ -71,7 +71,7 @@ error, logged at ERROR). The page never checks the feed, compares versions or re
 `playback:station` (a `Station`, on every play; never cleared),
 `stations:updated` and `countries:updated` (`outcome` `landed` → re-request; `failed` → keep the
 list, clear `refreshing`, do **not** re-request), `directory:state` (a `DirectoryState`, once per directory
-fetch, at its end), `recents:updated`, `panel:layout` (a
+fetch, at its end; it is also the no-country list's `ready` → re-request, `failed` → clear), `recents:updated`, `panel:layout` (a
 `PanelLayout`; the page mirrors it and computes none of it), `map:changed` (no payload: pull),
 `update:available` (an `UpdateAvailable { version, notes }`, only when the launch check found a
 newer version; the page shows the line and reports the click).

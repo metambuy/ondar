@@ -17,7 +17,8 @@
 //   stores are asked together and land as one reply under one key, so the guard covers them
 //   whole: a late half can never mix with a newer list.
 // - **After a refresh:** `landed` → ask again; `failed` → Rust says the expired list stays, so
-//   clear the flag it set and do not ask again (an offline page would otherwise loop).
+//   clear the flag it set and do not ask again (an offline page would otherwise loop). A country's
+//   refresh ends with `stations:updated`; the no-country list's is the directory's, `directory:state`.
 // - **An error belongs to its source:** a source change clears it before the new request; a
 //   show keeps it, as it keeps a list, until the re-request answers (`/code-review` finding 4).
 //
@@ -73,7 +74,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { defaultRangeExtractor, useVirtualizer } from "@tanstack/react-virtual";
 import type { Range } from "@tanstack/react-virtual";
-import { audio, onRecentsUpdated, onState, onStationsUpdated, stations } from "../api";
+import { audio, onDirectoryState, onRecentsUpdated, onState, onStationsUpdated, stations } from "../api";
 import type { MapHit, PlaybackState, SearchResult, SearchScope, Station } from "../api";
 import {
   measureMode,
@@ -324,16 +325,23 @@ function StationList({
   }, []);
 
   useEffect(() => {
-    const un1 = onStationsUpdated((u) => {
+    // The refresh of `cc`'s list ended.
+    const refreshed = (cc: string, landed: boolean) => {
       const current = sourceRef.current;
-      if (current.kind !== "country" || u.country_code !== current.cc) return;
-      if (u.outcome === "landed") load(current);
+      if (current.kind !== "country" || cc !== current.cc) return;
+      if (landed) load(current);
       else
         setList((l) =>
           l && l.key === sourceKey(current) && l.meta !== null
             ? { ...l, meta: { ...l.meta, refreshing: false }, failed: true }
             : l,
         );
+    };
+    const un1 = onStationsUpdated((u) => refreshed(u.country_code, u.outcome === "landed"));
+    // "No country" is served from the directory: its refresh is the directory's (F1), and
+    // `stations:updated` never names it.
+    const un3 = onDirectoryState((s) => {
+      if (s.state === "ready" || s.state === "failed") refreshed("", s.state === "ready");
     });
     const un2 = onRecentsUpdated(() => {
       if (sourceRef.current.kind === "mine") load(sourceRef.current);
@@ -341,6 +349,7 @@ function StationList({
     return () => {
       un1.then((un) => un());
       un2.then((un) => un());
+      un3.then((un) => un());
     };
   }, []);
 
