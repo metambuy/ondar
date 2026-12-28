@@ -468,6 +468,95 @@ describe("Panel's dot filter", () => {
     expect(rows()).toEqual(["B"]);
   });
 
+  // S5. The search open and the focus outside the field: a letter goes to the field, focused and
+  //     appended to the query, wherever the focus was lost to: the page (where WebKit leaves it
+  //     after a click on a button), a result row, the toggle (the review's F2, 2026-12-28). Fails
+  //     if the listener ignores letters while the search is open, or replaces the query.
+  it("S5. with the search open, a letter typed outside the field is appended to it", async () => {
+    directoryReply = { state: "ready", gen: 1, age_secs: 0, rows: 3 };
+    searchRows = [row("PT", "A")];
+    await expandedWithPT();
+    act(() => fireEvent.click(magnifier()));
+    fireEvent.change(field()!, { target: { value: "a" } });
+    await settle();
+    const lostTo: [string, () => HTMLElement][] = [
+      ["b", () => document.body],
+      ["c", () => screen.getByRole("button", { name: "Play A" })],
+      ["d", () => screen.getByRole("button", { name: "Portugal only" })],
+    ];
+    let typed = "a";
+    for (const [key, to] of lostTo) {
+      act(() => {
+        field()!.blur();
+        to().focus();
+      });
+      expect(document.activeElement).not.toBe(field());
+      expect(fireEvent.keyDown(to(), { key })).toBe(false);
+      await settle();
+      typed += key;
+      expect(field()!.value).toBe(typed);
+      expect(document.activeElement).toBe(field());
+    }
+    expect(searches[searches.length - 1]).toBe("all:abcd");
+  });
+
+  // S6. What S5 must leave alone. A letter typed in the field is the field's: the listener neither
+  //     adds it (it would land twice) nor stops it. Space and Enter on a focused row are the row's,
+  //     and ⌘-letters are not typing. A field with nothing to search takes nothing. Esc from
+  //     outside the field still closes the search first. Fails if any of them reaches the query.
+  it("S6. a letter in the field lands once; Space, Enter, shortcuts and Esc are not typing", async () => {
+    searchRows = [row("PT", "A")];
+    await expandedWithPT();
+    act(() => fireEvent.click(magnifier()));
+    fireEvent.change(field()!, { target: { value: "a" } });
+    await settle();
+    expect(fireEvent.keyDown(field()!, { key: "b" })).toBe(true);
+    await settle();
+    expect(field()!.value).toBe("a");
+    const rowButton = screen.getByRole("button", { name: /^Play / });
+    act(() => rowButton.focus());
+    for (const key of [{ key: " " }, { key: "Enter" }, { key: "k", metaKey: true }]) {
+      expect(fireEvent.keyDown(rowButton, key)).toBe(true);
+    }
+    await settle();
+    expect(field()!.value).toBe("a");
+    expect(document.activeElement).toBe(rowButton);
+    esc();
+    await settle();
+    expect(field()).toBeNull();
+    expect(escapes).toBe(0);
+  });
+
+  // S7. The toggle keeps the focus in the field: its mouse press is prevented, which is what would
+  //     move the focus (WebKit's, to the page), and its click still limits the search. Fails if the
+  //     press goes through.
+  it("S7. a click on the toggle leaves the field focused", async () => {
+    directoryReply = { state: "ready", gen: 1, age_secs: 0, rows: 3 };
+    await expandedWithPT();
+    act(() => fireEvent.click(magnifier()));
+    fireEvent.change(field()!, { target: { value: "a" } });
+    await settle();
+    const toggle = screen.getByRole("button", { name: "Portugal only" });
+    expect(fireEvent.mouseDown(toggle)).toBe(false);
+    fireEvent.click(toggle);
+    await settle();
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(field());
+  });
+
+  // S8. Offline with nothing to search the field is disabled, and takes no letter from outside
+  //     either. Fails if the listener writes into a disabled field.
+  it("S8. a disabled field takes no letters", async () => {
+    render(<Panel />);
+    await settle();
+    act(() => fireEvent.click(magnifier()));
+    await settle();
+    expect(field()!.disabled).toBe(true);
+    fireEvent.keyDown(document.body, { key: "b" });
+    await settle();
+    expect(field()!.value).toBe("");
+  });
+
   // D1. Opening the search asks Rust for the directory, once each time it opens; the search is the
   //     country's while there is none, goes across countries as soon as the first one lands, and
   //     stays across during a refresh and after one that failed (A4); the toggle limits it to the

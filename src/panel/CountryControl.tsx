@@ -26,6 +26,7 @@
 // then "Small states" and "Territories" as `<optgroup>`s (Martín, 2026-10-30): a heading says
 // why Monaco is at the bottom, where a bare line would not.
 import { useEffect, useState } from "react";
+import type { RefObject } from "react";
 import { onCountriesUpdated, stations } from "../api";
 import type { Country, CountryGroup, DirectoryState, ListedCountries } from "../api";
 import { directoryLine, hasDirectory } from "./directory";
@@ -49,6 +50,8 @@ type Props = {
   searchOpen: boolean;
   /** The search field's text. `Panel`'s. */
   query: string;
+  /** The search field, which `Panel` focuses for a letter typed elsewhere. */
+  searchField: RefObject<HTMLInputElement>;
   /** Nothing to search (no list for the country, offline): the field opens disabled. */
   searchDisabled: boolean;
   /** Where the directory stands, or `null` before Rust has said. `Panel`'s. */
@@ -91,6 +94,7 @@ export default function CountryControl({
   onCountries,
   searchOpen,
   query,
+  searchField,
   searchDisabled,
   directory,
   countryOnly,
@@ -152,6 +156,7 @@ export default function CountryControl({
       <div className={styles.stack}>
         <div className={styles.row} data-measure="country_row">
           <input
+            ref={searchField}
             type="search"
             className={styles.grow}
             data-measure="search_field"
@@ -169,6 +174,8 @@ export default function CountryControl({
             aria-pressed={!across || countryOnly}
             disabled={!across}
             title={only}
+            // The press would take the focus off the field; the click still comes.
+            onMouseDown={(e) => e.preventDefault()}
             onClick={onToggleCountryOnly}
           >
             <span className={styles.nowrapClamp}>{only}</span>

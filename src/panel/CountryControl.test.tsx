@@ -53,6 +53,7 @@ function Harness({ onSelect, searchDisabled = false, directory = ready }: Harnes
       onCountries={() => {}}
       searchOpen={open}
       query={query}
+      searchField={{ current: null }}
       searchDisabled={searchDisabled}
       directory={directory}
       countryOnly={only}

@@ -32,9 +32,9 @@ function cycle(): { reps: number; firstMs: number; periodMs: number; upMs: numbe
   return { reps: num("reps", 5), firstMs: 10_000, periodMs: num("period", 3_000), upMs: num("up", 2_000) };
 }
 
-/** A key that opens the search when typed outside a field (M5a commit 7): one printable
- * character, not Space (a row's activation), with no modifier but Shift. */
-function opensSearch(e: KeyboardEvent): boolean {
+/** A key that types into the search when pressed outside a field (M5a commit 7; F2): it opens the
+ * search, or goes to the field of an open one. One printable character, not Space (a row's activation), with no modifier but Shift. */
+function typesIntoSearch(e: KeyboardEvent): boolean {
   if (e.key.length !== 1 || e.key === " " || e.metaKey || e.ctrlKey || e.altKey) return false;
   const t = e.target;
   return !(t instanceof HTMLInputElement || t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement);
@@ -85,6 +85,7 @@ export default function Panel() {
   const [searchOpen, setSearchOpenState] = useState(false);
   const searchOpenRef = useRef(false);
   const [query, setQuery] = useState("");
+  const searchField = useRef<HTMLInputElement>(null);
   const [listFailed, setListFailed] = useState(false);
   // M5a part 2: the directory as Rust last reported it, the `gen` of the last one ready (a fetch
   // running or failed names none), and whether the search is limited to the selected country. The
@@ -380,7 +381,9 @@ export default function Panel() {
     // told; the next Esc hides. M5a commit 7, the order on the transport pane: (1) the search
     // open → close it; (2) else a dot filter → clear it; (3) else Rust hides. In About it always
     // hides (D8). And typing opens: a printable key outside a field opens the search seeded
-    // with it (the select keeps its type-ahead). All read through refs: this listener is
+    // with it (the select keeps its type-ahead); with the search open and the focus elsewhere (a
+    // click on a button leaves it on the page in WebKit) it focuses the field and is appended to
+    // the query, unless the field is disabled (F2). All read through refs: this listener is
     // registered once, and its closure holds the mount's values.
     const onKeyDown = (e: KeyboardEvent) => {
       const transport = viewRef.current !== "about";
@@ -389,9 +392,15 @@ export default function Panel() {
         if (transport && searchOpenRef.current) closeSearch();
         else if (transport && dotFilterRef.current !== null) setDotFilter(null);
         else void panel.escape();
-      } else if (transport && !searchOpenRef.current && opensSearch(e)) {
-        e.preventDefault();
-        openSearch(e.key);
+      } else if (transport && typesIntoSearch(e)) {
+        if (!searchOpenRef.current) {
+          e.preventDefault();
+          openSearch(e.key);
+        } else if (searchField.current !== null && !searchField.current.disabled) {
+          e.preventDefault();
+          searchField.current.focus();
+          setQuery((q) => q + e.key);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -428,6 +437,7 @@ export default function Panel() {
           onCountries={onCountries}
           searchOpen={searchOpen}
           query={query}
+          searchField={searchField}
           searchDisabled={listFailed && !hasDirectory(directory)}
           directory={directory}
           countryOnly={countryOnly}
