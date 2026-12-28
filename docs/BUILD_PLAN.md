@@ -581,12 +581,15 @@ state has a test.
     nothing).
   - Commit 9's map alone is 3 ms (median) and 11 ms (p90) slower than 0.1.5's (80/96 against 77/85),
     equal up to "dots ready": the difference is in the page. Not diagnosed.
-- **BLOCKS THE NEXT RELEASE (Martín, 2026-12-28): the search field takes no keys after the country
-  select** (seen by hand 2026-12-28, not reproduced; ONDAR.md, "M5a part 2"). It blocks neither the
-  review's fixes nor the merge of M5a part 2. It blocks until Martín has done five launches in the
-  failures' own conditions: the first show after a launch, the country chosen in the select about 20 s
-  in, then the search opened and typed into. If it is seen: note the frontmost app and whether it was
-  the first show after the launch.
+- **Open, cause unknown: the search field takes no keys after the country select** (seen by hand
+  2026-12-28, not reproduced; ONDAR.md, "M5a part 2"). **It no longer blocks a release:** Martín's
+  condition, five launches in the failures' own conditions, was met the same day. Five separate launches,
+  every one typed into Ondar, the first country chosen in each fetched fresh: CL 21 s after the show,
+  PE 16 s, GH 13 s, FI 37 s (in the second show, not the first), VN 19 s
+  (`_handover/m5a2/byhand/plain-{164531,165021,165100,165128,165218}.log`; the frontmost app is not in
+  the logs). That neither explains nor fixes it: a failure in 1 launch of 5 would pass such a test about
+  one time in three. If it is seen: note the frontmost app and whether it was the first show after the
+  launch.
 - **M5a part 2's review backlog** (2026-12-28, `_handover/m5a2-code-review-2026-12-28.md`; F1, F2, F4, F5,
   F6 and F8 fixed before the merge):
   - F3: the directory is deduplicated across countries (`directory.rs`, `filter::rank` over all rows), so
@@ -598,6 +601,11 @@ state has a test.
     2026-12-14): a first launch whose countries request failed or was slow.
   - F10: with the host lookup timing out twice (5 s each), a list gets two attempts and not three:
     204 s against `RETRY_BUDGET`'s 200.
+  - From the chat's reading of the fixes (2026-12-28), F2: with the search open and the focus outside the
+    field, Backspace, paste and a dead key (`´`) do nothing; only plain characters are carried to the field.
+  - From the same reading, F5: a directory refused by the floor waits 24 h even when the answer was a few
+    bytes (`[]`), so a first-time user who meets a broken server searches one country until a relaunch or
+    the next day.
 - **The panel is not marked as preventing activation** (2026-12-28; tauri-nspanel #139, merged
   2026-10-08, after our pin): take the fix by a newer pin or by the one call, with the show, hide and
   dismissal checks repeated.

@@ -20,6 +20,8 @@ Lista de países, lista de emisoras con búsqueda, reproducir y pausar, volumen,
 
 En los países pequeños (Bélgica, Suiza, Malta, la mayoría de las islas) los botones de zoom del mapa apenas hacen nada todavía. Las teclas multimedia de siguiente y anterior aún no hacen nada, y las teclas de volumen cambian el volumen del Mac, no el control de Ondar. Si un altavoz o unos auriculares Bluetooth pierden la conexión, Ondar puede seguir sonando por los altavoces del Mac; está previsto corregirlo. Al conectar unos auriculares al jack mientras suena, el sonido se detiene unos tres segundos y luego continúa en ellos. No hay temporizador de apagado. El icono de la barra de menús no se anima mientras reproduce. Algunas emisiones no se reproducirán: las emisiones HE-AAC v2 y Opus, y algunas emisoras cuya emisión simplemente está caída. Cuando una emisión falla, la app lo dice; si no lo dice, dímelo.
 
+Un problema conocido, visto en mi Mac y aún sin explicación: justo después de elegir un país, puede que al escribir en la búsqueda no pase nada y que las letras vayan a la app que estabas usando antes. Cierra el panel y vuelve a abrirlo. Si te pasa, dime qué app era.
+
 ## Qué quiero saber
 
 Cualquier cosa que te haya confundido, cualquier cosa que se haya roto, cualquier cosa que esperabas y no encontraste. Con tres líneas basta: qué hiciste, qué esperabas, qué pasó. Una captura de pantalla ayuda. Envíamelo por el mismo canal por el que te he enviado esto.

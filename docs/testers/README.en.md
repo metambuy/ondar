@@ -20,6 +20,8 @@ Country list, station list with search, play and pause, volume, favourites and r
 
 On small countries (Belgium, Switzerland, Malta, most islands) the map's zoom buttons do little or nothing yet. The next and previous media keys do nothing yet, and the volume keys change the Mac's volume, not Ondar's slider. If a Bluetooth speaker or headphones lose their connection, Ondar may keep playing through the Mac's speakers; a fix is planned. Plugging headphones into the jack while playing pauses the sound for about three seconds, then it continues in them. No sleep timer. The menu bar icon does not animate while playing. Some streams will not play: HE-AAC v2 and Opus streams, and some stations whose stream is simply down. When a stream fails, the app says so; if it does not, tell me.
 
+One known problem, seen on my Mac and not explained yet: right after you choose a country, typing in the search may do nothing, and the letters may go to the app you were using before. Close the popover and open it again. If this happens to you, tell me which app that was.
+
 ## What I want to hear
 
 Anything that confused you, anything that broke, anything you expected and did not find. Three lines are enough: what you did, what you expected, what happened. A screenshot helps. Send it on the same channel I sent you this on.
