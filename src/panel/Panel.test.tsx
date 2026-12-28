@@ -493,6 +493,30 @@ describe("Panel's dot filter", () => {
     expect(searches[searches.length - 1]).toBe("PT:abc");
   });
 
+  // D1b. A show with the search still open asks for the directory again: opened offline, the
+  //      popover hidden, the network back, the next show starts the download with no reopening
+  //      (the review's F6, 2026-12-28). A show with the search closed asks nothing, nor does a
+  //      resize. Fails if only opening the search asks, or if every show does.
+  it("D1b. a show with the search open asks for the directory, and with it closed does not", async () => {
+    await expandedWithPT();
+    const event = (generation: number, transition: "show" | "resize") =>
+      act(async () => layoutListener!({ ...layout, generation, transition }));
+    await event(1, "show");
+    expect(ensures).toBe(0);
+    directoryReply = { state: "failed", error: "offline", has_directory: false };
+    act(() => fireEvent.click(magnifier()));
+    await settle();
+    expect(ensures).toBe(1);
+    expect(screen.getByText("All countries need one download · Portugal only for now")).toBeTruthy();
+    await event(2, "resize");
+    expect(ensures).toBe(1);
+    directoryReply = { state: "fetching", has_directory: false };
+    await event(3, "show");
+    expect(ensures).toBe(2);
+    await settle();
+    expect(screen.getByText("Searching Portugal only · all countries in a moment")).toBeTruthy();
+  });
+
   // D2. The event and the calls' answers are separate channels: a fetch that ends at once can report
   //     `ready` before `directory_ensure`'s older "fetching" is delivered. The later delivery is
   //     dropped. Fails if it wins: the page would say "in a moment" with the directory there.

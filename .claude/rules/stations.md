@@ -10,7 +10,8 @@ paths:
   from `all.api.radio-browser.info`'s addresses, each reverse-looked-up, through the system resolver
   (`discover.rs`, 0.1.2), with the measured fallbacks; the click endpoint
   once per play, **never retried** (a retry could be a second vote); cache countries 7 days and
-  station lists 24 h, and serve the cache offline; the whole directory only when the search is opened,
+  station lists 24 h, and serve the cache offline; the whole directory only when the search is opened
+  or the popover shown with it open,
   at most once a week (`TTL_DIRECTORY`), with `If-None-Match` when an ETag is stored; after a failure the
   next one waits by what this one cost (`Received`, F4): nothing received (offline), no wait; cut,
   10 minutes; arrived and not usable, 24 hours; in memory. The page's row does nothing on the station

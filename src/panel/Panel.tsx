@@ -89,7 +89,7 @@ export default function Panel() {
   // M5a part 2: the directory as Rust last reported it, the `gen` of the last one ready (a fetch
   // running or failed names none), and whether the search is limited to the selected country. The
   // state comes by an event and by two calls (the mount read, and `directoryEnsure` when the field
-  // opens), with no order between the channels: a call's answer is taken only if no event came
+  // opens and on a show with it open), with no order between the channels: a call's answer is taken only if no event came
   // since it was made, as an event is the end of a fetch and the answer may be from before it.
   const [directory, setDirectory] = useState<DirectoryState | null>(null);
   const [directoryGen, setDirectoryGen] = useState<number | null>(null);
@@ -157,6 +157,12 @@ export default function Panel() {
   // getter's answer on mount is generation 0 and is not a show, so the mount request is the
   // effects' own first run, not a bump.
   const [showGeneration, setShowGeneration] = useState(0);
+  // A show with the search still open asks for the directory again, as opening it does: opened
+  // offline, it starts the download once reconnected (the review's F6). Rust decides whether it
+  // fetches.
+  useEffect(() => {
+    if (showGeneration > 0 && searchOpenRef.current) askDirectory(stations.directoryEnsure);
+  }, [showGeneration, askDirectory]);
   // The station playing, as Rust holds it (M5e1, decision 5): mirrored from `playback:station`
   // and the `get_station` mount read, never set by a click — a media key can play a station with
   // the popover closed. Whether anything is audible is Rust's too (`playback:state`).
