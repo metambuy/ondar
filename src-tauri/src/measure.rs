@@ -492,7 +492,7 @@ mod tests {
                 on_event.store(true, Ordering::Relaxed);
             }
         });
-        let stations = StationsService::start_with(cache, Arc::new(client), sink, true);
+        let stations = StationsService::start_with(cache, Arc::new(client), sink, true, 100);
         stations.set_swap_hold(Duration::from_millis(300));
         tauri::async_runtime::block_on(stations.directory_refresh()).unwrap();
 

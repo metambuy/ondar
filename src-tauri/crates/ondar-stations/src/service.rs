@@ -30,7 +30,8 @@ use crate::cache::{
 };
 use crate::client::{Client, ClientError, DirectoryFailure, DirectoryFetch, Received};
 use crate::directory::{
-    self, DirectoryBuilder, DirectoryIndex, DirectoryOutcome, Prepare, file_builder,
+    self, DirectoryBuilder, DirectoryIndex, DirectoryOutcome, MIN_DIRECTORY_ROWS, Prepare,
+    file_builder,
 };
 use crate::directory_file;
 use crate::filter;
@@ -358,7 +359,7 @@ impl StationsService {
                         None => log::info!("directory: none at {}", dir.display()),
                     }
                 }
-                Self::start_with(cache, client, sink, clicks_suppressed)
+                Self::start_with(cache, client, sink, clicks_suppressed, MIN_DIRECTORY_ROWS)
             }
             Err(reason) => {
                 log::error!("stations service not started: {reason}");
@@ -367,14 +368,23 @@ impl StationsService {
         }
     }
 
-    /// The pieces injected — the tests' entry point.
+    /// The pieces injected — the tests' entry point. `directory_floor`: the fewest usable rows a
+    /// new directory may have ([`MIN_DIRECTORY_ROWS`] in production; the fixtures hold 292).
     pub fn start_with(
         cache: Cache,
         client: Arc<Client>,
         sink: EventSink,
         clicks_suppressed: bool,
+        directory_floor: usize,
     ) -> StationsHandle {
-        Self::start_with_builder(cache, client, sink, clicks_suppressed, file_builder())
+        Self::start_with_builder(
+            cache,
+            client,
+            sink,
+            clicks_suppressed,
+            file_builder(),
+            directory_floor,
+        )
     }
 
     /// [`StationsService::start_with`] with the directory file's writer given (the tests hold
@@ -385,9 +395,18 @@ impl StationsService {
         sink: EventSink,
         clicks_suppressed: bool,
         builder: DirectoryBuilder,
+        directory_floor: usize,
     ) -> StationsHandle {
         let (tx, rx) = mpsc::channel::<Msg>();
-        let mut svc = Service::new(cache, client, sink, tx.clone(), clicks_suppressed, builder);
+        let mut svc = Service::new(
+            cache,
+            client,
+            sink,
+            tx.clone(),
+            clicks_suppressed,
+            builder,
+            directory_floor,
+        );
         let handle = StationsHandle {
             inner: Handle::Live(tx),
         };
@@ -489,6 +508,8 @@ struct Service {
     directory_wait_until: Option<i64>,
     /// Writes the directory file (the tests' gate holds it).
     builder: DirectoryBuilder,
+    /// The fewest usable rows a new directory may have.
+    directory_floor: usize,
     /// B7's positive control: the swap sleeps this long on this thread (zero outside it).
     swap_hold: Duration,
 }
@@ -501,6 +522,7 @@ impl Service {
         tx: mpsc::Sender<Msg>,
         clicks_suppressed: bool,
         builder: DirectoryBuilder,
+        directory_floor: usize,
     ) -> Service {
         #[allow(
             clippy::expect_used,
@@ -528,6 +550,7 @@ impl Service {
             directory_error: None,
             directory_wait_until: None,
             builder,
+            directory_floor,
             swap_hold: Duration::ZERO,
         }
     }
@@ -708,6 +731,7 @@ impl Service {
             fetched_at: now,
             dir,
             builder: self.builder.clone(),
+            floor: self.directory_floor,
         };
         log::info!(
             "directory fetch start force={force} has_directory={} etag={etag:?}",
@@ -1226,6 +1250,8 @@ mod tests {
     use crate::client::fakes::*;
 
     const T0: i64 = 1_800_000_000;
+    /// The directory floor the tests run with: under the fixture's 292 kept rows.
+    const FLOOR: usize = 100;
 
     fn events() -> (EventSink, Arc<Mutex<Vec<Event>>>) {
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -1251,7 +1277,7 @@ mod tests {
         let client = Arc::new(client(transport, FakeHosts::new(&["h"]), FakeTiming::new()));
         let cache_for_assertions = Cache::in_memory(clock).unwrap();
         (
-            StationsService::start_with(cache, client, sink, false),
+            StationsService::start_with(cache, client, sink, false, FLOOR),
             now,
             log,
             cache_for_assertions,
@@ -1270,7 +1296,7 @@ mod tests {
         let (sink, log) = events();
         let client = Arc::new(client(transport, FakeHosts::new(&["h"]), FakeTiming::new()));
         (
-            StationsService::start_with(cache, client, sink, clicks_suppressed),
+            StationsService::start_with(cache, client, sink, clicks_suppressed, FLOOR),
             log,
         )
     }
@@ -1281,7 +1307,10 @@ mod tests {
     ) -> (StationsHandle, Arc<Mutex<Vec<Event>>>) {
         let (sink, log) = events();
         let client = Arc::new(client(transport, FakeHosts::new(&["h"]), FakeTiming::new()));
-        (StationsService::start_with(cache, client, sink, false), log)
+        (
+            StationsService::start_with(cache, client, sink, false, FLOOR),
+            log,
+        )
     }
 
     async fn within<T>(ms: u64, f: impl std::future::Future<Output = T>) -> T {
@@ -2173,6 +2202,82 @@ mod tests {
         });
     }
 
+    /// The review's F5 (2026-12-28), judged on the rows KEPT: an answer that passes every guard
+    /// and leaves next to nothing to search is refused before the swap, and the old directory is
+    /// still searched. Twice: `[]` against a stats count of 0 (no truncation rule applies), and an
+    /// answer of full size whose rows are all marked broken (`rank` drops every one). Fails if the
+    /// floor is missing (`Ready` with 0 rows, and the search finds nothing for a week), or if it
+    /// counts the rows received (the second passes: the named mutation).
+    #[test]
+    fn a_directory_with_next_to_no_usable_rows_is_refused_and_the_old_one_searched() {
+        let text = std::str::from_utf8(DIRECTORY).unwrap();
+        let broken = text
+            .replace("\"lastcheckok\":1", "\"lastcheckok\":0")
+            .replace("\"lastcheckok\": 1", "\"lastcheckok\": 0");
+        assert_eq!(
+            filter::rank(crate::normalise::stations(broken.as_bytes()).unwrap()),
+            []
+        );
+        for (stats, body) in [(0, b"[]".as_slice()), (295, broken.as_bytes())] {
+            let (cache, _now, _dir) = directory_cache("floor");
+            let transport = FakeTransport::new(vec![
+                ok(&stats_body(295)),
+                ok(DIRECTORY),
+                ok(&stats_body(stats)),
+                ok(body),
+            ]);
+            let (h, log) = service_with(cache, transport);
+            block_on(async {
+                assert!(ready(ask_directory(&h, &log, true).await.as_ref()));
+                let before = within(1000, h.search("radio", &SearchScope::All, 200))
+                    .await
+                    .unwrap();
+                assert_ne!(before.total, 0);
+                let refused = ask_directory(&h, &log, true).await;
+                assert!(
+                    matches!(
+                        refused,
+                        Some(DirectoryState::Failed {
+                            has_directory: true,
+                            ..
+                        })
+                    ),
+                    "stats {stats}: {refused:?}"
+                );
+                let after = within(1000, h.search("radio", &SearchScope::All, 200))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    after, before,
+                    "stats {stats}: the old directory is searched"
+                );
+            });
+        }
+    }
+
+    /// The app's own constructor carries the production floor: the fixture's 292 usable rows are
+    /// refused by it. Fails if `start_with_client` passes anything the fixture clears.
+    #[test]
+    fn the_app_starts_with_the_production_floor() {
+        let dir = temp_dir("production-floor");
+        let transport = FakeTransport::new(vec![ok(&stats_body(295)), ok(DIRECTORY)]);
+        let (sink, log) = events();
+        let client = client(transport, FakeHosts::new(&["h"]), FakeTiming::new());
+        let db = dir.join("ondar.sqlite");
+        let h = StationsService::start_with_client(&db, Some(&dir), Arc::new(client), sink, false);
+        block_on(async {
+            let Some(DirectoryState::Failed { error, .. }) = ask_directory(&h, &log, false).await
+            else {
+                panic!("292 rows were taken for the directory")
+            };
+            assert!(
+                error.contains("only 292 usable stations of the 295 received (at least 35000"),
+                "{error}"
+            );
+        });
+        std::fs::remove_dir_all(dir).ok();
+    }
+
     // ---- The review's F4 (2026-12-28): how long a failed fetch keeps the next one away ----
 
     /// One ask, to its end: the state the fetch it started ended with, or `None` if it started
@@ -2234,7 +2339,7 @@ mod tests {
             );
             let (sink, log) = events();
             let client = client(transport.clone(), FakeHosts::new(&["h"]), FakeTiming::new());
-            let h = StationsService::start_with(cache, Arc::new(client), sink, false);
+            let h = StationsService::start_with(cache, Arc::new(client), sink, false, FLOOR);
             block_on(async {
                 assert!(failed(ask_directory(&h, &log, false).await.as_ref()));
                 assert_eq!(*transport.lists.lock().unwrap(), 3, "three attempts");
@@ -2276,8 +2381,14 @@ mod tests {
             ]);
             let (sink, log) = events();
             let client = client(transport.clone(), FakeHosts::new(&["h"]), FakeTiming::new());
-            let h =
-                StationsService::start_with_builder(cache, Arc::new(client), sink, false, builder);
+            let h = StationsService::start_with_builder(
+                cache,
+                Arc::new(client),
+                sink,
+                false,
+                builder,
+                FLOOR,
+            );
             block_on(async {
                 let first = ask_directory(&h, &log, false).await;
                 assert!(failed(first.as_ref()), "{refused_by}: {first:?}");
@@ -2553,7 +2664,7 @@ mod tests {
         let transport = FakeTransport::new(vec![ok(&stats_body(295)), ok(DIRECTORY)]);
         let (sink, log) = events();
         let client = Arc::new(client(transport, FakeHosts::new(&["h"]), FakeTiming::new()));
-        let h = StationsService::start_with_builder(cache, client, sink, false, builder);
+        let h = StationsService::start_with_builder(cache, client, sink, false, builder, FLOOR);
         block_on(async {
             within(1000, h.directory_ensure()).await.unwrap();
             entered_rx
@@ -2640,7 +2751,7 @@ mod tests {
         let transport = FakeTransport::new(vec![status(500)]);
         let client = Arc::new(client(transport, FakeHosts::new(&["h"]), FakeTiming::new()));
         let (sink, log) = events();
-        let mut svc = Service::new(cache, client, sink, tx, false, file_builder());
+        let mut svc = Service::new(cache, client, sink, tx, false, file_builder(), FLOOR);
         let jazz = |names: &[String]| {
             names.len() == 3 && names.iter().all(|n| filter::fold(n).contains("jazz"))
         };
@@ -2676,6 +2787,7 @@ mod tests {
                 fetched_at: T0,
                 dir: dir.clone(),
                 builder: file_builder(),
+                floor: 1,
             },
         )
         .unwrap();

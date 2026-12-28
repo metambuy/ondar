@@ -34,7 +34,8 @@ paths:
   Time Machine, attached read-only. Built fresh as `directory-next.sqlite` off the DB thread, then
   swapped in **one** DB-thread message: flush the statement cache, `DETACH`, rename, `ATTACH`, install
   the new folded index. Never written in place (freed pages would stay in the file). A staging file
-  left by a quit is deleted at the next open; the folder is made again at each build; a missing or corrupt directory reads as none.
+  left by a quit is deleted at the next open; the folder is made again at each build; a new directory with fewer than
+  35 000 **kept** rows (`MIN_DIRECTORY_ROWS`, F5) is refused before the swap; a missing or corrupt directory reads as none.
 - **The no-country code is `""`** (P1), set at the landing. `country_arg` is the one validator: exactly
   `""`, or two letters once trimmed and upper-cased; anything else is `InvalidCountry`.
 - **`station_by_uuid`** (what a play records and clicks) reads the country lists, the directory, the

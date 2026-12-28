@@ -24,6 +24,29 @@ pub fn file_builder() -> DirectoryBuilder {
     Arc::new(crate::directory_file::build)
 }
 
+/// The fewest kept rows a new directory may have (the review's F5): about half of the 70 246
+/// kept on 2026-12-28. Fixed, not relative to the stored directory: a real shrink would then be
+/// refused for ever. If radio-browser really falls near it, this constant is what to change.
+pub const MIN_DIRECTORY_ROWS: usize = 35_000;
+
+/// Why a fetched directory was not made into a file.
+#[derive(Debug, thiserror::Error)]
+pub enum PrepareError {
+    /// Too few rows are left once the broken ones are dropped: a broken answer, not a directory.
+    #[error("only {kept} usable stations of the {received} received (at least {floor} expected)")]
+    TooFew {
+        /// The rows kept by [`filter::rank`].
+        kept: usize,
+        /// The rows received.
+        received: usize,
+        /// The floor.
+        floor: usize,
+    },
+    /// The file could not be written.
+    #[error(transparent)]
+    Build(#[from] CacheError),
+}
+
 /// The folded index of a directory file (P7): one entry per row in rank order, so an entry's
 /// position is its row's `rank`; the folded name (`filter::fold`, the one fold) and the stored
 /// country code (`[0, 0]` for `""`, the no-country code).
@@ -127,14 +150,25 @@ pub struct Prepare {
     pub dir: PathBuf,
     /// The file writer.
     pub builder: DirectoryBuilder,
+    /// The fewest kept rows accepted: [`MIN_DIRECTORY_ROWS`] in production.
+    pub floor: usize,
 }
 
 /// Rank the fetched rows, store each under its country code or `""` (P1), index them and write
-/// the staging file. Runs on a blocking thread.
-pub fn prepare(fetched: DirectoryRows, p: &Prepare) -> Result<Built, CacheError> {
+/// the staging file. Refused before anything is written when fewer than `floor` rows are kept:
+/// `rank` drops the rows marked broken, so a full-size answer can leave none, which no guard on
+/// the rows received sees (F5). Runs on a blocking thread.
+pub fn prepare(fetched: DirectoryRows, p: &Prepare) -> Result<Built, PrepareError> {
     let t_rank = Instant::now();
     let source_rows = fetched.stations.len();
     let mut ranked = filter::rank(fetched.stations);
+    if ranked.len() < p.floor {
+        return Err(PrepareError::TooFew {
+            kept: ranked.len(),
+            received: source_rows,
+            floor: p.floor,
+        });
+    }
     for s in &mut ranked {
         s.country_code = normalise::no_country(&s.country_code, p.known.as_ref());
     }
