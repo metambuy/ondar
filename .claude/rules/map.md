@@ -29,6 +29,8 @@ The decisions and figures: ONDAR.md, "M4: the drawn map", the M4a and M4b sectio
   matched ≤ 100 km from its anchor; an admin-1 edge found once must lie within 375 m of admin 0.
 - **Never frame or clamp in lon/lat.** Centres, fits, pan limits and boxes are in projected km
   (antimeridian-aware; Antarctica pole-centred).
+- **"No country" has no map** (M5a part 2): `map_select("")` answers `no_country`, with no frame and no
+  gather; the page shows `No map for stations with no country` and no `− fit +` row.
 - **The crate takes the pane as an argument**; the page is told its size and computes nothing.
 - **The ladder and the clamp:** 1.5/3/6/12/24/48 km/pt; a view draws its own land, insets and
   subdivisions at the coarsest level at or below its scale, capped at 24 (`OWN_TOP_LEVEL`), and its

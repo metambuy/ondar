@@ -334,9 +334,11 @@ France. **The cap and search are one decision** (D-cap, D-search).
       as you type: Rust's `search_country` (`de0fead`), the field behind the magnifier (commit 7,
       `a710fb9`); not debounced: one request in flight, the latest wins (B3 17 and 22 ms at "r"
       after `9e5e84f`, 2026-12-13).
-- [ ] "Search all countries" (a row, or Enter) via the API's search endpoint, debounced; results in
-      the same list with the country flag; offline, that row is disabled with a state and local
-      search still works.
+- [x] The search across countries (M5a part 2, `m5a2`, 2026-12-28; ONDAR.md, "M5a part 2"). Built
+      otherwise than first written here: not the API's search endpoint but the whole directory stored
+      locally, fetched when the search opens and at most weekly, and searched in Rust as you type; the
+      best 200 rows with their flags and the total; the `<Country> only` toggle; "No country". With no
+      directory a line says why and the selected country's list is searched.
 - [x] Favourites: the star moved into Now Playing beside the station's name, outline or filled
       amber (Martín 2026-11-27; commit 8, `15b1d26`).
 - [x] `missing_docs` flip: `ondar-stations`. Done 2026-12-12 (M5a commit 9): 89 public items
@@ -344,8 +346,9 @@ France. **The cap and search are one decision** (D-cap, D-search).
 - [x] **Part 1 complete** (2026-12-13; ONDAR.md, "M5a part 1"): the cap lifted, the search within
       the country, the dots thinned, the placeholder rule, the gather near-linear, the star; the
       code review's F1 and F2 fixed (`9e5e84f`). **Released as 0.1.5 on 2026-12-13 and merged, tag
-      `m5a1-done`** (ONDAR.md, "Release 0.1.5"). **Part 2** next: the search across countries
-      (the box below), and the review's backlog for this display path:
+      `m5a1-done`** (ONDAR.md, "Release 0.1.5"). **Part 2 complete** (2026-12-28): the search across countries
+      (the box above), and the review's backlog for this display path, all three fixed (F4 in
+      `09e72a7`, F5 and F6 in `d97940e`):
   - F4: a stale `pendingFocus` after Home on row 0 or End on the last row (the next render
     focuses a row the user did not choose).
   - F5: `focusedIndex` is an index while rows are keyed by uuid (a reload can unmount the
@@ -561,12 +564,10 @@ state has a test.
 - **M5a part 1's review backlog** (2026-12-13, `_handover/m5a-code-review-2026-12-13.md`; F3 under
   M5c, F4 to F6 under M5a part 2):
   - F7: the search's folded-name index (`folded`, one per country listed in the process, ~1 MB at
-    the US) is never evicted; the cache fallback in `search_country` would cover a miss.
+    the US) is never evicted; the cache fallback in the search with no directory would cover a miss.
   - F9: `src/test-setup.ts` copies the 24 px row pitch (`LIST_ROW_PITCH`) instead of reading
     `--list-row-pitch` from `tokens.css`, so a token change would leave the list tests on the old
     pitch.
-  - An errored search shows the count line `0 of N` above its `Could not search:` line (the
-    chat's read of 0.1.5, 2026-12-13).
   - `psl` adds 791 KiB to the release binary (0.1.5's +7.3 %): a smaller registrable-domain
     source, measured first (the chat, 2026-12-13).
 - **M5a part 2, B7's background stalls** (2026-12-16; ONDAR.md, "M5a part 2"): one System Trace recording
@@ -580,6 +581,14 @@ state has a test.
     nothing).
   - Commit 9's map alone is 3 ms (median) and 11 ms (p90) slower than 0.1.5's (80/96 against 77/85),
     equal up to "dots ready": the difference is in the page. Not diagnosed.
+- **The search field takes no keys after the country select** (seen by hand 2026-12-28, not reproduced,
+  accepted as not blocking; ONDAR.md, "M5a part 2"). Next time it is seen: note the frontmost app and
+  whether it was the first show after a launch. To try: five launches in the failures' own conditions.
+- **The panel is not marked as preventing activation** (2026-12-28; tauri-nspanel #139, merged
+  2026-10-08, after our pin): take the fix by a newer pin or by the one call, with the show, hide and
+  dismissal checks repeated.
+- **Esc can need two presses in the search** (2026-12-28): after a misspelt word, macOS's autocorrect bubble
+  takes the first. `autocorrect="off"` on the field may stop it; not tested.
 
 ### Beta (decided 2026-11-06)
 
@@ -593,7 +602,7 @@ that just appeared, the session re-attached without a reconnect; exit: heard wit
 never `Playing` in silence; built 2026-11-19 on `lost-device`, hardened by F4–F7 after two code
 reviews (2026-11-23/27), **released as 0.1.4 on 2026-11-27 and merged, tag `beta1a-done`**; ONDAR.md,
 "Release 0.1.4"); then **M5a**, part 1 done, **released as 0.1.5 on 2026-12-13 and merged, tag `m5a1-done`** (ONDAR.md, "Release 0.1.5"),
-then **M5a part 2** (the search across countries); then **B, the pause rules**: Ondar pausing
+then **M5a part 2** (the search across countries), complete 2026-12-28, not yet released; then **B, the pause rules**: Ondar pausing
 itself when the previous output device no longer exists, on every output type, a manual switch
 playing on (the Step 0 of 2026-11-09: the device list is current at the change, 14 of 14 losses), a
 pause from any source in any state with a session, and with it the M5e1 review's findings 1, 2, 4,

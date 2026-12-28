@@ -10,7 +10,8 @@ paths:
   from `all.api.radio-browser.info`'s addresses, each reverse-looked-up, through the system resolver
   (`discover.rs`, 0.1.2), with the measured fallbacks; the click endpoint
   once per play, **never retried** (a retry could be a second vote); cache countries 7 days and
-  station lists 24 h, and serve the cache offline. The page's row does nothing on the station
+  station lists 24 h, and serve the cache offline; the whole directory only when the search is opened,
+  at most once a week (`TTL_DIRECTORY`), with `If-None-Match` when an ETag is stored. The page's row does nothing on the station
   already playing and resumes a paused one, so a double click is not two votes.
 - **The DB thread never awaits the network.** Fetches run on the service's own 2-worker runtime,
   coalesced per country; stale-while-revalidate. Every fetch ends with exactly one event, and
@@ -26,6 +27,15 @@ paths:
   arrives whole and is wrong is not retried.
 - **The cache** (rusqlite, bundled): `user_version` migrations, idempotent; expired lists are kept
   with their age; a corrupt database is moved aside and recreated, and the app launches regardless.
+- **The directory is its own file** (M5a part 2, P5 (c)): `directory.sqlite` in `app_cache_dir()`, out of
+  Time Machine, attached read-only. Built fresh as `directory-next.sqlite` off the DB thread, then
+  swapped in **one** DB-thread message: flush the statement cache, `DETACH`, rename, `ATTACH`, install
+  the new folded index. Never written in place (freed pages would stay in the file). A staging file
+  left by a quit is deleted at the next open; a missing or corrupt directory reads as none.
+- **The no-country code is `""`** (P1), set at the landing. `country_arg` is the one validator: exactly
+  `""`, or two letters once trimmed and upper-cased; anything else is `InvalidCountry`.
+- **`station_by_uuid`** (what a play records and clicks) reads the country lists, the directory, the
+  favourites, then the recents.
 - **Ranking is Rust's:** drop broken and empty-url rows, dedupe on the folded name + url (the one
   fold, `filter::fold`: trimmed, lower-cased, NFD with the marks dropped, `’` and NBSP folded),
   sort votes → known bitrate first → clicktrend; **no cap** (M5a, 2026-12-02: the list is stored
