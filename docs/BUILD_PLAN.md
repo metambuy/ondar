@@ -581,9 +581,23 @@ state has a test.
     nothing).
   - Commit 9's map alone is 3 ms (median) and 11 ms (p90) slower than 0.1.5's (80/96 against 77/85),
     equal up to "dots ready": the difference is in the page. Not diagnosed.
-- **The search field takes no keys after the country select** (seen by hand 2026-12-28, not reproduced,
-  accepted as not blocking; ONDAR.md, "M5a part 2"). Next time it is seen: note the frontmost app and
-  whether it was the first show after a launch. To try: five launches in the failures' own conditions.
+- **BLOCKS THE NEXT RELEASE (Martín, 2026-12-28): the search field takes no keys after the country
+  select** (seen by hand 2026-12-28, not reproduced; ONDAR.md, "M5a part 2"). It blocks neither the
+  review's fixes nor the merge of M5a part 2. It blocks until Martín has done five launches in the
+  failures' own conditions: the first show after a launch, the country chosen in the select about 20 s
+  in, then the search opened and typed into. If it is seen: note the frontmost app and whether it was
+  the first show after the launch.
+- **M5a part 2's review backlog** (2026-12-28, `_handover/m5a2-code-review-2026-12-28.md`; F1, F2, F4, F5,
+  F6 and F8 fixed before the merge):
+  - F3: the directory is deduplicated across countries (`directory.rs`, `filter::rank` over all rows), so
+    a search limited to one country can miss a station that country's own list shows: 13 country entries
+    of 68 625 rows in the 2026-12-14 snapshot, counted with an approximate copy of the fold.
+  - F7: a damaged page past `meta` in `directory.sqlite`: every search errors until a new directory
+    lands; the failed index load is only logged. Deleting the file cures it.
+  - F9: a directory built before the countries list is stored keeps `UN` as a country (2 rows on
+    2026-12-14): a first launch whose countries request failed or was slow.
+  - F10: with the host lookup timing out twice (5 s each), a list gets two attempts and not three:
+    204 s against `RETRY_BUDGET`'s 200.
 - **The panel is not marked as preventing activation** (2026-12-28; tauri-nspanel #139, merged
   2026-10-08, after our pin): take the fix by a newer pin or by the one call, with the show, hide and
   dismissal checks repeated.
