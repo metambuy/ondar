@@ -3,7 +3,7 @@
 // Each test's comment states what it pins and what it would have to see to fail.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ListedCountries, ListedStations, MapHit, PanelLayout, Station } from "../api";
+import type { DirectoryState, ListedCountries, ListedStations, MapHit, PanelLayout, Station } from "../api";
 import Panel from "./Panel";
 
 const orbital: Station = {
@@ -58,14 +58,27 @@ let stationReply: Station | null = null;
 let stationRejects = false;
 let stationListener: ((s: Station) => void) | null = null;
 const stateListeners: ((s: unknown) => void)[] = [];
-// M5a commit 7: what `search_country` answers.
-let searchReply = { uuids: [] as string[], total: 0 };
+// M5a part 2: the searches asked, what `directory_state` and `directory_ensure` answer, how often
+// the latter was asked, and the page's `directory:state` listener.
+const searches: string[] = [];
+let searchRows: Station[] = [];
+// What a row's click played.
+const plays: string[] = [];
+let directoryReply: DirectoryState = { state: "none" };
+let ensureReply: Promise<DirectoryState> | null = null;
+let ensures = 0;
+// Both `Panel` and the station list hear it: `directoryListener` tells every one registered.
+const directoryListeners: ((s: DirectoryState) => void)[] = [];
+let directoryListener: ((s: DirectoryState) => void) | null = null;
 
 vi.mock("../api", () => {
   const listener = () => Promise.resolve(() => {});
   return {
     audio: {
-      play: () => Promise.resolve(),
+      play: (s: Station) => {
+        plays.push(s.name);
+        return Promise.resolve();
+      },
       pause: () => Promise.resolve(),
       resume: () => Promise.resolve(),
       stop: () => Promise.resolve(),
@@ -112,10 +125,23 @@ vi.mock("../api", () => {
       listRecents: () => Promise.resolve([]),
       addFavourite: () => Promise.resolve(),
       removeFavourite: () => Promise.resolve(true),
-      searchCountry: () => Promise.resolve(searchReply),
+      search: (query: string, scope: { kind: string; country_code?: string }) => {
+        searches.push(`${scope.kind === "all" ? "all" : scope.country_code}:${query}`);
+        return Promise.resolve({ gen: 1, basis: "directory", total: searchRows.length, rows: searchRows });
+      },
+      directoryState: () => Promise.resolve(directoryReply),
+      directoryEnsure: () => {
+        ensures += 1;
+        return ensureReply ?? Promise.resolve(directoryReply);
+      },
     },
     onState: (cb: (s: unknown) => void) => {
       stateListeners.push(cb);
+      return Promise.resolve(() => {});
+    },
+    onDirectoryState: (cb: (s: DirectoryState) => void) => {
+      directoryListeners.push(cb);
+      directoryListener = (s) => directoryListeners.forEach((l) => l(s));
       return Promise.resolve(() => {});
     },
     onStreamInfo: listener,
@@ -139,7 +165,14 @@ beforeEach(() => {
   stationRejects = false;
   stationListener = null;
   stateListeners.length = 0;
-  searchReply = { uuids: [], total: 0 };
+  searches.length = 0;
+  searchRows = [];
+  plays.length = 0;
+  directoryReply = { state: "none" };
+  ensureReply = null;
+  ensures = 0;
+  directoryListener = null;
+  directoryListeners.length = 0;
 });
 afterEach(() => {
   cleanup();
@@ -433,6 +466,207 @@ describe("Panel's dot filter", () => {
     expect(field()).toBeNull();
     expect(chip()).not.toBeNull();
     expect(rows()).toEqual(["B"]);
+  });
+
+  // S5. The search open and the focus outside the field: a letter goes to the field, focused and
+  //     appended to the query, wherever the focus was lost to: the page (where WebKit leaves it
+  //     after a click on a button), a result row, the toggle (the review's F2, 2026-12-28). Fails
+  //     if the listener ignores letters while the search is open, or replaces the query.
+  it("S5. with the search open, a letter typed outside the field is appended to it", async () => {
+    directoryReply = { state: "ready", gen: 1, age_secs: 0, rows: 3 };
+    searchRows = [row("PT", "A")];
+    await expandedWithPT();
+    act(() => fireEvent.click(magnifier()));
+    fireEvent.change(field()!, { target: { value: "a" } });
+    await settle();
+    const lostTo: [string, () => HTMLElement][] = [
+      ["b", () => document.body],
+      ["c", () => screen.getByRole("button", { name: "Play A" })],
+      ["d", () => screen.getByRole("button", { name: "Portugal only" })],
+    ];
+    let typed = "a";
+    for (const [key, to] of lostTo) {
+      act(() => {
+        field()!.blur();
+        to().focus();
+      });
+      expect(document.activeElement).not.toBe(field());
+      expect(fireEvent.keyDown(to(), { key })).toBe(false);
+      await settle();
+      typed += key;
+      expect(field()!.value).toBe(typed);
+      expect(document.activeElement).toBe(field());
+    }
+    expect(searches[searches.length - 1]).toBe("all:abcd");
+  });
+
+  // S6. What S5 must leave alone. A letter typed in the field is the field's: the listener neither
+  //     adds it (it would land twice) nor stops it. Space and Enter on a focused row are the row's,
+  //     and ⌘-letters are not typing. A field with nothing to search takes nothing. Esc from
+  //     outside the field still closes the search first. Fails if any of them reaches the query.
+  it("S6. a letter in the field lands once; Space, Enter, shortcuts and Esc are not typing", async () => {
+    searchRows = [row("PT", "A")];
+    await expandedWithPT();
+    act(() => fireEvent.click(magnifier()));
+    fireEvent.change(field()!, { target: { value: "a" } });
+    await settle();
+    expect(fireEvent.keyDown(field()!, { key: "b" })).toBe(true);
+    await settle();
+    expect(field()!.value).toBe("a");
+    const rowButton = screen.getByRole("button", { name: /^Play / });
+    act(() => rowButton.focus());
+    for (const key of [{ key: " " }, { key: "Enter" }, { key: "k", metaKey: true }]) {
+      expect(fireEvent.keyDown(rowButton, key)).toBe(true);
+    }
+    await settle();
+    expect(field()!.value).toBe("a");
+    expect(document.activeElement).toBe(rowButton);
+    esc();
+    await settle();
+    expect(field()).toBeNull();
+    expect(escapes).toBe(0);
+  });
+
+  // S7. The toggle keeps the focus in the field: its mouse press is prevented, which is what would
+  //     move the focus (WebKit's, to the page), and its click still limits the search. Fails if the
+  //     press goes through.
+  it("S7. a click on the toggle leaves the field focused", async () => {
+    directoryReply = { state: "ready", gen: 1, age_secs: 0, rows: 3 };
+    await expandedWithPT();
+    act(() => fireEvent.click(magnifier()));
+    fireEvent.change(field()!, { target: { value: "a" } });
+    await settle();
+    const toggle = screen.getByRole("button", { name: "Portugal only" });
+    expect(fireEvent.mouseDown(toggle)).toBe(false);
+    fireEvent.click(toggle);
+    await settle();
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(document.activeElement).toBe(field());
+  });
+
+  // S8. Offline with nothing to search the field is disabled, and takes no letter from outside
+  //     either. Fails if the listener writes into a disabled field.
+  it("S8. a disabled field takes no letters", async () => {
+    render(<Panel />);
+    await settle();
+    act(() => fireEvent.click(magnifier()));
+    await settle();
+    expect(field()!.disabled).toBe(true);
+    fireEvent.keyDown(document.body, { key: "b" });
+    await settle();
+    expect(field()!.value).toBe("");
+  });
+
+  // D1. Opening the search asks Rust for the directory, once each time it opens; the search is the
+  //     country's while there is none, goes across countries as soon as the first one lands, and
+  //     stays across during a refresh and after one that failed (A4); the toggle limits it to the
+  //     country. Fails if the page never asks, or if the search waits for `ready`.
+  it("D1. the search follows the directory: the country, then all, through a refresh", async () => {
+    await expandedWithPT();
+    expect(ensures).toBe(0);
+    directoryReply = { state: "fetching", has_directory: false };
+    act(() => fireEvent.click(magnifier()));
+    await settle();
+    expect(ensures).toBe(1);
+    const ask = async (q: string) => {
+      fireEvent.change(field()!, { target: { value: q } });
+      await settle();
+      return searches[searches.length - 1];
+    };
+    expect(await ask("a")).toBe("PT:a");
+    const say = (s: DirectoryState) => act(async () => directoryListener!(s));
+    await say({ state: "ready", gen: 1, age_secs: 0, rows: 3 });
+    expect(searches[searches.length - 1]).toBe("all:a");
+    await say({ state: "fetching", has_directory: true });
+    expect(await ask("ab")).toBe("all:ab");
+    await say({ state: "failed", error: "offline", has_directory: true });
+    expect(await ask("abc")).toBe("all:abc");
+    act(() => fireEvent.click(screen.getByRole("button", { name: "Portugal only" })));
+    await settle();
+    expect(searches[searches.length - 1]).toBe("PT:abc");
+  });
+
+  // D1b. A show with the search still open asks for the directory again: opened offline, the
+  //      popover hidden, the network back, the next show starts the download with no reopening
+  //      (the review's F6, 2026-12-28). A show with the search closed asks nothing, nor does a
+  //      resize. Fails if only opening the search asks, or if every show does.
+  it("D1b. a show with the search open asks for the directory, and with it closed does not", async () => {
+    await expandedWithPT();
+    const event = (generation: number, transition: "show" | "resize") =>
+      act(async () => layoutListener!({ ...layout, generation, transition }));
+    await event(1, "show");
+    expect(ensures).toBe(0);
+    directoryReply = { state: "failed", error: "offline", has_directory: false };
+    act(() => fireEvent.click(magnifier()));
+    await settle();
+    expect(ensures).toBe(1);
+    expect(screen.getByText("All countries need one download · Portugal only for now")).toBeTruthy();
+    await event(2, "resize");
+    expect(ensures).toBe(1);
+    directoryReply = { state: "fetching", has_directory: false };
+    await event(3, "show");
+    expect(ensures).toBe(2);
+    await settle();
+    expect(screen.getByText("Searching Portugal only · all countries in a moment")).toBeTruthy();
+  });
+
+  // D2. The event and the calls' answers are separate channels: a fetch that ends at once can report
+  //     `ready` before `directory_ensure`'s older "fetching" is delivered. The later delivery is
+  //     dropped. Fails if it wins: the page would say "in a moment" with the directory there.
+  it("D2. an answer overtaken by the event does not roll the directory back", async () => {
+    await expandedWithPT();
+    let answer: (s: DirectoryState) => void = () => {};
+    ensureReply = new Promise((r) => (answer = r));
+    act(() => fireEvent.click(magnifier()));
+    await act(async () => directoryListener!({ state: "ready", gen: 1, age_secs: 0, rows: 3 }));
+    await act(async () => answer({ state: "fetching", has_directory: false }));
+    expect((screen.getByRole("button", { name: "Portugal only" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  // D3. The switching click: with Portugal selected and the search open across countries, a result
+  //     of the United States plays, and the country, so the map and the toggle, becomes the United
+  //     States; the search stays open with its query and rows, asked once. A result of no country
+  //     then plays and keeps it. Closing the search shows the new country's list. Fails if the
+  //     click does not select (the named mutation), or if selecting closes or re-asks the search.
+  it("D3. a result of another country plays and selects it; the search stays", async () => {
+    directoryReply = { state: "ready", gen: 1, age_secs: 0, rows: 3 };
+    searchRows = [row("US", "K"), row("PT", "A"), row("", "Nowhere")];
+    await expandedWithPT();
+    act(() => fireEvent.click(magnifier()));
+    fireEvent.change(field()!, { target: { value: "k" } });
+    await settle();
+    expect(rows()).toEqual(["K", "A", "Nowhere"]);
+    fireEvent.click(screen.getByRole("button", { name: "Play K" }));
+    await settle();
+    expect(plays).toEqual(["K"]);
+    expect(selects).toEqual(["PT", "US"]);
+    expect(screen.getByRole("button", { name: "United States only" })).toBeTruthy();
+    expect(field()!.value).toBe("k");
+    expect(rows()).toEqual(["K", "A", "Nowhere"]);
+    expect(searches).toEqual(["all:k"]);
+    fireEvent.click(screen.getByRole("button", { name: "Play Nowhere" }));
+    await settle();
+    expect(plays).toEqual(["K", "Nowhere"]);
+    expect(selects).toEqual(["PT", "US"]);
+    esc();
+    await settle();
+    expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("US");
+    expect(rows()).toEqual(["K"]);
+  });
+
+  // D4. "No country" chosen in the select reaches the list and the map as the empty code. Fails if
+  //     the page treats `""` as no choice.
+  it("D4. No country is a choice like another: its list, and the map told", async () => {
+    stationsReplies.set("", listed("", ["Nowhere"]));
+    await expandedWithPT();
+    countriesReply!.items.push({ code: "", name: "No country", group: "no_country", station_count: 1 });
+    act(() => layoutListener!({ ...layout, generation: 1, transition: "show" }));
+    await settle();
+    fireEvent.change(screen.getByRole("combobox"), { target: { value: "" } });
+    await settle();
+    expect(selects).toEqual(["PT", ""]);
+    expect(rows()).toEqual(["Nowhere"]);
+    expect((screen.getByRole("combobox") as HTMLSelectElement).value).toBe("");
   });
 
   // 8. MT's line names the country, not its code: `Panel` passes the countries list's name.

@@ -4,11 +4,12 @@
 // of it: the height comes from Rust (decision D1 — "expanded" is a function of the display), and
 // a click on the control is a report, answered by the next `panel:layout`.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { audio, onPanelLayout, onStation, panel, stations } from "../api";
-import type { Country, MapHit, PanelLayout, PanelView, Station } from "../api";
-import { markKey, measureMode, measureParam, report, reportBlocks } from "../measure";
+import { audio, onDirectoryState, onPanelLayout, onStation, panel, stations } from "../api";
+import type { Country, DirectoryState, MapHit, PanelLayout, PanelView, Station } from "../api";
+import { markKey, measureMode, measureParam, report, reportBlocks, rowToClick } from "../measure";
 import About from "./About";
 import CountryControl from "./CountryControl";
+import { hasDirectory } from "./directory";
 import MapPane from "./MapPane";
 import NowPlaying from "./NowPlaying";
 import styles from "./panel.module.css";
@@ -19,17 +20,21 @@ import UpdateLine from "./UpdateLine";
 
 // The measurement harness's mount cycle (`?measure=perf&m=mount`): the list mounted fresh
 // every 3 s from +10 s, five times, so `StationList` reports its four marks per mount.
-const MOUNT_REPS = 5;
-const MOUNT_FIRST_MS = 10_000;
-const MOUNT_PERIOD_MS = 3_000;
-const MOUNT_UP_MS = 2_000;
 // B3's cycle (`?measure=perf&m=search&q=r`, M5a commit 7): the search opened with the query every
 // 3 s from +10 s, five times, and closed after 2 s, so `StationList` reports each search's marks.
-const SEARCH_REPS = 5;
+// M5a part 2 (B7): `reps=`, `period=` and `up=` (ms) override the cycle, so samples can be dense
+// across a directory refresh; `scope=country` limits the search to the country (the toggle on).
+function cycle(): { reps: number; firstMs: number; periodMs: number; upMs: number } {
+  const num = (k: string, d: number) => {
+    const v = Number(measureParam(k));
+    return measureParam(k) !== null && Number.isFinite(v) && v > 0 ? v : d;
+  };
+  return { reps: num("reps", 5), firstMs: 10_000, periodMs: num("period", 3_000), upMs: num("up", 2_000) };
+}
 
-/** A key that opens the search when typed outside a field (M5a commit 7): one printable
- * character, not Space (a row's activation), with no modifier but Shift. */
-function opensSearch(e: KeyboardEvent): boolean {
+/** A key that types into the search when pressed outside a field (M5a commit 7; F2): it opens the
+ * search, or goes to the field of an open one. One printable character, not Space (a row's activation), with no modifier but Shift. */
+function typesIntoSearch(e: KeyboardEvent): boolean {
   if (e.key.length !== 1 || e.key === " " || e.metaKey || e.ctrlKey || e.altKey) return false;
   const t = e.target;
   return !(t instanceof HTMLInputElement || t instanceof HTMLSelectElement || t instanceof HTMLTextAreaElement);
@@ -74,13 +79,49 @@ export default function Panel() {
     setDotFilterState(f);
   }, []);
   // The search (M5a commit 7): open, and its query; mirrored in a ref for the key listener. One
-  // narrowing at a time, both ways: opening it clears the dot filter, a dot hit closes it. It
-  // searches the selected country, so opening it turns ★ off. `listFailed`: the list has nothing
-  // to search (offline, nothing cached), so the field opens disabled.
+  // narrowing at a time, both ways: opening it clears the dot filter, a dot hit closes it. Opening
+  // it turns ★ off. `listFailed`: the country has no list (offline, nothing cached); with no
+  // directory either there is nothing to search, and the field opens disabled.
   const [searchOpen, setSearchOpenState] = useState(false);
   const searchOpenRef = useRef(false);
   const [query, setQuery] = useState("");
+  const searchField = useRef<HTMLInputElement>(null);
   const [listFailed, setListFailed] = useState(false);
+  // M5a part 2: the directory as Rust last reported it, the `gen` of the last one ready (a fetch
+  // running or failed names none), and whether the search is limited to the selected country. The
+  // state comes by an event and by two calls (the mount read, and `directoryEnsure` when the field
+  // opens and on a show with it open), with no order between the channels: a call's answer is taken only if no event came
+  // since it was made, as an event is the end of a fetch and the answer may be from before it.
+  const [directory, setDirectory] = useState<DirectoryState | null>(null);
+  const [directoryGen, setDirectoryGen] = useState<number | null>(null);
+  const [countryOnly, setCountryOnly] = useState(measureParam("scope") === "country");
+  const directoryEvents = useRef(0);
+  const takeDirectory = useCallback((s: DirectoryState) => {
+    setDirectory(s);
+    if (s.state === "ready") setDirectoryGen(s.gen);
+  }, []);
+  const askDirectory = useCallback(
+    (ask: () => Promise<DirectoryState>) => {
+      const at = directoryEvents.current;
+      ask().then(
+        (s) => {
+          if (directoryEvents.current === at) takeDirectory(s);
+        },
+        () => {},
+      );
+    },
+    [takeDirectory],
+  );
+  useEffect(() => {
+    const unlisten = onDirectoryState((s) => {
+      directoryEvents.current += 1;
+      takeDirectory(s);
+    });
+    askDirectory(stations.directoryState);
+    return () => {
+      unlisten.then((un) => un());
+    };
+  }, [askDirectory, takeDirectory]);
   const openSearch = useCallback(
     (seed: string) => {
       searchOpenRef.current = true;
@@ -88,14 +129,26 @@ export default function Panel() {
       setQuery(seed);
       setDotFilter(null);
       setMine(false);
+      // Rust decides whether this fetches: only with no directory, or one a week old.
+      askDirectory(stations.directoryEnsure);
     },
-    [setDotFilter],
+    [setDotFilter, askDirectory],
   );
   const closeSearch = useCallback(() => {
     searchOpenRef.current = false;
     setSearchOpenState(false);
     setQuery("");
   }, []);
+  // A country chosen, in the select or by the switching click (M5a part 2): ★ goes off and a dot
+  // filter clears; an open search stays as it is.
+  const selectCountry = useCallback(
+    (cc: string) => {
+      setCountry(cc);
+      setMine(false);
+      setDotFilter(null);
+    },
+    [setDotFilter],
+  );
   const source = useMemo<ListSource>(
     () => (mine ? { kind: "mine" } : { kind: "country", cc: country }),
     [mine, country],
@@ -105,6 +158,12 @@ export default function Panel() {
   // getter's answer on mount is generation 0 and is not a show, so the mount request is the
   // effects' own first run, not a bump.
   const [showGeneration, setShowGeneration] = useState(0);
+  // A show with the search still open asks for the directory again, as opening it does: opened
+  // offline, it starts the download once reconnected (the review's F6). Rust decides whether it
+  // fetches.
+  useEffect(() => {
+    if (showGeneration > 0 && searchOpenRef.current) askDirectory(stations.directoryEnsure);
+  }, [showGeneration, askDirectory]);
   // The station playing, as Rust holds it (M5e1, decision 5): mirrored from `playback:station`
   // and the `get_station` mount read, never set by a click — a media key can play a station with
   // the popover closed. Whether anything is audible is Rust's too (`playback:state`).
@@ -232,15 +291,16 @@ export default function Panel() {
   // The harness's mount cycle: five fresh mounts, two seconds up and one down each.
   useEffect(() => {
     if (measureMode() !== "perf" || measureParam("m") !== "mount") return;
+    const c = cycle();
     const timers: ReturnType<typeof setTimeout>[] = [];
-    for (let rep = 1; rep <= MOUNT_REPS; rep++) {
-      const up = MOUNT_FIRST_MS + (rep - 1) * MOUNT_PERIOD_MS - performance.now();
+    for (let rep = 1; rep <= c.reps; rep++) {
+      const up = c.firstMs + (rep - 1) * c.periodMs - performance.now();
       timers.push(
         setTimeout(() => {
           setMountRep(rep);
           setListMounted(true);
         }, up),
-        setTimeout(() => setListMounted(false), up + MOUNT_UP_MS),
+        setTimeout(() => setListMounted(false), up + c.upMs),
       );
     }
     return () => timers.forEach(clearTimeout);
@@ -250,19 +310,67 @@ export default function Panel() {
   useEffect(() => {
     if (measureMode() !== "perf" || measureParam("m") !== "search") return;
     const q = measureParam("q") ?? "r";
+    const c = cycle();
     const timers: ReturnType<typeof setTimeout>[] = [];
-    for (let rep = 1; rep <= SEARCH_REPS; rep++) {
-      const up = MOUNT_FIRST_MS + (rep - 1) * MOUNT_PERIOD_MS - performance.now();
+    for (let rep = 1; rep <= c.reps; rep++) {
+      const up = c.firstMs + (rep - 1) * c.periodMs - performance.now();
       timers.push(
         setTimeout(() => {
           markKey();
           openSearch(q);
         }, up),
-        setTimeout(closeSearch, up + MOUNT_UP_MS),
+        setTimeout(closeSearch, up + c.upMs),
       );
     }
     return () => timers.forEach(clearTimeout);
   }, [openSearch, closeSearch]);
+
+  // B5's result arm (`?measure=perf&m=scroll&q=r`): the search open before the scroll starts.
+  useEffect(() => {
+    const q = measureParam("q");
+    if (measureMode() !== "perf" || measureParam("m") !== "scroll" || q === null) return;
+    const timer = setTimeout(() => openSearch(q), 5_000);
+    return () => clearTimeout(timer);
+  }, [openSearch]);
+
+  // B4's cycle on the switching click (`?measure=map&m=switch&q=…&row=<index>&uuid=<station>&back=<cc>&n=20`):
+  // the search opened with `q`, muted, then every 3 s the station stopped and `back` selected, and
+  // 1.5 s later the result's row clicked, which plays it and switches the country. The row is
+  // clicked only if it holds `uuid` (`rowToClick`); otherwise `switch_row_refused` and no play.
+  useEffect(() => {
+    const q = measureParam("q");
+    if (measureMode() !== "map" || measureParam("m") !== "switch" || q === null) return;
+    const back = measureParam("back") ?? "PT";
+    const n = Number(measureParam("n") ?? "20");
+    const row = measureParam("row") ?? "0";
+    const uuid = measureParam("uuid");
+    const timers = [
+      setTimeout(() => {
+        void audio.setVolume(0);
+        openSearch(q);
+      }, 5_000),
+    ];
+    for (let k = 0; k < n; k++) {
+      const at = 7_000 + k * 3_000;
+      timers.push(
+        setTimeout(() => {
+          void audio.stop();
+          report("paint_select", { k, code: back });
+          selectCountry(back);
+        }, at),
+        setTimeout(() => {
+          const button = rowToClick(document, row, uuid);
+          if (button === null) {
+            report("switch_row_refused", { k, row, uuid });
+            return;
+          }
+          report("paint_select", { k, code: "row" });
+          button.click();
+        }, at + 1_500),
+      );
+    }
+    return () => timers.forEach(clearTimeout);
+  }, [openSearch, selectCountry]);
 
   useEffect(() => {
     // Escape → Rust, which hides the popover (`reason=esc`). `preventDefault()` because the key
@@ -273,7 +381,9 @@ export default function Panel() {
     // told; the next Esc hides. M5a commit 7, the order on the transport pane: (1) the search
     // open → close it; (2) else a dot filter → clear it; (3) else Rust hides. In About it always
     // hides (D8). And typing opens: a printable key outside a field opens the search seeded
-    // with it (the select keeps its type-ahead). All read through refs: this listener is
+    // with it (the select keeps its type-ahead); with the search open and the focus elsewhere (a
+    // click on a button leaves it on the page in WebKit) it focuses the field and is appended to
+    // the query, unless the field is disabled (F2). All read through refs: this listener is
     // registered once, and its closure holds the mount's values.
     const onKeyDown = (e: KeyboardEvent) => {
       const transport = viewRef.current !== "about";
@@ -282,9 +392,15 @@ export default function Panel() {
         if (transport && searchOpenRef.current) closeSearch();
         else if (transport && dotFilterRef.current !== null) setDotFilter(null);
         else void panel.escape();
-      } else if (transport && !searchOpenRef.current && opensSearch(e)) {
-        e.preventDefault();
-        openSearch(e.key);
+      } else if (transport && typesIntoSearch(e)) {
+        if (!searchOpenRef.current) {
+          e.preventDefault();
+          openSearch(e.key);
+        } else if (searchField.current !== null && !searchField.current.disabled) {
+          e.preventDefault();
+          searchField.current.focus();
+          setQuery((q) => q + e.key);
+        }
       }
     };
     window.addEventListener("keydown", onKeyDown);
@@ -311,11 +427,7 @@ export default function Panel() {
         <Transport station={playing} />
         <CountryControl
           country={country}
-          onSelect={(cc) => {
-            setCountry(cc);
-            setMine(false);
-            setDotFilter(null);
-          }}
+          onSelect={selectCountry}
           mine={mine}
           onToggleMine={() => {
             if (!mine) setDotFilter(null);
@@ -325,7 +437,11 @@ export default function Panel() {
           onCountries={onCountries}
           searchOpen={searchOpen}
           query={query}
-          searchDisabled={listFailed}
+          searchField={searchField}
+          searchDisabled={listFailed && !hasDirectory(directory)}
+          directory={directory}
+          countryOnly={countryOnly}
+          onToggleCountryOnly={() => setCountryOnly(!countryOnly)}
           onOpenSearch={() => openSearch("")}
           onQuery={setQuery}
           onCloseSearch={closeSearch}
@@ -336,6 +452,10 @@ export default function Panel() {
             source={source}
             countryName={names.get(country) ?? country}
             query={searchOpen ? query : ""}
+            across={hasDirectory(directory) && !countryOnly}
+            hasDirectory={hasDirectory(directory)}
+            directoryGen={directoryGen}
+            onSwitchCountry={selectCountry}
             onListFailed={setListFailed}
             showGeneration={showGeneration}
             storeGeneration={storeGeneration}

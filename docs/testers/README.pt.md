@@ -14,11 +14,13 @@ Um Mac com Apple Silicon (M1 ou posterior) com macOS 12 ou mais recente. Os Mac 
 
 ## O que funciona
 
-Lista de países, lista de estações com pesquisa, reproduzir e pausar, volume, favoritos e recentes, o título da faixa em direto quando a estação o envia, e uma vista expandida com um mapa do país selecionado que mostra onde estão as estações. Para pesquisar as estações do país selecionado, clica na lupa ao lado do país ou começa simplesmente a escrever; Esc fecha a pesquisa. A estrela ao lado do nome da estação que está a tocar marca-a como favorita. Clica num ponto do mapa para filtrar a lista para esse lugar. A tecla multimédia de reproduzir e pausar e a Central de controlo funcionam depois de tocares uma estação desde que abriste o Ondar.
+Lista de países, lista de estações com pesquisa, reproduzir e pausar, volume, favoritos e recentes, o título da faixa em direto quando a estação o envia, e uma vista expandida com um mapa do país selecionado que mostra onde estão as estações. Para pesquisar as estações de todos os países, clica na lupa ao lado do país ou começa simplesmente a escrever; o botão a seguir ao campo limita a pesquisa ao país selecionado, e Esc fecha-a. A primeira pesquisa descarrega o diretório de estações uma vez (cerca de 80 MB) e depois, no máximo, uma vez por semana; até chegar, só se pesquisa no país selecionado. «No country», no fim da lista de países, reúne as estações que não indicam nenhum. A estrela ao lado do nome da estação que está a tocar marca-a como favorita. Clica num ponto do mapa para filtrar a lista para esse lugar. A tecla multimédia de reproduzir e pausar e a Central de controlo funcionam depois de tocares uma estação desde que abriste o Ondar.
 
 ## O que ainda não existe (não precisas de reportar isto)
 
-A pesquisa só procura dentro do país selecionado; pesquisar em todos os países vem a seguir. Nos países pequenos (Bélgica, Suíça, Malta, a maioria das ilhas) os botões de zoom do mapa ainda quase não fazem nada. As teclas multimédia de seguinte e anterior ainda não fazem nada, e as teclas de volume mudam o volume do Mac, não o controlo do Ondar. Se uma coluna ou uns auscultadores Bluetooth perderem a ligação, o Ondar pode continuar a tocar pelas colunas do Mac; a correção está prevista. Ao ligar uns auscultadores à entrada de jack enquanto toca, o som pára uns três segundos e depois continua neles. Não há temporizador para adormecer. O ícone da barra de menus não se anima durante a reprodução. Algumas emissões não vão tocar: as emissões HE-AAC v2 e Opus, e algumas estações cuja emissão está simplesmente em baixo. Quando uma emissão falha, a app diz; se não disser, diz-me tu.
+Nos países pequenos (Bélgica, Suíça, Malta, a maioria das ilhas) os botões de zoom do mapa ainda quase não fazem nada. As teclas multimédia de seguinte e anterior ainda não fazem nada, e as teclas de volume mudam o volume do Mac, não o controlo do Ondar. Se uma coluna ou uns auscultadores Bluetooth perderem a ligação, o Ondar pode continuar a tocar pelas colunas do Mac; a correção está prevista. Ao ligar uns auscultadores à entrada de jack enquanto toca, o som pára uns três segundos e depois continua neles. Não há temporizador para adormecer. O ícone da barra de menus não se anima durante a reprodução. Algumas emissões não vão tocar: as emissões HE-AAC v2 e Opus, e algumas estações cuja emissão está simplesmente em baixo. Quando uma emissão falha, a app diz; se não disser, diz-me tu.
+
+Um problema conhecido, visto no meu Mac e ainda sem explicação: logo depois de escolheres um país, pode acontecer que escrever na pesquisa não faça nada e que as letras vão para a app que estavas a usar antes. Fecha o painel e volta a abri-lo. Se te acontecer, diz-me que app era.
 
 ## O que quero saber
 
@@ -37,7 +39,7 @@ Quando houver uma versão nova pronta, aparece um botão azul no fundo do painel
 O que sai do teu Mac:
 
 - As emissões de rádio que ouves. O servidor da estação vê o teu endereço IP, como em qualquer leitor.
-- Os pedidos ao diretório de estações, radio-browser.info: listas de países e estações e um «clique» por cada estação que inicias, que o diretório pede às apps para contar audições. O Ondar encontra um servidor do diretório através da resolução de nomes normal do macOS, como as outras apps.
+- Os pedidos ao diretório de estações, radio-browser.info: listas de países e estações, o diretório completo de estações quando pesquisas (no máximo uma vez por semana; o que escreves não sai do teu Mac) e um «clique» por cada estação que inicias, que o diretório pede às apps para contar audições. O Ondar encontra um servidor do diretório através da resolução de nomes normal do macOS, como as outras apps.
 - Uma verificação de atualizações sempre que o Ondar arranca, para cdn.crabnebula.app (a CrabNebula aloja as versões do Ondar). Envia a versão que usas e a plataforma do teu Mac (macOS, Apple silicon).
 
 Sem analítica, sem relatórios de falhas, sem conta.

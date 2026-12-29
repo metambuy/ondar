@@ -4,8 +4,9 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { Country, ListedCountries } from "../api";
+import type { Country, DirectoryState, ListedCountries } from "../api";
 import CountryControl from "./CountryControl";
+import { NO_COUNTRY_GLYPH } from "./flag";
 
 const sent: Country[] = [
   { code: "AF", name: "Afghanistan", group: "main", station_count: 2 },
@@ -36,7 +37,10 @@ afterEach(cleanup);
 // The control with the search's state held as `Panel` holds it (M5a commit 7): open, the query,
 // and whether there is a list to search. `queries` records every `onQuery`.
 const queries: string[] = [];
-function Harness({ onSelect, searchDisabled = false }: { onSelect: (cc: string) => void; searchDisabled?: boolean }) {
+const ready: DirectoryState = { state: "ready", gen: 1, age_secs: 0, rows: 69321 };
+type HarnessProps = { onSelect: (cc: string) => void; searchDisabled?: boolean; directory?: DirectoryState | null };
+function Harness({ onSelect, searchDisabled = false, directory = ready }: HarnessProps) {
+  const [only, setOnly] = useState(false);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
   return (
@@ -49,7 +53,11 @@ function Harness({ onSelect, searchDisabled = false }: { onSelect: (cc: string) 
       onCountries={() => {}}
       searchOpen={open}
       query={query}
+      searchField={{ current: null }}
       searchDisabled={searchDisabled}
+      directory={directory}
+      countryOnly={only}
+      onToggleCountryOnly={() => setOnly(!only)}
       onOpenSearch={() => setOpen(true)}
       onQuery={(q) => {
         queries.push(q);
@@ -63,9 +71,9 @@ function Harness({ onSelect, searchDisabled = false }: { onSelect: (cc: string) 
   );
 }
 
-async function renderControl(onSelect = vi.fn(), searchDisabled = false) {
+async function renderControl(onSelect = vi.fn(), searchDisabled = false, directory: DirectoryState | null = ready) {
   queries.length = 0;
-  render(<Harness onSelect={onSelect} searchDisabled={searchDisabled} />);
+  render(<Harness onSelect={onSelect} searchDisabled={searchDisabled} directory={directory} />);
   await screen.findByRole("option", { name: "Portugal" });
   return onSelect;
 }
@@ -101,6 +109,27 @@ describe("the country select's groups", () => {
     expect(onSelect).toHaveBeenCalledWith("MC");
   });
 
+  // M5a part 2: "No country" is the last group, one option behind the glyph, reporting the empty
+  // code; and only when Rust sent it (there is a directory). Fails if the page adds it on its own,
+  // puts it elsewhere, or drops the empty code.
+  it("No country is the last group, only when Rust sends it", async () => {
+    await renderControl();
+    expect(screen.queryByRole("group", { name: "No country" })).toBeNull();
+    cleanup();
+    reply.items = [...sent, { code: "", name: "No country", group: "no_country", station_count: 1135 }];
+    const onSelect = await renderControl();
+    const select = screen.getByRole("combobox");
+    const last = select.lastElementChild!;
+    expect([last.tagName, last.getAttribute("label"), last.textContent]).toEqual([
+      "OPTGROUP",
+      "No country",
+      `${NO_COUNTRY_GLYPH} No country`,
+    ]);
+    fireEvent.change(select, { target: { value: "" } });
+    expect(onSelect).toHaveBeenCalledWith("");
+    reply.items = sent;
+  });
+
   // Fails if an empty group still renders its heading.
   it("a group with no member renders no heading", async () => {
     reply.items = sent.filter((c) => c.group !== "territory");
@@ -125,13 +154,13 @@ describe("the search behind the magnifier", () => {
     expect(magnifier().parentElement).toBe(document.querySelector("[data-measure='country_row']"));
   });
 
-  // Open: the row is the field, focused, labelled with the country; each keystroke reports the
+  // Open: the row is the field, focused, labelled with what it searches; each keystroke reports the
   // query; the close button restores the row with the select. Fails if the field is not focused,
   // if a keystroke reports nothing, or if close leaves the field.
   it("opens to a focused field that reports each keystroke, and closes back to the row", async () => {
     await renderControl();
     act(() => fireEvent.click(magnifier()));
-    const field = screen.getByRole("searchbox", { name: "Search in Portugal" }) as HTMLInputElement;
+    const field = screen.getByRole("searchbox", { name: "Search all countries" }) as HTMLInputElement;
     expect(document.activeElement).toBe(field);
     expect(screen.queryByRole("combobox")).toBeNull();
     fireEvent.change(field, { target: { value: "r" } });
@@ -151,5 +180,43 @@ describe("the search behind the magnifier", () => {
     const field = screen.getByRole("searchbox") as HTMLInputElement;
     expect(field.disabled).toBe(true);
     expect(field.placeholder).toBe("Nothing to search yet");
+  });
+
+  // A4: the toggle and the line follow whether there is a directory, never whether it is fresh. With
+  // one, the toggle is off and can be pressed and there is no line; with none, it is on, disabled,
+  // and the line of its own under the row says why. Fails if a refresh, or one that failed, takes the
+  // search across countries away (the named mutation: the toggle enabled on `ready` alone), or if a
+  // line's words change.
+  const moment = "Searching Portugal only · all countries in a moment";
+  const oneDownload = "All countries need one download · Portugal only for now";
+  it.each<[string, DirectoryState | null, boolean, string | null]>([
+    ["ready", ready, true, null],
+    ["a refresh", { state: "fetching", has_directory: true }, true, null],
+    ["a failed refresh", { state: "failed", error: "offline", has_directory: true }, true, null],
+    ["none", { state: "none" }, false, moment],
+    ["the first fetch", { state: "fetching", has_directory: false }, false, moment],
+    ["a failed first fetch", { state: "failed", error: "offline", has_directory: false }, false, oneDownload],
+    ["not said yet", null, false, null],
+  ])("the toggle and the line, %s", async (_, directory, across, line) => {
+    await renderControl(vi.fn(), false, directory);
+    act(() => fireEvent.click(magnifier()));
+    const toggle = screen.getByRole("button", { name: "Portugal only" }) as HTMLButtonElement;
+    expect(toggle.disabled).toBe(!across);
+    expect(toggle.getAttribute("aria-pressed")).toBe(String(!across));
+    const text = document.querySelector("[data-measure='directory_line']");
+    expect(text?.textContent ?? null).toBe(line);
+    expect(document.querySelector("[data-measure='country_row']")!.contains(text)).toBe(false);
+  });
+
+  // The toggle reports its press, and the field's label follows. Fails if it is not wired.
+  it("the toggle limits the search to the country, and back", async () => {
+    await renderControl();
+    act(() => fireEvent.click(magnifier()));
+    const toggle = screen.getByRole("button", { name: "Portugal only" });
+    act(() => fireEvent.click(toggle));
+    expect(toggle.getAttribute("aria-pressed")).toBe("true");
+    expect(screen.getByRole("searchbox", { name: "Search in Portugal" })).toBeTruthy();
+    act(() => fireEvent.click(toggle));
+    expect(toggle.getAttribute("aria-pressed")).toBe("false");
   });
 });

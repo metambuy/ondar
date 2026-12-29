@@ -27,6 +27,7 @@ vi.mock("../api", () => ({
   stations: { listStations: mock.listStations, listFavourites: () => new Promise(() => {}), listRecents: () => new Promise(() => {}) },
   audio: { play: () => Promise.resolve(), resume: () => Promise.resolve() },
   onStationsUpdated: () => Promise.resolve(() => {}),
+  onDirectoryState: () => Promise.resolve(() => {}),
   onRecentsUpdated: () => Promise.resolve(() => {}),
   onState: () => Promise.resolve(() => {}),
 }));
@@ -95,6 +96,10 @@ describe("StationList under ?measure=perf", () => {
         onClearFilter={() => {}}
         countryName="United States"
         query=""
+        across={false}
+        hasDirectory={false}
+        directoryGen={null}
+        onSwitchCountry={() => {}}
         onListFailed={() => {}}
       />,
     );
@@ -115,6 +120,10 @@ describe("StationList under ?measure=perf", () => {
         onClearFilter={() => {}}
         countryName="United States"
         query=""
+        across={false}
+        hasDirectory={false}
+        directoryGen={null}
+        onSwitchCountry={() => {}}
         onListFailed={() => {}}
       />,
     );

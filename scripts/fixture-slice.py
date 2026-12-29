@@ -17,6 +17,13 @@ M4c (plan § 5, A4): stations-<CC>-geo.json = the rows of one census list that s
 ondar-stations' `filter::rank` (cap 750) **and** carry a position, as served (census order, the
 rows unchanged). The rank is re-implemented here; the Rust test
 `the_geo_slices_normalise_to_their_row_counts` checks the slice against the real one.
+
+    python3 scripts/fixture-slice.py --directory <directory file> <fixtures dir>
+
+M5a part 2 (2026-12-15): directory-slice.json = from the whole-directory answer
+(`/json/stations?limit=100000`, no other parameter, Step 0's fetch1, 2026-12-14): the first 250
+rows as served, then the first 3 rows with lastcheckok != 1, the first 40 rows with an empty
+countrycode, and every `UN` row, each row once, in that order, unchanged.
 """
 import json, shutil, sys
 from collections import Counter
@@ -49,6 +56,28 @@ def geo_slice(cc, census, dst):
     json.dump(out, open(Path(dst) / name, "w"), ensure_ascii=False, separators=(",", ":"))
     print(f"{name}: {len(out)} rows ({len(rows)} served, {len(ranked)} ranked), "
           f"{(Path(dst) / name).stat().st_size} B")
+
+def directory_slice(src, dst):
+    rows = json.load(open(src))
+    out, have = [], set()
+    def add(r):
+        if r["stationuuid"] not in have:
+            out.append(r); have.add(r["stationuuid"])
+    for r in rows[:250]:
+        add(r)
+    for r in [r for r in rows if r.get("lastcheckok") != 1][:3]:
+        add(r)
+    for r in [r for r in rows if r["countrycode"] == ""][:40]:
+        add(r)
+    for r in [r for r in rows if r["countrycode"] == "UN"]:
+        add(r)
+    path = Path(dst) / "directory-slice.json"
+    json.dump(out, open(path, "w"), ensure_ascii=False, separators=(",", ":"))
+    print(f"directory-slice.json: {len(out)} rows ({len(rows)} served), {path.stat().st_size} B")
+
+if sys.argv[1] == "--directory":
+    directory_slice(Path(sys.argv[2]), sys.argv[3])
+    sys.exit(0)
 
 if sys.argv[1] == "--geo":
     geo_slice(sys.argv[2], Path(sys.argv[3]), sys.argv[4])

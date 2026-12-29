@@ -1,7 +1,13 @@
 //! radio-browser's JSON → [`Country`] / [`Station`], with the normalisation rules the M3
 //! Step 0 census called for (G5), each with the count that motivated it.
 
+use std::collections::HashSet;
+use std::fmt;
+use std::hash::BuildHasher;
+use std::io::Read;
+
 use serde::Deserialize;
+use serde::de::{Deserializer as _, SeqAccess, Visitor};
 
 use crate::model::{Codec, Country, CountryGroup, Station};
 
@@ -110,9 +116,79 @@ struct RawStation {
 
 /// Station rows → stations. This maps and flags; it drops nothing — dropping (broken, empty
 /// URL, duplicates) is [`crate::filter::rank`]'s job so every rule has one home.
+///
+/// Element by element (M5a part 2, P6): each row is deserialised and mapped to its [`Station`]
+/// before the next is read, so no `Vec<RawStation>` of the whole answer exists beside the result
+/// (the directory is 68 678 rows; Step 0 measured two whole parsed copies at 378 MB).
 pub fn stations(json: &[u8]) -> Result<Vec<Station>, ParseError> {
-    let raw: Vec<RawStation> = serde_json::from_slice(json)?;
-    Ok(raw.into_iter().map(station).collect())
+    let mut de = serde_json::Deserializer::from_slice(json);
+    let out = (&mut de).deserialize_seq(StationRows { capacity: 0 })?;
+    de.end()?;
+    Ok(out)
+}
+
+/// The most rows [`stations_reader`] reserves up front, whatever the caller expects: the count is
+/// the server's, and a wrong one must not reserve without bound. Past it the `Vec` grows.
+pub const MAX_ROWS_HINT: usize = 100_000;
+
+/// [`stations`] from a reader (B8, 2026-12-15): the rows are parsed as the body arrives, so the
+/// body never exists whole (80.9 MB for the directory). `expected` sizes the `Vec` up front (at
+/// most [`MAX_ROWS_HINT`]), which spares the doubling's second copy. Reads to the reader's end:
+/// anything but whitespace after the array is an error, as it is for the slice.
+pub fn stations_reader(reader: impl Read, expected: usize) -> Result<Vec<Station>, ParseError> {
+    let mut de = serde_json::Deserializer::from_reader(reader);
+    let out = (&mut de).deserialize_seq(StationRows {
+        capacity: expected.min(MAX_ROWS_HINT),
+    })?;
+    de.end()?;
+    Ok(out)
+}
+
+/// The array visitor behind [`stations`] and [`stations_reader`]: one [`RawStation`] at a time,
+/// mapped at once.
+struct StationRows {
+    capacity: usize,
+}
+
+impl<'de> Visitor<'de> for StationRows {
+    type Value = Vec<Station>;
+
+    fn expecting(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        f.write_str("an array of radio-browser station rows")
+    }
+
+    fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Vec<Station>, A::Error> {
+        let mut out = Vec::with_capacity(self.capacity);
+        while let Some(raw) = seq.next_element::<RawStation>()? {
+            out.push(station(raw));
+        }
+        Ok(out)
+    }
+}
+
+#[derive(Deserialize)]
+struct RawStats {
+    stations: u32,
+}
+
+/// `/json/stats` → its `stations` count, the directory's size (M5a part 2, P3).
+pub fn stats_stations(json: &[u8]) -> Result<u32, ParseError> {
+    let raw: RawStats = serde_json::from_slice(json)?;
+    Ok(raw.stations)
+}
+
+/// The country code a directory row is stored under (M5a part 2, P1): its own code when that is
+/// two ASCII capitals and, when a countries list is known, one of its codes; otherwise `""`, the
+/// no-country code. On 2026-12-14 that was 1 133 empty codes and 2 `UN` (the countries list drops
+/// `UN`, nameless since 0.1.2), 1 135 stations no country list ever reached. With no countries
+/// list stored (`known` `None`), only the shape rule applies.
+pub fn no_country<H: BuildHasher>(code: &str, known: Option<&HashSet<String, H>>) -> String {
+    let shaped = code.len() == 2 && code.bytes().all(|b| b.is_ascii_uppercase());
+    if shaped && known.is_none_or(|k| k.contains(code)) {
+        code.to_string()
+    } else {
+        String::new()
+    }
 }
 
 fn station(r: RawStation) -> Station {
@@ -168,7 +244,7 @@ fn codec(raw: &str) -> (Codec, bool) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     //! Against the recorded fixtures (`fixtures/`, provenance in `PROVENANCE.md`): counts pinned
     //! to what the census measured, so a rule that stops firing changes a number.
 
@@ -181,6 +257,122 @@ mod tests {
     const US_GEO: &[u8] = include_bytes!("../fixtures/stations-US-geo.json");
     const BR_GEO: &[u8] = include_bytes!("../fixtures/stations-BR-geo.json");
     const RU_GEO: &[u8] = include_bytes!("../fixtures/stations-RU-geo.json");
+    const DIRECTORY: &[u8] = include_bytes!("../fixtures/directory-slice.json");
+
+    /// Every station fixture: its name, its bytes, its row count.
+    pub(crate) fn station_fixtures() -> [(&'static str, &'static [u8], usize); 7] {
+        [
+            ("PT-60", PT60, 56),
+            ("MT", MT, 14),
+            ("PT-geo", PT_GEO, 68),
+            ("US-geo", US_GEO, 169),
+            ("BR-geo", BR_GEO, 220),
+            ("RU-geo", RU_GEO, 50),
+            ("directory", DIRECTORY, 295),
+        ]
+    }
+
+    /// The pinned directory snapshot (80.9 MB, gitignored), for the `#[ignore]` proofs:
+    /// `ONDAR_SNAPSHOT=<file> cargo test -p ondar-stations --release -- --ignored --nocapture`.
+    pub(crate) fn snapshot() -> Vec<u8> {
+        let path = std::env::var("ONDAR_SNAPSHOT").expect("ONDAR_SNAPSHOT names the snapshot");
+        std::fs::read(path).expect("the snapshot reads")
+    }
+
+    /// B8: on the whole pinned snapshot, the parse from a reader is the slice parse, whether the
+    /// expected count is right, absent or far past the clamp. Fails if either differs in a row.
+    #[test]
+    #[ignore = "needs ONDAR_SNAPSHOT, the 81 MB directory snapshot"]
+    fn the_reader_parse_equals_the_slice_parse_on_the_snapshot() {
+        let json = snapshot();
+        let want = stations(&json).expect("parses");
+        for expected in [want.len(), 0, usize::MAX] {
+            let got = stations_reader(std::io::BufReader::new(json.as_slice()), expected);
+            assert_eq!(got.expect("parses"), want, "expected={expected}");
+        }
+        println!("reader parse = slice parse on {} rows", want.len());
+    }
+
+    /// The parse as it was before M5a part 2 (a whole `Vec<RawStation>`, then mapped): the
+    /// reference the element-wise parse must equal.
+    fn stations_whole(json: &[u8]) -> Vec<Station> {
+        let raw: Vec<RawStation> = serde_json::from_slice(json).expect("parses");
+        raw.into_iter().map(station).collect()
+    }
+
+    /// P6: the element-wise parse answers exactly what the whole-array parse answered, on every
+    /// station fixture (the directory slice included). Fails if the visitor skips, reorders or
+    /// maps a row differently; the row count is asserted beside the equality so an empty pair
+    /// cannot pass.
+    #[test]
+    fn the_streamed_parse_equals_the_whole_parse_on_every_fixture() {
+        for (name, json, rows) in station_fixtures() {
+            let streamed = stations(json).expect("parses");
+            assert_eq!(streamed.len(), rows, "{name}");
+            assert_eq!(streamed, stations_whole(json), "{name}");
+        }
+    }
+
+    /// The streamed parse refuses what the whole parse refused: trailing bytes after the array,
+    /// and an object where the array should be. Fails if `end()` is dropped (trailing data would
+    /// parse) or the visitor accepted a map.
+    #[test]
+    fn the_streamed_parse_refuses_trailing_bytes_and_a_non_array() {
+        assert!(stations(b"[] x").is_err());
+        assert!(stations(br#"{"stationuuid":"u"}"#).is_err());
+        assert_eq!(stations(b"[]").expect("empty array").len(), 0);
+    }
+
+    /// B8: the count that sizes the rows up front is the server's, so it is clamped. Fails
+    /// without the clamp: the reservation panics with a capacity overflow, which the release
+    /// profile turns into an abort.
+    #[test]
+    fn an_absurd_expected_count_reserves_no_more_than_the_clamp() {
+        let rows = stations_reader(&b"[]"[..], usize::MAX).expect("empty array");
+        assert_eq!(rows.len(), 0);
+        assert!(rows.capacity() <= MAX_ROWS_HINT, "{}", rows.capacity());
+    }
+
+    /// P3: `/json/stats`' `stations` is read from Step 0's recorded answer (68 625 on 2026-12-14).
+    #[test]
+    fn the_stats_count_is_read() {
+        let json = br#"{"supported_version":1,"software_version":"0.8.5","status":"OK","stations":68625,"stations_broken":53,"tags":12095,"countries":234}"#;
+        assert_eq!(stats_stations(json).expect("parses"), 68_625);
+        assert!(
+            stats_stations(b"{}").is_err(),
+            "no count is an error, not 0"
+        );
+    }
+
+    /// P1: the code a directory row is stored under. `""`, `UN` (not in the countries list) and
+    /// an unknown or malformed code map to `""`; a listed code is kept. With no countries list,
+    /// only the shape rule applies (`UN` kept). On the directory slice the rule names exactly its
+    /// 40 empty and 2 `UN` rows. Fails if the list check is dropped (`UN` kept with a list) or
+    /// the shape check is (`P`, `pt1` kept).
+    #[test]
+    fn no_country_maps_empty_un_and_unknown_codes_to_empty() {
+        let known: HashSet<String> = countries(COUNTRIES)
+            .expect("parses")
+            .into_iter()
+            .map(|c| c.code)
+            .collect();
+        assert_eq!(no_country("PT", Some(&known)), "PT");
+        for odd in ["", "UN", "ZZ", "P", "PT1", "pt"] {
+            assert_eq!(no_country(odd, Some(&known)), "", "{odd:?}");
+        }
+        assert_eq!(
+            no_country("UN", None::<&HashSet<String>>),
+            "UN",
+            "shape only without a list"
+        );
+        assert_eq!(no_country("P", None::<&HashSet<String>>), "");
+        let rows = stations(DIRECTORY).expect("parses");
+        let none = rows
+            .iter()
+            .filter(|s| no_country(&s.country_code, Some(&known)).is_empty())
+            .count();
+        assert_eq!(none, 42, "40 empty + 2 UN");
+    }
 
     #[test]
     fn parses_p2_fixture_to_240_countries() {

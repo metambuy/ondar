@@ -34,6 +34,45 @@ pub enum CountryGroup {
     Small,
     /// The other territories: "Territories".
     Territory,
+    /// The stations with no country (M5a part 2, decision 6, answer 3): one entry, code `""`,
+    /// last, present only while a directory exists.
+    NoCountry,
+}
+
+/// Where the whole directory stands (M5a part 2): what `directory_ensure`, `directory_state`
+/// and the `DirectoryState` event carry. The page's toggle and lines follow `has_directory`,
+/// not `ready` (A4): a refresh or a failed one keeps the search across countries.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "state", rename_all = "snake_case")]
+#[ts(export)]
+pub enum DirectoryState {
+    /// Never fetched (or deleted, or purged), and no fetch running.
+    None,
+    /// A fetch is running; `has_directory`: an older one is attached and searched meanwhile.
+    Fetching {
+        /// An older directory is attached.
+        has_directory: bool,
+    },
+    /// A directory is attached and no fetch is running.
+    Ready {
+        /// The swap counter (A3): moves only with a new file; the page re-asks on a new one.
+        #[serde(rename = "gen")]
+        #[ts(type = "number")]
+        generation: i64,
+        /// Seconds since its last check (a landing or a 304).
+        #[ts(type = "number")]
+        age_secs: u64,
+        /// Its rows.
+        #[ts(type = "number")]
+        rows: u64,
+    },
+    /// The last fetch failed; `has_directory`: the older one stays attached and searched.
+    Failed {
+        /// The failure, as text.
+        error: String,
+        /// An older directory is attached.
+        has_directory: bool,
+    },
 }
 
 /// How a background refresh ended — carried by `stations:updated` / `countries:updated`, so
@@ -155,15 +194,47 @@ pub struct ListedCountries {
     pub refreshing: bool,
 }
 
-/// The search within one country (M5a): the uuids of the stored list's rows whose folded name
-/// holds the folded query, in the list's rank order, every match, and their count.
+/// Where a search looks (M5a part 2, P2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "snake_case")]
 #[ts(export)]
-pub struct SearchHits {
-    /// The matching stations' uuids, in the stored list's rank order.
-    pub uuids: Vec<String>,
-    /// How many matched (every match is in `uuids`).
+pub enum SearchScope {
+    /// Every country, and the stations with none: needs a directory.
+    All,
+    /// One country (`""`: the stations with no country), from the directory when there is one,
+    /// else from the country's stored list.
+    Country {
+        /// The code, any case.
+        country_code: String,
+    },
+}
+
+/// What a search searched.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "snake_case")]
+#[ts(export)]
+pub enum SearchBasis {
+    /// The whole directory.
+    Directory,
+    /// One country's stored list, while there is no directory.
+    Country,
+}
+
+/// A search's answer: the best rows, whole, and how many matched.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[ts(export)]
+pub struct SearchResult {
+    /// Which data was searched: the directory's `gen`, or how many times the country's list has
+    /// landed in this process. A new one means the rows may have changed.
+    #[serde(rename = "gen")]
+    #[ts(type = "number")]
+    pub generation: i64,
+    /// What was searched.
+    pub basis: SearchBasis,
+    /// Every match, `rows` being the first of them.
     pub total: u32,
+    /// The best matches in rank order, at most the limit asked for.
+    pub rows: Vec<Station>,
 }
 
 /// One country's station list with its provenance.

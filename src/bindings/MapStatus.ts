@@ -3,4 +3,4 @@
 /**
  * What a pull answers (the frame as JSON — Step 0's measured path; replies, not events).
  */
-export type MapStatus = "frame" | "no_map" | "unavailable" | "no_band";
+export type MapStatus = "frame" | "no_map" | "no_country" | "unavailable" | "no_band";

@@ -14,7 +14,10 @@
 //
 // The search (M5a commit 7, Martín 2026-11-27: the mock's option B): a magnifier after the ★
 // toggle; open, the row is the field and a close button. The open state and the query are
-// `Panel`'s (Esc and a dot hit close it; the list narrows by it); this renders them and reports.
+// `Panel`'s (Esc and a dot hit close it; the list shows its result); this renders them and reports.
+// M5a part 2: the search runs across countries, and the toggle `<Country> only` after the field
+// limits it to the selected one. With no directory there is only the country to search: the toggle
+// is on and disabled, and a line of its own under the row says why (`directory.ts`).
 // The options carry the country's name alone: the station count is the list's line, which counts
 // the kept rows (radio-browser's `stationcount` counted broken rows too).
 //
@@ -23,8 +26,11 @@
 // then "Small states" and "Territories" as `<optgroup>`s (Martín, 2026-10-30): a heading says
 // why Monaco is at the bottom, where a bare line would not.
 import { useEffect, useState } from "react";
+import type { RefObject } from "react";
 import { onCountriesUpdated, stations } from "../api";
-import type { Country, CountryGroup, ListedCountries } from "../api";
+import type { Country, CountryGroup, DirectoryState, ListedCountries } from "../api";
+import { directoryLine, hasDirectory } from "./directory";
+import { flag } from "./flag";
 import styles from "./panel.module.css";
 import { describeError, provenance } from "./provenance";
 
@@ -44,8 +50,15 @@ type Props = {
   searchOpen: boolean;
   /** The search field's text. `Panel`'s. */
   query: string;
+  /** The search field, which `Panel` focuses for a letter typed elsewhere. */
+  searchField: RefObject<HTMLInputElement>;
   /** Nothing to search (no list for the country, offline): the field opens disabled. */
   searchDisabled: boolean;
+  /** Where the directory stands, or `null` before Rust has said. `Panel`'s. */
+  directory: DirectoryState | null;
+  /** Whether the search is limited to the selected country. `Panel`'s. */
+  countryOnly: boolean;
+  onToggleCountryOnly: () => void;
   /** The magnifier was pressed. */
   onOpenSearch: () => void;
   /** A keystroke in the field: its whole text. */
@@ -58,6 +71,8 @@ type Props = {
 const HEADED: { group: CountryGroup; label: string }[] = [
   { group: "small", label: "Small states" },
   { group: "territory", label: "Territories" },
+  // Rust sends it, as the last, only while there is a directory (M5a part 2).
+  { group: "no_country", label: "No country" },
 ];
 
 /** The magnifier: drawn in the button's text colour at the icon size (`tokens.css`). */
@@ -79,7 +94,11 @@ export default function CountryControl({
   onCountries,
   searchOpen,
   query,
+  searchField,
   searchDisabled,
+  directory,
+  countryOnly,
+  onToggleCountryOnly,
   onOpenSearch,
   onQuery,
   onCloseSearch,
@@ -120,7 +139,7 @@ export default function CountryControl({
   const items: Country[] = countries?.items ?? [{ code: country, name: country, group: "main", station_count: 0 }];
   const option = (c: Country) => (
     <option key={c.code} value={c.code}>
-      {c.name}
+      {c.group === "no_country" ? `${flag(c.code)} ${c.name}` : c.name}
     </option>
   );
   const name = items.find((c) => c.code === country)?.name ?? country;
@@ -130,24 +149,46 @@ export default function CountryControl({
   // provenance or `loading…`.
   const failed = countries === null && error !== null;
   if (searchOpen) {
+    const across = hasDirectory(directory);
+    const line = directoryLine(directory, name);
+    const only = `${name} only`;
     return (
       <div className={styles.stack}>
         <div className={styles.row} data-measure="country_row">
           <input
+            ref={searchField}
             type="search"
             className={styles.grow}
             data-measure="search_field"
-            aria-label={`Search in ${name}`}
+            aria-label={across && !countryOnly ? "Search all countries" : `Search in ${name}`}
             autoFocus
             value={query}
             disabled={searchDisabled}
             placeholder={searchDisabled ? "Nothing to search yet" : undefined}
             onChange={(e) => onQuery(e.target.value)}
           />
+          <button
+            type="button"
+            className={styles.toggle}
+            data-measure="country_only"
+            aria-pressed={!across || countryOnly}
+            disabled={!across}
+            title={only}
+            // The press would take the focus off the field; the click still comes.
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={onToggleCountryOnly}
+          >
+            <span className={styles.nowrapClamp}>{only}</span>
+          </button>
           <button type="button" aria-label="Close search" title="Close search" onClick={onCloseSearch}>
             ✕
           </button>
         </div>
+        {line !== null && (
+          <p className={`${styles.muted} ${styles.nowrapClamp}`} data-measure="directory_line">
+            {line}
+          </p>
+        )}
       </div>
     );
   }

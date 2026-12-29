@@ -4,6 +4,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Station } from "../api";
+import { NO_COUNTRY_GLYPH } from "./flag";
 import NowPlaying from "./NowPlaying";
 
 const stateListeners: ((s: unknown) => void)[] = [];
@@ -44,6 +45,20 @@ afterEach(() => {
 
 const settle = () => act(async () => {});
 const star = () => screen.getByRole("button", { name: /favourites$/ }) as HTMLButtonElement;
+
+describe("the flag in Now Playing", () => {
+  // The line under the title opens with the station's flag, the placeholder for one with no country
+  // (M5a part 2). Fails if a station with no country shows none.
+  it("is the country's, or the placeholder", async () => {
+    const meta = () => document.querySelector("[data-measure='now_playing_meta']")!.textContent;
+    const view = render(<NowPlaying station={fip} isFavourite={false} onToggleFavourite={() => {}} />);
+    await settle();
+    expect(meta()).toBe("🇫🇷 · aac · 192 kbps");
+    const nowhere = { ...fip, country_code: "" };
+    view.rerender(<NowPlaying station={nowhere} isFavourite={false} onToggleFavourite={() => {}} />);
+    expect(meta()).toBe(`${NO_COUNTRY_GLYPH} · aac · 192 kbps`);
+  });
+});
 
 describe("the star in Now Playing", () => {
   // Not a favourite: an outline, unpressed, "Add to favourites"; a favourite: filled, pressed,

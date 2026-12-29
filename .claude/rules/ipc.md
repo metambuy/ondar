@@ -37,27 +37,28 @@ completes a show or resize only when the page reports the generation; a 250 ms f
 `trigger=fallback` on a healthy page is a defect), `panel_view_back`, `get_panel_layout`.
 
 **Stations** (`commands/stations.rs`), all `async` messages to the service's DB thread:
-`list_countries`, `list_stations`, `search_stations`, `search_country` (M5a: the uuids of the
-selected country's stored rows whose folded name holds the folded query, in rank order, every
-match, with the total; never a fetch), `list_favourites`, `add_favourite`, `remove_favourite`,
-`list_recents`. Lists carry provenance (`source`, `fetched_at`, `age_secs`,
+`list_countries`, `list_stations`, `search(query, scope, limit)` (M5a part 2: the best rows
+whole, at most 200, every match counted, with their `basis` and `gen`; never a fetch),
+`directory_ensure` (the search field opened: fetch the directory if it is missing or a week old;
+answers the state at once), `directory_state` (the mount read), `list_favourites`,
+`add_favourite`, `remove_favourite`, `list_recents`. Lists carry provenance (`source`, `fetched_at`, `age_secs`,
 `refreshing`); an expired list is served at once while Rust refreshes it, and only a missing one
 waits, bounded by the client's 200 s budget. Errors are `{ code: "stations", message }` (nothing
 cached, a truncated list, a cache failure, the directory unavailable) or `invalid_argument`. Rust
 records a play itself; the page never fetches or ranks, and filters only by a uuid set Rust answered
-(the dot filter and the search, below).
+(the dot filter, below).
 
 **Map** (`commands/map.rs`): `map_select(code)`, `map_pull(inputs)` and `map_hit(pt)`. Replies, not
 events; every reply carries `seq`, and the page draws one only if it is newer than the frame on
-screen. `no_map`, `unavailable`, `no_band` are replies, not errors; `map_pull` is always `Ok`. The
-band is the one Rust laid out, never the page's. `map_select` frames at once with no dots; the
+screen. `no_map`, `no_country` (`map_select("")`: no gather), `unavailable`, `no_band` are replies,
+not errors; `map_pull` is always `Ok`. The band is the one Rust laid out, never the page's. `map_select` frames at once with no dots; the
 stored list (`cached_stations`, never a fetch) is gathered in a spawned task that re-checks the
 selection under the session lock, installs the dots and emits `map:changed` (no payload; the page
 pulls, the view is kept); a `stations:updated` `landed` for the selected country does the same.
 `map_hit(pt)` answers the newest frame's nearest dot within `r + 2` pt (`MapHit`) or `null`; a click
 never plays. The page narrows the list to the hit's uuids (`Panel`'s `dotFilter`, view state), to rows Rust
-ranked; the search (`search_country`'s uuids, M5a) is the page's other narrowing, and the two are
-applied one at a time, never together: opening the search clears the dot filter, a dot click
+ranked; a search shows its own rows (`search`) in the list's place, and the two are never on
+together: opening the search clears the dot filter, a dot click
 closes the search. **Esc** closes the search if it is open, otherwise clears the dot filter if one
 is set (transport pane), otherwise calls `panel_escape`; `panel_escape` itself is unchanged.
 
@@ -69,7 +70,8 @@ error, logged at ERROR). The page never checks the feed, compares versions or re
 **Events:** `playback:state`, `playback:stream_info`, `playback:metadata`, `playback:reconnect`,
 `playback:station` (a `Station`, on every play; never cleared),
 `stations:updated` and `countries:updated` (`outcome` `landed` → re-request; `failed` → keep the
-list, clear `refreshing`, do **not** re-request), `recents:updated`, `panel:layout` (a
+list, clear `refreshing`, do **not** re-request), `directory:state` (a `DirectoryState`, once per directory
+fetch, at its end; it is also the no-country list's `ready` → re-request, `failed` → clear), `recents:updated`, `panel:layout` (a
 `PanelLayout`; the page mirrors it and computes none of it), `map:changed` (no payload: pull),
 `update:available` (an `UpdateAvailable { version, notes }`, only when the launch check found a
 newer version; the page shows the line and reports the click).

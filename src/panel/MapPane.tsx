@@ -52,6 +52,8 @@ function statusMessage(status: MapStatus): string | null {
       return null;
     case "no_map":
       return "No map for this country";
+    case "no_country":
+      return "No map for stations with no country";
     case "unavailable":
       return "Map unavailable";
     case "no_band":
@@ -551,18 +553,21 @@ export default function MapPane({ band, country, countryName, playingUuid, onHit
         </p>
       )}
       {/* C1: the `− fit +` row in the band's reserved bottom-right corner, native buttons placed
-          at the rect Rust reserved (CSS variables from the layout), keyboard-reachable. */}
-      <div className={styles.controls} role="group" aria-label="Zoom">
-        <button type="button" aria-label="Zoom out" onClick={() => zoom(-1)}>
-          −
-        </button>
-        <button type="button" aria-label="Fit the country" onClick={fit}>
-          fit
-        </button>
-        <button type="button" aria-label="Zoom in" onClick={() => zoom(1)}>
-          +
-        </button>
-      </div>
+          at the rect Rust reserved (CSS variables from the layout), keyboard-reachable. None for
+          "No country": there is no frame to zoom (M5a part 2). */}
+      {reply?.status !== "no_country" && (
+        <div className={styles.controls} role="group" aria-label="Zoom">
+          <button type="button" aria-label="Zoom out" onClick={() => zoom(-1)}>
+            −
+          </button>
+          <button type="button" aria-label="Fit the country" onClick={fit}>
+            fit
+          </button>
+          <button type="button" aria-label="Zoom in" onClick={() => zoom(1)}>
+            +
+          </button>
+        </div>
+      )}
     </div>
   );
 }

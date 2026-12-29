@@ -15,19 +15,29 @@
 //! store ends exactly like a failed one: `Failed`, nothing replaced — the outcome is derived
 //! from the write, never assumed from the fetch (`/code-review` finding 1, 2026-09-22).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc;
 use std::thread;
+use std::time::{Duration, Instant};
 
 use tokio::sync::oneshot;
 
-use crate::cache::{Cache, CacheError, Stored, system_clock};
-use crate::client::{Client, ClientError};
+use crate::cache::{
+    Cache, CacheError, Stored, TTL_DIRECTORY, WAIT_DIRECTORY_CUT, WAIT_DIRECTORY_UNUSABLE,
+    system_clock,
+};
+use crate::client::{Client, ClientError, DirectoryFailure, DirectoryFetch, Received};
+use crate::directory::{
+    self, DirectoryBuilder, DirectoryIndex, DirectoryOutcome, MIN_DIRECTORY_ROWS, Prepare,
+    file_builder,
+};
+use crate::directory_file;
 use crate::filter;
 use crate::model::{
-    CacheSource, Country, ListedCountries, ListedStations, RefreshOutcome, SearchHits, Station,
+    CacheSource, Country, CountryGroup, DirectoryState, ListedCountries, ListedStations,
+    RefreshOutcome, SearchBasis, SearchResult, SearchScope, Station,
 };
 use crate::store;
 
@@ -50,6 +60,8 @@ pub enum Event {
     /// A play was recorded (`record_played` succeeded): the recents list changed. Carries
     /// nothing — the page re-requests `list_recents` if it is showing them (M3b commit 4).
     RecentsUpdated,
+    /// A directory fetch ended (M5a part 2): exactly one per fetch, carrying the state after it.
+    DirectoryState(DirectoryState),
 }
 
 /// Where the service sends its [`Event`]s: the shell's emitter, the tests' log.
@@ -64,9 +76,12 @@ pub enum ServiceError {
     /// The cache refused a read or a write.
     #[error("cache: {0}")]
     Cache(String),
-    /// The code is not two ASCII letters.
+    /// The code is neither `""` (no country) nor two ASCII letters.
     #[error("invalid country code {0:?}")]
     InvalidCountry(String),
+    /// The no-country list was asked for with no directory stored (M5a part 2, P1).
+    #[error("no station directory yet")]
+    NoDirectory,
     /// The search's query is blank.
     #[error("the query is blank")]
     InvalidQuery,
@@ -93,9 +108,6 @@ enum Msg {
     ListStations(String, Reply<ListedStations>),
     /// The stored list as it stands, expired or not; never a fetch (M4c: the map's read).
     CachedStations(String, Reply<Option<Vec<Station>>>),
-    Search(String, Reply<Vec<Station>>),
-    /// The search within a country (M5a): the code (validated), the query as typed.
-    SearchCountry(String, String, Reply<SearchHits>),
     ListFavourites(Reply<Vec<Station>>),
     AddFavourite(Box<Station>, Reply<()>),
     RemoveFavourite(String, Reply<bool>),
@@ -105,11 +117,19 @@ enum Msg {
     Started(String),
     CountriesDone(Result<Vec<Country>, ClientError>),
     StationsDone(String, Result<Vec<Station>, ClientError>),
-    SearchDone(
-        String,
-        Result<Vec<Station>, ClientError>,
-        Reply<Vec<Station>>,
-    ),
+    /// Fetch the directory if there is none or it is 7 days old (`force`: whatever its age, the
+    /// measurement harness's refresh); answers the state after the decision.
+    DirectoryEnsure(bool, Reply<DirectoryState>),
+    DirectoryGet(Reply<DirectoryState>),
+    /// The fetch task's end: the built file to swap in (with its index), a 304 or a failure.
+    DirectoryBuilt(Box<DirectoryOutcome>),
+    /// The index of the directory found at launch, built off this thread.
+    DirectoryIndexed(Arc<DirectoryIndex>),
+    /// The search (M5a part 2, P2): the query as typed, the country (validated; `None`: all), the
+    /// most rows to answer.
+    Search(String, Option<String>, usize, Reply<SearchResult>),
+    /// The measurement harness's positive control for B7: hold the swap this long.
+    SetSwapHold(Duration),
 }
 
 /// The handle the shell keeps; cloneable, `Send + Sync`. Every method is answered by the DB
@@ -153,42 +173,71 @@ impl StationsHandle {
     /// One country's ranked station list, the whole of it: from the cache while fresh, else
     /// fetched (coalesced per country); an expired one is served at once and refreshed behind
     /// (`StationsUpdated` says how it ended).
+    ///
+    /// `""` is the no-country list (M5a part 2, P1): the directory's rows with no country,
+    /// `Cached`, never a fetch; `NoDirectory` without a directory.
     pub async fn list_stations(&self, cc: &str) -> Result<ListedStations, ServiceError> {
-        let cc = cc.trim().to_ascii_uppercase();
-        if cc.len() != 2 || !cc.bytes().all(|b| b.is_ascii_uppercase()) {
-            return Err(ServiceError::InvalidCountry(cc));
-        }
+        let cc = match country_arg(cc)? {
+            CountryArg::NoCountry => String::new(),
+            CountryArg::Code(cc) => cc,
+        };
         self.ask(|r| Msg::ListStations(cc, r)).await
     }
     /// The country's stored list, expired or not, or `None` when nothing is stored. Never starts
     /// a fetch and never waits on one (M4c, the map's dots): the page's `list_stations` is what
     /// fetches, and a landed refresh is announced by `StationsUpdated` as before.
+    /// `""` answers `None`: nothing is stored under the no-country code, and the directory is
+    /// not a country's stored list (P1).
     pub async fn cached_stations(&self, cc: &str) -> Result<Option<Vec<Station>>, ServiceError> {
-        let cc = cc.trim().to_ascii_uppercase();
-        if cc.len() != 2 || !cc.bytes().all(|b| b.is_ascii_uppercase()) {
-            return Err(ServiceError::InvalidCountry(cc));
+        match country_arg(cc)? {
+            CountryArg::NoCountry => Ok(None),
+            CountryArg::Code(cc) => self.ask(|r| Msg::CachedStations(cc, r)).await,
         }
-        self.ask(|r| Msg::CachedStations(cc, r)).await
     }
-    /// The search across countries: radio-browser's search by name, the cache's stored lists
-    /// when the server cannot answer.
-    pub async fn search_stations(&self, query: &str) -> Result<Vec<Station>, ServiceError> {
-        self.ask(|r| Msg::Search(query.to_string(), r)).await
+    /// Where the directory stands, and a fetch started when there is none or it is 7 days old
+    /// (M5a part 2, decision 3); the page calls it when the search opens.
+    pub async fn directory_ensure(&self) -> Result<DirectoryState, ServiceError> {
+        self.ask(|r| Msg::DirectoryEnsure(false, r)).await
     }
-    /// The search within a country (M5a): every row of `cc`'s stored list whose folded name
-    /// holds the folded `query` (`filter::fold`: trimmed, lower, NFD with the marks dropped),
-    /// as uuids in the list's rank order, and their count; never a fetch, and a country with
-    /// nothing stored answers no hits. A blank query is `InvalidQuery`.
-    pub async fn search_country(&self, cc: &str, query: &str) -> Result<SearchHits, ServiceError> {
-        let cc = cc.trim().to_ascii_uppercase();
-        if cc.len() != 2 || !cc.bytes().all(|b| b.is_ascii_uppercase()) {
-            return Err(ServiceError::InvalidCountry(cc));
-        }
+    /// A fetch whatever the directory's age (coalesced with one in flight): the measurement
+    /// harness's refresh (B6 to B9); the page never calls it.
+    pub async fn directory_refresh(&self) -> Result<DirectoryState, ServiceError> {
+        self.ask(|r| Msg::DirectoryEnsure(true, r)).await
+    }
+    /// Where the directory stands; never a fetch.
+    pub async fn directory_state(&self) -> Result<DirectoryState, ServiceError> {
+        self.ask(Msg::DirectoryGet).await
+    }
+    /// The search (M5a part 2, P2): the rows whose folded name holds the folded `query`, every
+    /// one counted and the first `limit` of them (1 to [`MAX_SEARCH_ROWS`]) answered whole, in
+    /// rank order. Over the directory when there is one, narrowed to the scope's country before
+    /// the cut; without one, a country's stored list is searched instead, and `All` and `""` are
+    /// `NoDirectory`. Never a fetch. A blank query is `InvalidQuery`.
+    pub async fn search(
+        &self,
+        query: &str,
+        scope: &SearchScope,
+        limit: usize,
+    ) -> Result<SearchResult, ServiceError> {
+        let cc = match scope {
+            SearchScope::All => None,
+            SearchScope::Country { country_code } => Some(match country_arg(country_code)? {
+                CountryArg::NoCountry => String::new(),
+                CountryArg::Code(cc) => cc,
+            }),
+        };
         if query.trim().is_empty() {
             return Err(ServiceError::InvalidQuery);
         }
-        self.ask(|r| Msg::SearchCountry(cc, query.to_string(), r))
+        let limit = limit.clamp(1, MAX_SEARCH_ROWS);
+        self.ask(|r| Msg::Search(query.to_string(), cc, limit, r))
             .await
+    }
+    /// B7's positive control (debug measurement only): the swap holds the DB thread `hold`.
+    pub fn set_swap_hold(&self, hold: Duration) {
+        if let Handle::Live(tx) = &self.inner {
+            let _ = tx.send(Msg::SetSwapHold(hold));
+        }
     }
     /// The favourites, most recently added first.
     pub async fn list_favourites(&self) -> Result<Vec<Station>, ServiceError> {
@@ -223,6 +272,30 @@ impl StationsHandle {
     }
 }
 
+/// A country argument as the handle reads it (M5a part 2, P1, A5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CountryArg {
+    /// Exactly `""`: the no-country code.
+    NoCountry,
+    /// Two ASCII capitals, after trimming and upper-casing (`pt` is `PT`).
+    Code(String),
+}
+
+/// The one validator of a country argument: exactly `""` (before any trim) is the no-country
+/// code; anything else must be two ASCII letters once trimmed and upper-cased; the rest (`P`,
+/// `pt1`, `"  "`: whitespace is not the no-country code) is `InvalidCountry`.
+pub fn country_arg(cc: &str) -> Result<CountryArg, ServiceError> {
+    if cc.is_empty() {
+        return Ok(CountryArg::NoCountry);
+    }
+    let up = cc.trim().to_ascii_uppercase();
+    if up.len() == 2 && up.bytes().all(|b| b.is_ascii_uppercase()) {
+        Ok(CountryArg::Code(up))
+    } else {
+        Err(ServiceError::InvalidCountry(up))
+    }
+}
+
 /// radio-browser's station uuids: 36 characters of lower-case hex and dashes. The presets'
 /// `"manual"` is not one, and neither is anything else the page could hand to `play`.
 pub fn looks_like_station_uuid(id: &str) -> bool {
@@ -243,19 +316,51 @@ impl StationsService {
     /// to `setup` and the whole app refused to launch (`/code-review` finding 2).
     /// `clicks_suppressed`: a measurement run must not vote (M3b F6 review, F1) — the shell
     /// passes whether its harness is active; the recent is still recorded.
+    ///
+    /// `directory_dir` is the folder of the whole directory's file (M5a part 2: the app's cache
+    /// directory, out of Time Machine); `None` runs without a directory (the search stays the
+    /// selected country's).
     pub fn start(
         db_path: &Path,
+        directory_dir: Option<&Path>,
         user_agent: &str,
         sink: EventSink,
         clicks_suppressed: bool,
     ) -> StationsHandle {
+        Self::start_with_client(
+            db_path,
+            directory_dir,
+            Arc::new(Client::production(user_agent)),
+            sink,
+            clicks_suppressed,
+        )
+    }
+
+    /// [`StationsService::start`] with the client given: the measurement harness serves the
+    /// pinned directory snapshot through it (debug builds only, the shell's `measure.rs`).
+    pub fn start_with_client(
+        db_path: &Path,
+        directory_dir: Option<&Path>,
+        client: Arc<Client>,
+        sink: EventSink,
+        clicks_suppressed: bool,
+    ) -> StationsHandle {
         match open_or_recover(db_path) {
-            Ok(cache) => Self::start_with(
-                cache,
-                Arc::new(Client::production(user_agent)),
-                sink,
-                clicks_suppressed,
-            ),
+            Ok(mut cache) => {
+                if let Some(dir) = directory_dir {
+                    match cache.open_directory(dir) {
+                        Some(m) => log::info!(
+                            "directory at {} gen={} rows={} fetched_at={}",
+                            dir.display(),
+                            m.generation,
+                            m.kept_rows,
+                            m.fetched_at
+                        ),
+                        None => log::info!("directory: none at {}", dir.display()),
+                    }
+                }
+                Self::start_with(cache, client, sink, clicks_suppressed, MIN_DIRECTORY_ROWS)
+            }
             Err(reason) => {
                 log::error!("stations service not started: {reason}");
                 StationsHandle::unavailable(reason)
@@ -263,26 +368,47 @@ impl StationsService {
         }
     }
 
-    /// The pieces injected — the tests' entry point.
+    /// The pieces injected — the tests' entry point. `directory_floor`: the fewest usable rows a
+    /// new directory may have ([`MIN_DIRECTORY_ROWS`] in production; the fixtures hold 292).
     pub fn start_with(
         cache: Cache,
         client: Arc<Client>,
         sink: EventSink,
         clicks_suppressed: bool,
+        directory_floor: usize,
+    ) -> StationsHandle {
+        Self::start_with_builder(
+            cache,
+            client,
+            sink,
+            clicks_suppressed,
+            file_builder(),
+            directory_floor,
+        )
+    }
+
+    /// [`StationsService::start_with`] with the directory file's writer given (the tests hold
+    /// it open to show the DB thread answers while a directory is written).
+    pub fn start_with_builder(
+        cache: Cache,
+        client: Arc<Client>,
+        sink: EventSink,
+        clicks_suppressed: bool,
+        builder: DirectoryBuilder,
+        directory_floor: usize,
     ) -> StationsHandle {
         let (tx, rx) = mpsc::channel::<Msg>();
-        #[allow(
-            clippy::expect_used,
-            reason = "runtime construction at startup; the service cannot run without it"
-        )]
-        let runtime = tokio::runtime::Builder::new_multi_thread()
-            .worker_threads(2)
-            .enable_all()
-            .thread_name("ondar-stations-fetch")
-            .build()
-            .expect("stations fetch runtime");
+        let mut svc = Service::new(
+            cache,
+            client,
+            sink,
+            tx.clone(),
+            clicks_suppressed,
+            builder,
+            directory_floor,
+        );
         let handle = StationsHandle {
-            inner: Handle::Live(tx.clone()),
+            inner: Handle::Live(tx),
         };
         // The OS refused a thread: the service cannot run (.claude/rules/rust.md, the exemption).
         #[allow(
@@ -292,17 +418,7 @@ impl StationsService {
         let _db = thread::Builder::new()
             .name("ondar-stations-db".into())
             .spawn(move || {
-                let mut svc = Service {
-                    cache,
-                    client,
-                    sink,
-                    tx,
-                    runtime,
-                    clicks_suppressed,
-                    pending_stations: HashMap::new(),
-                    pending_countries: None,
-                    folded: HashMap::new(),
-                };
+                svc.load_directory_index();
                 while let Ok(msg) = rx.recv() {
                     svc.handle(msg);
                 }
@@ -374,18 +490,78 @@ struct Service {
     pending_countries: Option<Vec<Reply<ListedCountries>>>,
     /// The measurement harness is active: record recents, send no click (F1).
     clicks_suppressed: bool,
-    /// The folded names of the last list answered or landed per country, (uuid, folded) in
-    /// rank order (M5a, the search within a country): built at `list_stations` and on a
-    /// landing (0.9 ms at the US), read from the cache only for a country not yet listed here.
-    folded: HashMap<String, Vec<(String, String)>>,
+    /// The folded names of the last list answered or landed per country, in rank order (M5a),
+    /// searched while there is no directory: built at `list_stations` and on a landing (0.9 ms
+    /// at the US), read from the cache only for a country not yet listed here.
+    folded: HashMap<String, Vec<String>>,
+    /// How many times each country's list has landed in this process: the search's `gen` while
+    /// there is no directory.
+    landings: HashMap<String, i64>,
+    /// The attached directory's folded index (P7), replaced in the swap's own handler call (A1).
+    directory_index: Option<Arc<DirectoryIndex>>,
+    /// When the directory fetch in flight started; `None`: none in flight.
+    directory_pending: Option<Instant>,
+    /// The last directory fetch's failure, cleared by the next landing or 304.
+    directory_error: Option<String>,
+    /// Until when no directory fetch starts unless forced, on the cache's clock (F4): set by a
+    /// failure that cost a download. In memory: a relaunch asks again.
+    directory_wait_until: Option<i64>,
+    /// Writes the directory file (the tests' gate holds it).
+    builder: DirectoryBuilder,
+    /// The fewest usable rows a new directory may have.
+    directory_floor: usize,
+    /// B7's positive control: the swap sleeps this long on this thread (zero outside it).
+    swap_hold: Duration,
 }
 
-/// The folded index of a list: (uuid, `filter::fold(name)`) in the list's order.
-fn folded_of(items: &[Station]) -> Vec<(String, String)> {
-    items
-        .iter()
-        .map(|s| (s.uuid.clone(), filter::fold(&s.name)))
-        .collect()
+impl Service {
+    fn new(
+        cache: Cache,
+        client: Arc<Client>,
+        sink: EventSink,
+        tx: mpsc::Sender<Msg>,
+        clicks_suppressed: bool,
+        builder: DirectoryBuilder,
+        directory_floor: usize,
+    ) -> Service {
+        #[allow(
+            clippy::expect_used,
+            reason = "runtime construction at startup; the service cannot run without it"
+        )]
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .thread_name("ondar-stations-fetch")
+            .build()
+            .expect("stations fetch runtime");
+        Service {
+            cache,
+            client,
+            sink,
+            tx,
+            runtime,
+            clicks_suppressed,
+            pending_stations: HashMap::new(),
+            pending_countries: None,
+            folded: HashMap::new(),
+            landings: HashMap::new(),
+            directory_index: None,
+            directory_pending: None,
+            directory_error: None,
+            directory_wait_until: None,
+            builder,
+            directory_floor,
+            swap_hold: Duration::ZERO,
+        }
+    }
+}
+
+/// The most rows a search answers (M5a part 2, decision 1): B3 failed with every match sent.
+pub const MAX_SEARCH_ROWS: usize = 200;
+
+/// The folded index of a list: `filter::fold(name)` in the list's order, which is its rank.
+fn folded_of(items: &[Station]) -> Vec<String> {
+    items.iter().map(|s| filter::fold(&s.name)).collect()
 }
 
 fn listed_stations(
@@ -408,9 +584,19 @@ fn listed_countries(
     s: Stored<Vec<Country>>,
     source: CacheSource,
     refreshing: bool,
+    no_country: Option<u32>,
 ) -> ListedCountries {
+    let mut items = crate::country_table::arrange(s.items);
+    if let Some(station_count) = no_country {
+        items.push(Country {
+            code: String::new(),
+            name: "No country".to_string(),
+            group: CountryGroup::NoCountry,
+            station_count,
+        });
+    }
     ListedCountries {
-        items: crate::country_table::arrange(s.items),
+        items,
         fetched_at: s.fetched_at,
         age_secs: s.age_secs,
         source,
@@ -429,27 +615,6 @@ impl Service {
             Msg::StationsDone(cc, result) => self.stations_done(cc, result),
             Msg::ListCountries(reply) => self.list_countries(reply),
             Msg::CountriesDone(result) => self.countries_done(result),
-            Msg::SearchCountry(cc, query, reply) => self.search_country(&cc, &query, reply),
-            Msg::Search(query, reply) => {
-                let client = self.client.clone();
-                let tx = self.tx.clone();
-                self.runtime.spawn(async move {
-                    let result = client.search(&query).await;
-                    let _ = tx.send(Msg::SearchDone(query, result, reply));
-                });
-            }
-            Msg::SearchDone(query, result, reply) => {
-                let out = match result {
-                    Ok(rows) => Ok(rows),
-                    Err(e) => {
-                        log::warn!("search {query:?} failed ({e}); answering from the cache");
-                        self.cache
-                            .search_local(&query, crate::client::SEARCH_LIMIT as usize)
-                            .map_err(ServiceError::from)
-                    }
-                };
-                let _ = reply.send(out);
-            }
             Msg::ListFavourites(reply) => {
                 let _ = reply.send(store::list_favourites(&self.cache).map_err(ServiceError::from));
             }
@@ -465,7 +630,381 @@ impl Service {
                 let _ = reply.send(store::list_recents(&self.cache).map_err(ServiceError::from));
             }
             Msg::Started(station_id) => self.started(station_id),
+            Msg::DirectoryEnsure(force, reply) => {
+                let state = self.directory_ensure(force);
+                let _ = reply.send(Ok(state));
+            }
+            Msg::DirectoryGet(reply) => {
+                let _ = reply.send(Ok(self.directory_state()));
+            }
+            Msg::DirectoryBuilt(outcome) => self.directory_built(*outcome),
+            Msg::DirectoryIndexed(index) => self.directory_indexed(index),
+            Msg::Search(query, cc, limit, reply) => {
+                let _ = reply.send(self.search(&query, cc.as_deref(), limit));
+            }
+            Msg::SetSwapHold(hold) => self.swap_hold = hold,
         }
+    }
+
+    /// The directory's state now: a fetch in flight, else the last failure, else the attached
+    /// directory, else none.
+    fn directory_state(&self) -> DirectoryState {
+        let meta = match self.cache.directory_meta() {
+            Ok(m) => m,
+            Err(e) => {
+                return DirectoryState::Failed {
+                    error: e.to_string(),
+                    has_directory: false,
+                };
+            }
+        };
+        let has_directory = meta.is_some();
+        if self.directory_pending.is_some() {
+            return DirectoryState::Fetching { has_directory };
+        }
+        if let Some(error) = &self.directory_error {
+            return DirectoryState::Failed {
+                error: error.clone(),
+                has_directory,
+            };
+        }
+        match meta {
+            None => DirectoryState::None,
+            Some(m) => {
+                let checked = self
+                    .cache
+                    .directory_checked_at()
+                    .ok()
+                    .flatten()
+                    .unwrap_or(m.fetched_at);
+                DirectoryState::Ready {
+                    generation: m.generation,
+                    age_secs: u64::try_from(self.cache.now() - checked).unwrap_or(0),
+                    rows: u64::try_from(m.kept_rows).unwrap_or(0),
+                }
+            }
+        }
+    }
+
+    /// Decision 3: fetch when there is no directory or its last check is 7 days old (`force`:
+    /// whatever its age); never two fetches at once. Sends `If-None-Match` with the stored
+    /// `ETag`. After a failure that cost a download, none starts for a while unless forced
+    /// ([`Service::directory_failed`]). Answers the state after the decision.
+    fn directory_ensure(&mut self, force: bool) -> DirectoryState {
+        if self.directory_pending.is_some() {
+            return self.directory_state();
+        }
+        let Some(dir) = self.cache.directory_dir().map(Path::to_path_buf) else {
+            self.directory_error = Some("no folder for the station directory".to_string());
+            return self.directory_state();
+        };
+        let meta = match self.cache.directory_meta() {
+            Ok(m) => m,
+            Err(e) => {
+                self.directory_error = Some(e.to_string());
+                return self.directory_state();
+            }
+        };
+        let now = self.cache.now();
+        if let Some(m) = &meta {
+            let checked = self
+                .cache
+                .directory_checked_at()
+                .ok()
+                .flatten()
+                .unwrap_or(m.fetched_at);
+            if !force && now - checked < TTL_DIRECTORY {
+                return self.directory_state();
+            }
+        }
+        if !force && self.directory_wait_until.is_some_and(|until| now < until) {
+            return self.directory_state();
+        }
+        let known: Option<HashSet<String>> = match self.cache.countries() {
+            Ok(Some(c)) => Some(c.items.into_iter().map(|c| c.code).collect()),
+            _ => None,
+        };
+        let etag = meta.as_ref().and_then(|m| m.etag.clone());
+        let prepare = Prepare {
+            known,
+            generation: meta.as_ref().map_or(1, |m| m.generation + 1),
+            fetched_at: now,
+            dir,
+            builder: self.builder.clone(),
+            floor: self.directory_floor,
+        };
+        log::info!(
+            "directory fetch start force={force} has_directory={} etag={etag:?}",
+            meta.is_some()
+        );
+        self.directory_pending = Some(Instant::now());
+        let client = self.client.clone();
+        let tx = self.tx.clone();
+        self.runtime.spawn(async move {
+            let outcome = match client.directory(etag).await {
+                Err(DirectoryFailure { error, received }) => DirectoryOutcome::Failed {
+                    error: error.to_string(),
+                    received,
+                },
+                Ok(DirectoryFetch::NotModified) => DirectoryOutcome::NotModified,
+                Ok(DirectoryFetch::Rows(rows)) => {
+                    log::info!("directory build start rows={}", rows.stations.len());
+                    let built =
+                        tokio::task::spawn_blocking(move || directory::prepare(rows, &prepare))
+                            .await;
+                    match built {
+                        Ok(Ok(b)) => {
+                            log::info!(
+                                "directory build done rank_ms={:.1} write_ms={:.1}",
+                                b.rank.as_secs_f64() * 1e3,
+                                b.write.as_secs_f64() * 1e3
+                            );
+                            DirectoryOutcome::Built(Box::new(b))
+                        }
+                        Ok(Err(e)) => DirectoryOutcome::Failed {
+                            error: e.to_string(),
+                            received: Received::Whole,
+                        },
+                        Err(e) => DirectoryOutcome::Failed {
+                            error: format!("the build did not finish: {e}"),
+                            received: Received::Whole,
+                        },
+                    }
+                }
+            };
+            let _ = tx.send(Msg::DirectoryBuilt(Box::new(outcome)));
+        });
+        self.directory_state()
+    }
+
+    /// A directory fetch ended: the swap, its index in the same call (A1), the check stamp,
+    /// then exactly one `DirectoryState` event (and `CountriesUpdated` after a swap, so the
+    /// select re-asks and gains or keeps "No country").
+    fn directory_built(&mut self, outcome: DirectoryOutcome) {
+        let started = self.directory_pending.take();
+        let mut swapped = false;
+        match outcome {
+            DirectoryOutcome::Failed { error, received } => {
+                log::warn!("directory fetch failed: {error} (the stored directory, if any, stays)");
+                self.directory_failed(error, received);
+            }
+            DirectoryOutcome::NotModified => {
+                if let Err(e) = self.cache.touch_directory_check(self.cache.now()) {
+                    log::warn!("directory: the check stamp not written: {e}");
+                }
+                log::info!("directory not modified (304)");
+                self.directory_error = None;
+                self.directory_wait_until = None;
+            }
+            DirectoryOutcome::Built(b) => {
+                let t_swap = Instant::now();
+                log::info!("directory swap start gen={}", b.meta.generation);
+                if !self.swap_hold.is_zero() {
+                    thread::sleep(self.swap_hold);
+                }
+                match self.cache.swap_directory() {
+                    Ok(meta) => {
+                        // (e): the index swaps with the file, before this call returns to the
+                        // queue, so no message sees the new file with the old index (A1).
+                        self.directory_index = Some(Arc::new(b.index));
+                        if let Err(e) = self.cache.touch_directory_check(self.cache.now()) {
+                            log::warn!("directory: the check stamp not written: {e}");
+                        }
+                        self.directory_error = None;
+                        self.directory_wait_until = None;
+                        swapped = true;
+                        let ms = |d: Duration| d.as_secs_f64() * 1e3;
+                        log::info!("directory swap done swap_ms={:.1}", ms(t_swap.elapsed()));
+                        log::info!(
+                            "directory fetched rows={} kept={} fetch_ms={:.1} parse_ms={:.1} rank_ms={:.1} write_ms={:.1} swap_ms={:.1} total_ms={:.1} gen={}",
+                            meta.source_rows,
+                            meta.kept_rows,
+                            ms(b.fetch),
+                            ms(b.parse),
+                            ms(b.rank),
+                            ms(b.write),
+                            ms(t_swap.elapsed()),
+                            started.map_or(0.0, |s| ms(s.elapsed())),
+                            meta.generation
+                        );
+                    }
+                    Err(e) => {
+                        log::warn!("directory swap failed: {e}");
+                        if !self.cache.directory_attached().unwrap_or(false) {
+                            self.directory_index = None;
+                        }
+                        self.directory_failed(e.to_string(), Received::Whole);
+                    }
+                }
+            }
+        }
+        (self.sink)(Event::DirectoryState(self.directory_state()));
+        if swapped {
+            (self.sink)(Event::CountriesUpdated {
+                outcome: RefreshOutcome::Landed,
+            });
+        }
+    }
+
+    /// The state after a failed fetch, and how long the next one waits (F4): by what this one
+    /// cost, so a failure that received nothing (offline) waits for nothing and the next ask after
+    /// reconnecting fetches at once.
+    fn directory_failed(&mut self, error: String, received: Received) {
+        self.directory_error = Some(error);
+        let wait = match received {
+            Received::Nothing => None,
+            Received::Part => Some(WAIT_DIRECTORY_CUT),
+            Received::Whole => Some(WAIT_DIRECTORY_UNUSABLE),
+        };
+        self.directory_wait_until = wait.map(|w| self.cache.now() + w);
+        if let Some(w) = wait {
+            log::info!("directory: the next fetch waits {w} s (received {received:?})");
+        }
+    }
+
+    /// At launch: build the attached directory's index off this thread.
+    fn load_directory_index(&self) {
+        let Some(dir) = self.cache.directory_dir() else {
+            return;
+        };
+        if !self.cache.directory_attached().unwrap_or(false) {
+            return;
+        }
+        let live = directory_file::live_path(dir);
+        let tx = self.tx.clone();
+        self.runtime.spawn_blocking(move || {
+            let t = Instant::now();
+            match directory_file::read_index_rows(&live) {
+                Ok((generation, rows)) => {
+                    let index = DirectoryIndex::from_rows(
+                        generation,
+                        rows.iter().map(|(n, c)| (n.as_str(), c.as_str())),
+                    );
+                    log::info!(
+                        "directory index loaded gen={generation} rows={} ms={:.1}",
+                        index.entries.len(),
+                        t.elapsed().as_secs_f64() * 1e3
+                    );
+                    let _ = tx.send(Msg::DirectoryIndexed(Arc::new(index)));
+                }
+                Err(e) => log::warn!("directory index not loaded: {e}"),
+            }
+        });
+    }
+
+    /// The launch load's index, kept only if it is still the attached file's and none is
+    /// installed (a swap since then installed its own).
+    fn directory_indexed(&mut self, index: Arc<DirectoryIndex>) {
+        let current = self
+            .cache
+            .directory_meta()
+            .ok()
+            .flatten()
+            .map(|m| m.generation);
+        if self.directory_index.is_none() && current == Some(index.generation) {
+            self.directory_index = Some(index);
+        }
+    }
+
+    /// The installed index, else one built here from the attached file (a search before the
+    /// launch load answered), else `NoDirectory`.
+    fn directory_index_now(&mut self) -> Result<Arc<DirectoryIndex>, ServiceError> {
+        if let Some(index) = &self.directory_index {
+            return Ok(index.clone());
+        }
+        let Some(meta) = self.cache.directory_meta()? else {
+            return Err(ServiceError::NoDirectory);
+        };
+        let rows = self.cache.directory_index_rows()?;
+        let index = Arc::new(DirectoryIndex::from_rows(
+            meta.generation,
+            rows.iter().map(|(n, c)| (n.as_str(), c.as_str())),
+        ));
+        self.directory_index = Some(index.clone());
+        Ok(index)
+    }
+
+    fn search(
+        &mut self,
+        query: &str,
+        cc: Option<&str>,
+        limit: usize,
+    ) -> Result<SearchResult, ServiceError> {
+        let needle = filter::fold(query);
+        let (generation, basis, ranks) = match (self.directory_index_now(), cc) {
+            (Ok(index), cc) => {
+                let ranks: Vec<usize> = index.matches(&needle, cc).collect();
+                (index.generation, SearchBasis::Directory, ranks)
+            }
+            (Err(ServiceError::NoDirectory), Some(cc)) if !cc.is_empty() => {
+                self.ensure_folded(cc)?;
+                let ranks: Vec<usize> = self.folded.get(cc).map_or_else(Vec::new, |index| {
+                    index
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, folded)| folded.contains(&needle))
+                        .map(|(rank, _)| rank)
+                        .collect()
+                });
+                let landings = self.landings.get(cc).copied().unwrap_or(0);
+                (landings, SearchBasis::Country, ranks)
+            }
+            (Err(e), _) => return Err(e),
+        };
+        let best = &ranks[..ranks.len().min(limit)];
+        let rows = match (basis, cc) {
+            (SearchBasis::Country, Some(cc)) => self.cache.stations_by_rank(cc, best)?,
+            _ => self.cache.directory_rows_by_rank(best)?,
+        };
+        Ok(SearchResult {
+            generation,
+            basis,
+            total: u32::try_from(ranks.len()).unwrap_or(u32::MAX),
+            rows,
+        })
+    }
+
+    /// `cc`'s folded index, built from its stored list when this process has not listed it yet;
+    /// a country with nothing stored gets none.
+    fn ensure_folded(&mut self, cc: &str) -> Result<(), ServiceError> {
+        if !self.folded.contains_key(cc)
+            && let Some(stored) = self.cache.stations(cc)?
+        {
+            self.folded.insert(cc.to_string(), folded_of(&stored.items));
+        }
+        Ok(())
+    }
+
+    /// The no-country entry's count for the countries list, or `None` with no directory.
+    fn no_country_count(&self) -> Option<u32> {
+        if !self.cache.directory_attached().unwrap_or(false) {
+            return None;
+        }
+        let n = match &self.directory_index {
+            Some(index) => index.no_country_count(),
+            None => self.cache.directory_no_country().map_or(0, |v| v.len()),
+        };
+        Some(u32::try_from(n).unwrap_or(u32::MAX))
+    }
+
+    /// `list_stations("")`: the directory's no-country rows, `Cached`, the directory's age.
+    fn list_no_country(&mut self, reply: Reply<ListedStations>) {
+        let answer = (|| {
+            let Some(meta) = self.cache.directory_meta()? else {
+                return Err(ServiceError::NoDirectory);
+            };
+            let items = self.cache.directory_no_country()?;
+            let age = (self.cache.now() - meta.fetched_at).max(0);
+            Ok(ListedStations {
+                country_code: String::new(),
+                items,
+                fetched_at: meta.fetched_at,
+                age_secs: u64::try_from(age).unwrap_or(0),
+                source: CacheSource::Cached,
+                refreshing: self.directory_pending.is_some(),
+            })
+        })();
+        let _ = reply.send(answer);
     }
 
     /// The first `Playing` of a session (M3b commit 5): the recent, from the cached snapshot
@@ -504,6 +1043,10 @@ impl Service {
     }
 
     fn list_stations(&mut self, cc: &str, reply: Reply<ListedStations>) {
+        if cc.is_empty() {
+            self.list_no_country(reply);
+            return;
+        }
         match self.cache.stations(cc) {
             Err(e) => {
                 let _ = reply.send(Err(e.into()));
@@ -526,33 +1069,6 @@ impl Service {
             }
             Ok(None) => self.ensure_stations_fetch(cc, Some(reply)),
         }
-    }
-
-    /// The search within a country, answered from the folded index (built from the cache when
-    /// this process has not listed `cc` yet); a country with nothing stored answers no hits.
-    fn search_country(&mut self, cc: &str, query: &str, reply: Reply<SearchHits>) {
-        if !self.folded.contains_key(cc) {
-            match self.cache.stations(cc) {
-                Ok(Some(stored)) => {
-                    self.folded.insert(cc.to_string(), folded_of(&stored.items));
-                }
-                Ok(None) => {}
-                Err(e) => {
-                    let _ = reply.send(Err(e.into()));
-                    return;
-                }
-            }
-        }
-        let needle = filter::fold(query);
-        let uuids: Vec<String> = self.folded.get(cc).map_or_else(Vec::new, |index| {
-            index
-                .iter()
-                .filter(|(_, folded)| folded.contains(&needle))
-                .map(|(uuid, _)| uuid.clone())
-                .collect()
-        });
-        let total = u32::try_from(uuids.len()).unwrap_or(u32::MAX);
-        let _ = reply.send(Ok(SearchHits { uuids, total }));
     }
 
     /// Coalesce onto a fetch in flight, or start one. A `waiter` is only added when the caller
@@ -590,6 +1106,7 @@ impl Service {
                 {
                     Ok(()) => {
                         self.folded.insert(cc.clone(), folded_of(&ranked));
+                        *self.landings.entry(cc.clone()).or_default() += 1;
                         log::info!(
                             "stations fetched cc={cc} source=fresh rows={source_rows} kept={} write_ms={:.1}",
                             ranked.len(),
@@ -639,10 +1156,16 @@ impl Service {
                     stored,
                     CacheSource::Cached,
                     refreshing,
+                    self.no_country_count(),
                 )));
             }
             Ok(Some(stored)) => {
-                let _ = reply.send(Ok(listed_countries(stored, CacheSource::Cached, true)));
+                let _ = reply.send(Ok(listed_countries(
+                    stored,
+                    CacheSource::Cached,
+                    true,
+                    self.no_country_count(),
+                )));
                 self.ensure_countries_fetch(None);
             }
             Ok(None) => self.ensure_countries_fetch(Some(reply)),
@@ -688,9 +1211,10 @@ impl Service {
                 Err(ServiceError::Client(e))
             }
         };
+        let no_country = self.no_country_count();
         let outcome = finish(
             waiters,
-            &stored.map(|s| listed_countries(s, CacheSource::Fresh, false)),
+            &stored.map(|s| listed_countries(s, CacheSource::Fresh, false, no_country)),
         );
         (self.sink)(Event::CountriesUpdated { outcome });
     }
@@ -724,9 +1248,10 @@ mod tests {
     use crate::cache::TTL_STATIONS;
     use crate::cache::tests::{fake_clock, st};
     use crate::client::fakes::*;
-    use crate::model::Codec;
 
     const T0: i64 = 1_800_000_000;
+    /// The directory floor the tests run with: under the fixture's 292 kept rows.
+    const FLOOR: usize = 100;
 
     fn events() -> (EventSink, Arc<Mutex<Vec<Event>>>) {
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -752,7 +1277,7 @@ mod tests {
         let client = Arc::new(client(transport, FakeHosts::new(&["h"]), FakeTiming::new()));
         let cache_for_assertions = Cache::in_memory(clock).unwrap();
         (
-            StationsService::start_with(cache, client, sink, false),
+            StationsService::start_with(cache, client, sink, false, FLOOR),
             now,
             log,
             cache_for_assertions,
@@ -771,7 +1296,7 @@ mod tests {
         let (sink, log) = events();
         let client = Arc::new(client(transport, FakeHosts::new(&["h"]), FakeTiming::new()));
         (
-            StationsService::start_with(cache, client, sink, clicks_suppressed),
+            StationsService::start_with(cache, client, sink, clicks_suppressed, FLOOR),
             log,
         )
     }
@@ -782,7 +1307,10 @@ mod tests {
     ) -> (StationsHandle, Arc<Mutex<Vec<Event>>>) {
         let (sink, log) = events();
         let client = Arc::new(client(transport, FakeHosts::new(&["h"]), FakeTiming::new()));
-        (StationsService::start_with(cache, client, sink, false), log)
+        (
+            StationsService::start_with(cache, client, sink, false, FLOOR),
+            log,
+        )
     }
 
     async fn within<T>(ms: u64, f: impl std::future::Future<Output = T>) -> T {
@@ -842,6 +1370,42 @@ mod tests {
                 "{:?}",
                 transport.urls.lock().unwrap()
             );
+        });
+    }
+
+    /// M5a part 2, P8: a station only the directory holds (here one with no country) is
+    /// recorded as a recent when it starts, and its click goes out. Fails if `station_by_uuid`
+    /// leaves the directory out of its chain: the log reads "not a directory station" and no
+    /// recent is recorded.
+    #[test]
+    fn started_on_a_directory_only_station_records_and_clicks() {
+        const DIR_UUID: &str = "11111111-2222-3333-4444-555555555555";
+        let dir = temp_dir("p8-started");
+        let (clock, _) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        cache.open_directory(&dir);
+        let mut only = st(DIR_UUID, 1);
+        only.country_code = String::new();
+        let meta = crate::directory_file::DirectoryMeta {
+            generation: 1,
+            fetched_at: T0,
+            etag: None,
+            source_rows: 1,
+            kept_rows: 1,
+        };
+        crate::directory_file::build(&dir, &[only], &meta).unwrap();
+        cache.swap_directory().unwrap();
+        let transport = FakeTransport::new(vec![ok(br#"{"ok":"true"}"#)]);
+        let (h, log) = service_with(cache, transport.clone());
+        block_on(async {
+            h.started(DIR_UUID.into());
+            let recents = within(1000, h.list_recents()).await.unwrap();
+            assert_eq!(recents.len(), 1);
+            assert_eq!(recents[0].uuid, DIR_UUID);
+            assert_eq!(recents[0].country_code, "");
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(log.lock().unwrap().clone(), vec![Event::RecentsUpdated]);
+            assert_eq!(transport.calls(), 1, "one click");
         });
     }
 
@@ -935,58 +1499,7 @@ mod tests {
         });
     }
 
-    // ---- M5a commit 6: the search within a country ----
-
-    /// With the PT-60 fixture's ranked rows stored, `rádio` and ` Radio ` answer the same hits:
-    /// the uuids of every row whose folded name holds "radio" (8 of 44: the raw fixture has 10, the
-    /// rank drops `Fama Rádio`, lastcheckok 0, and one `FUTURA` duplicate), in the stored list's
-    /// rank order, `total` their count; no transport call (never a fetch). Fails before the
-    /// commit (no `search_country`), if the fold is skipped (the accented query finds fewer),
-    /// if the uuids come in another order (sorted by name), or if a limit cuts them.
-    #[test]
-    fn search_country_folds_and_answers_uuids_in_rank_order_with_the_total() {
-        let ranked = filter::rank(
-            crate::normalise::stations(include_bytes!("../fixtures/stations-PT-60.json")).unwrap(),
-        );
-        let (clock, _) = fake_clock(T0);
-        let mut cache = Cache::in_memory(clock).unwrap();
-        cache.put_stations("PT", &ranked, 56, T0).unwrap();
-        let transport = FakeTransport::new(vec![]);
-        let (h, _) = service_with(cache, transport.clone());
-        block_on(async {
-            let a = within(1000, h.search_country("pt", "rádio")).await.unwrap();
-            let b = within(1000, h.search_country("PT", " Radio "))
-                .await
-                .unwrap();
-            assert_eq!(a, b, "the fold");
-            let expected: Vec<String> = ranked
-                .iter()
-                .filter(|s| filter::fold(&s.name).contains("radio"))
-                .map(|s| s.uuid.clone())
-                .collect();
-            assert_eq!(expected.len(), 8, "the fixture's radios");
-            assert_eq!(a.uuids, expected, "every match, in rank order");
-            assert_eq!(a.total, 8);
-            assert_eq!(transport.calls(), 0, "never a fetch");
-        });
-    }
-
-    /// A blank query is refused (`InvalidQuery`), a bad code too (`InvalidCountry`), before any
-    /// message reaches the service. Fails if a blank query answers every row.
-    #[test]
-    fn a_blank_query_and_a_bad_code_are_refused() {
-        let (h, _, _, _) = service(FakeTransport::new(vec![]), T0);
-        block_on(async {
-            assert_eq!(
-                h.search_country("PT", "  ").await,
-                Err(ServiceError::InvalidQuery)
-            );
-            assert_eq!(
-                h.search_country("P", "x").await,
-                Err(ServiceError::InvalidCountry("P".into()))
-            );
-        });
-    }
+    // ---- the folded index of a country's stored list ----
 
     /// The folded index follows a landed refresh: an expired PT list (one row, "Station old")
     /// is served and refreshed behind; once the refresh landed (`StationsUpdated`), a search
@@ -1001,10 +1514,11 @@ mod tests {
         let transport = FakeTransport::new(vec![ok(&rows(4))]);
         let (h, log) = service_with(cache, transport);
         block_on(async {
-            let before = within(1000, h.search_country("PT", "station old"))
-                .await
-                .unwrap();
-            assert_eq!(before.uuids, ["old"]);
+            let found = async |query: &str| -> Vec<String> {
+                let r = within(1000, h.search(query, &within_country("PT"), 200)).await;
+                r.unwrap().rows.into_iter().map(|s| s.uuid).collect()
+            };
+            assert_eq!(found("station old").await, ["old"]);
             let r = within(1000, h.list_stations("PT")).await.unwrap();
             assert!(r.refreshing);
             settle_events(&log).await;
@@ -1015,38 +1529,8 @@ mod tests {
                     ..
                 }]
             ));
-            let after = within(1000, h.search_country("PT", "station 3"))
-                .await
-                .unwrap();
-            assert_eq!(
-                (after.uuids.clone(), after.total),
-                (vec!["u3".to_string()], 1)
-            );
-            assert_eq!(
-                h.search_country("PT", "old").await.unwrap().uuids,
-                [] as [String; 0]
-            );
-        });
-    }
-
-    /// A country never listed in this process is searched from the cache (the index built on
-    /// the first search), and a country with nothing stored answers no hits and starts no
-    /// fetch. Fails if the search needs a prior `list_stations`, or fetches.
-    #[test]
-    fn a_country_never_listed_is_searched_from_the_cache() {
-        let (clock, _) = fake_clock(T0);
-        let mut cache = Cache::in_memory(clock).unwrap();
-        cache.put_stations("PT", &[st("a", 1)], 1, T0).unwrap();
-        let transport = FakeTransport::new(vec![]);
-        let (h, _) = service_with(cache, transport.clone());
-        block_on(async {
-            let hits = within(1000, h.search_country("PT", "STATION A"))
-                .await
-                .unwrap();
-            assert_eq!((hits.uuids.clone(), hits.total), (vec!["a".to_string()], 1));
-            let none = within(1000, h.search_country("US", "x")).await.unwrap();
-            assert_eq!((none.uuids.len(), none.total), (0, 0));
-            assert_eq!(transport.calls(), 0);
+            assert_eq!(found("station 3").await, ["u3"]);
+            assert_eq!(found("old").await, [] as [String; 0]);
         });
     }
 
@@ -1054,7 +1538,7 @@ mod tests {
 
     /// Three broadcasters on one point (a placeholder: `placeholder::map_geo` gives them no geo)
     /// stay whole everywhere else: `list_stations` answers all three with their `geo`, and
-    /// `search_country` finds all three. Fails if the rule is applied to the stored or listed
+    /// the search finds all three. Fails if the rule is applied to the stored or listed
     /// list (in `rank`, the landing or the read) instead of at the map's `points_of`.
     #[test]
     fn placeholder_stations_stay_in_the_list_and_in_search() {
@@ -1082,8 +1566,8 @@ mod tests {
             let listed = within(1000, h.list_stations("PT")).await.unwrap();
             assert_eq!(listed.items.len(), 3);
             assert!(listed.items.iter().all(|s| s.geo == Some(at)), "geo kept");
-            let hits = within(1000, h.search_country("PT", "radio")).await.unwrap();
-            assert_eq!(hits.total, 3);
+            let hits = within(1000, h.search("radio", &within_country("PT"), 200)).await;
+            assert_eq!(hits.unwrap().total, 3);
         });
     }
 
@@ -1347,22 +1831,11 @@ mod tests {
         });
     }
 
-    /// Offline search falls back to the cache (the hit's codec intact); a country code that is
-    /// not two letters is `InvalidCountry`, upper-cased.
+    /// A country code that is not two letters is `InvalidCountry`, upper-cased.
     #[test]
-    fn search_falls_back_to_the_cache_when_offline_and_invalid_codes_are_refused() {
-        let (clock, _) = fake_clock(T0);
-        let mut cache = Cache::in_memory(clock).unwrap();
-        let mut a = st("a", 5);
-        a.name = "Rádio Comercial".into();
-        a.codec = Codec::Aac;
-        cache.put_stations("PT", &[a], 1, T0).unwrap();
-        let transport = FakeTransport::new(vec![Err("connect refused".into())]);
-        let (h, _) = service_with(cache, transport);
+    fn invalid_codes_are_refused() {
+        let (h, _, _, _) = service(FakeTransport::new(vec![]), T0);
         block_on(async {
-            let hits = within(3000, h.search_stations("comercial")).await.unwrap();
-            assert_eq!(hits.len(), 1);
-            assert_eq!(hits[0].codec, Codec::Aac);
             assert_eq!(
                 h.list_stations("P").await.unwrap_err(),
                 ServiceError::InvalidCountry("P".into())
@@ -1399,7 +1872,7 @@ mod tests {
         let db = dir.join("ondar.sqlite");
         std::fs::write(&db, [b"not a database\n".as_slice(); 300].concat()).unwrap();
         let (sink, _) = events();
-        let h = StationsService::start(&db, "Ondar/test", sink, false);
+        let h = StationsService::start(&db, None, "Ondar/test", sink, false);
         block_on(async {
             let favs = within(2000, h.list_favourites()).await.unwrap();
             assert!(favs.is_empty(), "a fresh database");
@@ -1428,7 +1901,7 @@ mod tests {
         // or a call hangs (the 500 ms guard).
         let db = temp_dir("missing").join("no-such-dir").join("ondar.sqlite");
         let (sink, _) = events();
-        let h = StationsService::start(&db, "Ondar/test", sink, false);
+        let h = StationsService::start(&db, None, "Ondar/test", sink, false);
         block_on(async {
             let err = within(500, h.list_favourites()).await.unwrap_err();
             assert!(matches!(err, ServiceError::Unavailable(_)), "{err:?}");
@@ -1483,5 +1956,860 @@ mod tests {
                 }]
             );
         });
+    }
+
+    // ---- M5a part 2, commit 3: the directory service (decision 3, A1, A3, A4, A5, P1) ----
+
+    use crate::client::DirectoryRows;
+    use crate::directory_file::DirectoryMeta;
+
+    const DIRECTORY: &[u8] = include_bytes!("../fixtures/directory-slice.json");
+    const COUNTRIES_FIXTURE: &[u8] = include_bytes!("../fixtures/countries.json");
+    const WEEK: i64 = 7 * 24 * 3600;
+
+    fn stats_body(n: u32) -> Vec<u8> {
+        format!(r#"{{"supported_version":1,"status":"OK","stations":{n}}}"#).into_bytes()
+    }
+
+    /// A cache with the countries fixture stored and a directory folder (empty), its clock.
+    fn directory_cache(tag: &str) -> (Cache, Arc<Mutex<i64>>, PathBuf) {
+        let dir = temp_dir(tag);
+        let (clock, now) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        let countries = crate::normalise::countries(COUNTRIES_FIXTURE).unwrap();
+        cache.put_countries(&countries, T0).unwrap();
+        cache.put_stations("PT", &[st("p1", 3)], 1, T0).unwrap();
+        assert_eq!(cache.open_directory(&dir), None);
+        (cache, now, dir)
+    }
+
+    fn directory_events(log: &Mutex<Vec<Event>>) -> Vec<DirectoryState> {
+        log.lock()
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                Event::DirectoryState(s) => Some(s.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The fixture's rows as the landing stores them: 292 kept of 295, the slice's 3
+    /// `lastcheckok != 1` rows dropped by `filter::rank` (the slice holds no duplicate).
+    const KEPT: u64 = 292;
+
+    /// A5: the one validator. Exactly `""` is the no-country code; `PT` and `pt` (and ` pt `)
+    /// pass as `PT`; `P`, `pt1` and `"  "` are refused. Fails if the empty check runs after the
+    /// trim (whitespace would become the no-country code) or the shape check is loosened.
+    #[test]
+    fn country_arg_passes_empty_and_two_letters_and_refuses_the_rest() {
+        assert_eq!(country_arg("").unwrap(), CountryArg::NoCountry);
+        for ok in ["PT", "pt", " pt "] {
+            assert_eq!(
+                country_arg(ok).unwrap(),
+                CountryArg::Code("PT".into()),
+                "{ok:?}"
+            );
+        }
+        for bad in ["P", "pt1", "  ", "P T", "PTT"] {
+            assert!(
+                matches!(country_arg(bad), Err(ServiceError::InvalidCountry(_))),
+                "{bad:?}"
+            );
+        }
+    }
+
+    /// Decision 3 and the event rule: with no directory, `directory_ensure` starts one fetch
+    /// (the stats request and the directory request) and a second call while it runs joins it;
+    /// both answer `Fetching { has_directory: false }`; the fetch ends with exactly one
+    /// `DirectoryState` event, `Ready` with `gen` 1 only after the swap, then
+    /// `CountriesUpdated`. Fails if a second call starts a second fetch, or `Ready` is announced
+    /// before the swap (the state would be read with nothing attached).
+    #[test]
+    fn ensure_with_no_directory_fetches_once_and_coalesces() {
+        let (cache, _now, _dir) = directory_cache("ensure");
+        let transport =
+            FakeTransport::gated(vec![ok(&stats_body(295)), ok_tagged(DIRECTORY, "\"e1\"")]);
+        let (h, log) = service_with(cache, transport.clone());
+        block_on(async {
+            let a = within(1000, h.directory_ensure()).await.unwrap();
+            let b = within(1000, h.directory_ensure()).await.unwrap();
+            let fetching = DirectoryState::Fetching {
+                has_directory: false,
+            };
+            assert_eq!((a, b), (fetching.clone(), fetching));
+            assert_eq!(
+                within(1000, h.directory_state()).await.unwrap(),
+                DirectoryState::Fetching {
+                    has_directory: false
+                }
+            );
+            transport.release();
+            transport.release();
+            settle_events(&log).await;
+            assert_eq!(
+                transport.calls(),
+                2,
+                "one stats request, one directory request"
+            );
+            assert_eq!(
+                directory_events(&log),
+                [DirectoryState::Ready {
+                    generation: 1,
+                    age_secs: 0,
+                    rows: KEPT
+                }]
+            );
+            assert_eq!(
+                log.lock().unwrap().last(),
+                Some(&Event::CountriesUpdated {
+                    outcome: RefreshOutcome::Landed
+                })
+            );
+        });
+    }
+
+    /// Decision 3 and A3: after a landing, a check under 7 days old starts nothing; at 7 days
+    /// one fetch goes out with the stored `ETag` as `If-None-Match`, and its 304 ends with one
+    /// event, `Ready` with the same `gen` (the page does not re-ask), the age back to 0 (the
+    /// check moved), and no `CountriesUpdated`. Commit 3's second named mutation:
+    /// `TTL_DIRECTORY` = 24 h starts a fetch at 7 days less a second, and the first assert
+    /// after it fails.
+    #[test]
+    fn a_directory_is_refreshed_at_seven_days_with_its_etag_and_a_304_keeps_gen() {
+        let (cache, now, _dir) = directory_cache("ttl");
+        let transport = FakeTransport::new(vec![
+            ok(&stats_body(295)),
+            ok_tagged(DIRECTORY, "\"e1\""),
+            ok(&stats_body(295)),
+            status(304),
+        ]);
+        let (h, log) = service_with(cache, transport.clone());
+        block_on(async {
+            within(1000, h.directory_ensure()).await.unwrap();
+            settle_events(&log).await;
+            log.lock().unwrap().clear();
+
+            *now.lock().unwrap() = T0 + WEEK - 1;
+            let under = within(1000, h.directory_ensure()).await.unwrap();
+            assert_eq!(
+                under,
+                DirectoryState::Ready {
+                    generation: 1,
+                    age_secs: (WEEK - 1) as u64,
+                    rows: KEPT
+                },
+                "no fetch under 7 days"
+            );
+            assert_eq!(transport.calls(), 2);
+
+            *now.lock().unwrap() = T0 + WEEK;
+            let at = within(1000, h.directory_ensure()).await.unwrap();
+            assert_eq!(
+                at,
+                DirectoryState::Fetching {
+                    has_directory: true
+                }
+            );
+            settle_events(&log).await;
+            assert_eq!(transport.calls(), 4);
+            assert_eq!(
+                transport.if_none_match.lock().unwrap().clone(),
+                [None, None, None, Some("\"e1\"".to_string())]
+            );
+            assert_eq!(
+                log.lock().unwrap().clone(),
+                [Event::DirectoryState(DirectoryState::Ready {
+                    generation: 1,
+                    age_secs: 0,
+                    rows: KEPT
+                })],
+                "one event, the same gen, no CountriesUpdated"
+            );
+        });
+    }
+
+    /// A4's Rust side: a refresh that fails keeps the stored directory attached and searched;
+    /// the state is `Failed { has_directory: true }`, and the event says so. Fails if a failure
+    /// detaches or forgets the old directory.
+    #[test]
+    fn a_failed_refresh_keeps_the_old_directory_searched() {
+        let (cache, _now, _dir) = directory_cache("failed");
+        let transport = FakeTransport::new(vec![
+            ok(&stats_body(295)),
+            ok_tagged(DIRECTORY, "\"e1\""),
+            status(503),
+        ]);
+        let (h, log) = service_with(cache, transport.clone());
+        block_on(async {
+            within(1000, h.directory_ensure()).await.unwrap();
+            settle_events(&log).await;
+            let before = within(1000, h.search("radio", &SearchScope::All, 200))
+                .await
+                .unwrap();
+            assert_ne!(before.rows.len(), 0);
+            log.lock().unwrap().clear();
+            within(1000, h.directory_refresh()).await.unwrap();
+            settle_events(&log).await;
+            let events = directory_events(&log);
+            assert_eq!(events.len(), 1, "{events:?}");
+            assert!(
+                matches!(
+                    &events[0],
+                    DirectoryState::Failed {
+                        has_directory: true,
+                        ..
+                    }
+                ),
+                "{events:?}"
+            );
+            let after = within(1000, h.search("radio", &SearchScope::All, 200))
+                .await
+                .unwrap();
+            assert_eq!(after, before, "the old directory is still searched");
+        });
+    }
+
+    /// The review's F8 (2026-12-28): the cache folder may be deleted while the app runs (it is in
+    /// `~/Library/Caches`), and the next build makes it again: with it gone, a first directory
+    /// lands, and with it gone again under an attached directory, so does the refresh. Fails if
+    /// the build does not create its folder: both end `Failed` until a relaunch.
+    #[test]
+    fn a_directory_folder_deleted_while_running_is_made_again() {
+        let (cache, _now, dir) = directory_cache("deleted");
+        let transport = FakeTransport::new(vec![
+            ok(&stats_body(295)),
+            ok(DIRECTORY),
+            ok(&stats_body(295)),
+            ok(DIRECTORY),
+        ]);
+        let (h, log) = service_with(cache, transport);
+        block_on(async {
+            for generation in [1, 2] {
+                std::fs::remove_dir_all(&dir).unwrap();
+                log.lock().unwrap().clear();
+                within(1000, h.directory_refresh()).await.unwrap();
+                settle_events(&log).await;
+                assert_eq!(
+                    directory_events(&log),
+                    [DirectoryState::Ready {
+                        generation,
+                        age_secs: 0,
+                        rows: KEPT
+                    }]
+                );
+            }
+        });
+    }
+
+    /// The review's F5 (2026-12-28), judged on the rows KEPT: an answer that passes every guard
+    /// and leaves next to nothing to search is refused before the swap, and the old directory is
+    /// still searched. Twice: `[]` against a stats count of 0 (no truncation rule applies), and an
+    /// answer of full size whose rows are all marked broken (`rank` drops every one). Fails if the
+    /// floor is missing (`Ready` with 0 rows, and the search finds nothing for a week), or if it
+    /// counts the rows received (the second passes: the named mutation).
+    #[test]
+    fn a_directory_with_next_to_no_usable_rows_is_refused_and_the_old_one_searched() {
+        let text = std::str::from_utf8(DIRECTORY).unwrap();
+        let broken = text
+            .replace("\"lastcheckok\":1", "\"lastcheckok\":0")
+            .replace("\"lastcheckok\": 1", "\"lastcheckok\": 0");
+        assert_eq!(
+            filter::rank(crate::normalise::stations(broken.as_bytes()).unwrap()),
+            []
+        );
+        for (stats, body) in [(0, b"[]".as_slice()), (295, broken.as_bytes())] {
+            let (cache, _now, _dir) = directory_cache("floor");
+            let transport = FakeTransport::new(vec![
+                ok(&stats_body(295)),
+                ok(DIRECTORY),
+                ok(&stats_body(stats)),
+                ok(body),
+            ]);
+            let (h, log) = service_with(cache, transport);
+            block_on(async {
+                assert!(ready(ask_directory(&h, &log, true).await.as_ref()));
+                let before = within(1000, h.search("radio", &SearchScope::All, 200))
+                    .await
+                    .unwrap();
+                assert_ne!(before.total, 0);
+                let refused = ask_directory(&h, &log, true).await;
+                assert!(
+                    matches!(
+                        refused,
+                        Some(DirectoryState::Failed {
+                            has_directory: true,
+                            ..
+                        })
+                    ),
+                    "stats {stats}: {refused:?}"
+                );
+                let after = within(1000, h.search("radio", &SearchScope::All, 200))
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    after, before,
+                    "stats {stats}: the old directory is searched"
+                );
+            });
+        }
+    }
+
+    /// The app's own constructor carries the production floor: the fixture's 292 usable rows are
+    /// refused by it. Fails if `start_with_client` passes anything the fixture clears.
+    #[test]
+    fn the_app_starts_with_the_production_floor() {
+        let dir = temp_dir("production-floor");
+        let transport = FakeTransport::new(vec![ok(&stats_body(295)), ok(DIRECTORY)]);
+        let (sink, log) = events();
+        let client = client(transport, FakeHosts::new(&["h"]), FakeTiming::new());
+        let db = dir.join("ondar.sqlite");
+        let h = StationsService::start_with_client(&db, Some(&dir), Arc::new(client), sink, false);
+        block_on(async {
+            let Some(DirectoryState::Failed { error, .. }) = ask_directory(&h, &log, false).await
+            else {
+                panic!("292 rows were taken for the directory")
+            };
+            assert!(
+                error.contains("only 292 usable stations of the 295 received (at least 35000"),
+                "{error}"
+            );
+        });
+        std::fs::remove_dir_all(dir).ok();
+    }
+
+    // ---- The review's F4 (2026-12-28): how long a failed fetch keeps the next one away ----
+
+    /// One ask, to its end: the state the fetch it started ended with, or `None` if it started
+    /// none (the state it answered was not `Fetching`).
+    async fn ask_directory(
+        h: &StationsHandle,
+        log: &Mutex<Vec<Event>>,
+        force: bool,
+    ) -> Option<DirectoryState> {
+        log.lock().unwrap().clear();
+        let answered = if force {
+            within(1000, h.directory_refresh()).await.unwrap()
+        } else {
+            within(1000, h.directory_ensure()).await.unwrap()
+        };
+        if !matches!(answered, DirectoryState::Fetching { .. }) {
+            return None;
+        }
+        settle_events(log).await;
+        Some(
+            directory_events(log)
+                .pop()
+                .expect("a fetch ends with one event"),
+        )
+    }
+
+    fn failed(state: Option<&DirectoryState>) -> bool {
+        matches!(state, Some(DirectoryState::Failed { .. }))
+    }
+
+    fn ready(state: Option<&DirectoryState>) -> bool {
+        matches!(state, Some(DirectoryState::Ready { .. }))
+    }
+
+    /// A directory whose body began and was cut, on all three attempts, is not asked for again
+    /// for 10 minutes: each ask may cost up to 81 MB. A cut before the body's first byte cost
+    /// nothing, and the next ask fetches at once. Fails if a cut download sets no wait (the code
+    /// before F4), or if a head with no body counts as a download.
+    #[test]
+    fn a_cut_directory_download_waits_ten_minutes() {
+        let cut = |bytes: &[u8]| -> crate::client::fakes::ChunkList {
+            let mut chunks: crate::client::fakes::ChunkList = Vec::new();
+            if !bytes.is_empty() {
+                chunks.push(Ok(bytes.to_vec()));
+            }
+            chunks.push(Err("connection reset".into()));
+            chunks
+        };
+        for (part, wait) in [(&DIRECTORY[..500], 600), (&DIRECTORY[..0], 0)] {
+            let (cache, now, _dir) = directory_cache("cut");
+            let transport = ChunkedTransport::new(
+                Some(295),
+                vec![
+                    cut(part),
+                    cut(part),
+                    cut(part),
+                    vec![Ok(DIRECTORY.to_vec())],
+                ],
+            );
+            let (sink, log) = events();
+            let client = client(transport.clone(), FakeHosts::new(&["h"]), FakeTiming::new());
+            let h = StationsService::start_with(cache, Arc::new(client), sink, false, FLOOR);
+            block_on(async {
+                assert!(failed(ask_directory(&h, &log, false).await.as_ref()));
+                assert_eq!(*transport.lists.lock().unwrap(), 3, "three attempts");
+                if wait > 0 {
+                    *now.lock().unwrap() = T0 + wait - 1;
+                    assert_eq!(ask_directory(&h, &log, false).await, None, "under {wait} s");
+                }
+                *now.lock().unwrap() = T0 + wait;
+                assert!(ready(ask_directory(&h, &log, false).await.as_ref()));
+            });
+        }
+    }
+
+    /// A directory that arrived whole and was not usable is not asked for again for 24 hours,
+    /// whatever refused it: the parse, the truncation guard, the file's build, or the swap,
+    /// which fails in `directory_built`, outside the fetch. The harness's forced refresh is
+    /// exempt. Fails if any of the four sets no wait, or a shorter one (each would download 81 MB
+    /// at the next opening of the search), or if a forced refresh waits.
+    #[test]
+    fn a_directory_that_arrived_and_was_not_usable_waits_a_day() {
+        const DAY: i64 = 24 * 3600;
+        let refuses: DirectoryBuilder =
+            Arc::new(|_, _, _| Err(std::io::Error::other("disk full").into()));
+        // Says it wrote the staging file and did not: the swap finds none.
+        let writes_nothing: DirectoryBuilder =
+            Arc::new(|dir, _, _| Ok(directory_file::staging_path(dir)));
+        for (refused_by, stats, body, builder) in [
+            ("parse", 295, b"<html>".as_slice(), file_builder()),
+            ("guard", 100_000, DIRECTORY, file_builder()),
+            ("build", 295, DIRECTORY, refuses),
+            ("swap", 295, DIRECTORY, writes_nothing),
+        ] {
+            let (cache, now, _dir) = directory_cache(refused_by);
+            let transport = FakeTransport::new(vec![
+                ok(&stats_body(stats)),
+                ok(body),
+                ok(&stats_body(stats)),
+                ok(body),
+            ]);
+            let (sink, log) = events();
+            let client = client(transport.clone(), FakeHosts::new(&["h"]), FakeTiming::new());
+            let h = StationsService::start_with_builder(
+                cache,
+                Arc::new(client),
+                sink,
+                false,
+                builder,
+                FLOOR,
+            );
+            block_on(async {
+                let first = ask_directory(&h, &log, false).await;
+                assert!(failed(first.as_ref()), "{refused_by}: {first:?}");
+                assert_eq!(transport.calls(), 2, "{refused_by}");
+                *now.lock().unwrap() = T0 + DAY - 1;
+                assert_eq!(
+                    ask_directory(&h, &log, false).await,
+                    None,
+                    "{refused_by}: asked again under a day"
+                );
+                let forced = ask_directory(&h, &log, true).await;
+                assert!(failed(forced.as_ref()), "{refused_by}: {forced:?}");
+                assert_eq!(
+                    transport.calls(),
+                    4,
+                    "{refused_by}: a forced refresh waits for none"
+                );
+                *now.lock().unwrap() = T0 + DAY - 1 + DAY;
+                assert!(
+                    ask_directory(&h, &log, false).await.is_some(),
+                    "{refused_by}"
+                );
+            });
+        }
+    }
+
+    /// Offline, then connected again: the next ask fetches at once, on the same second, and
+    /// lands. No body was received, so nothing was spent: with the network down (the stats
+    /// request fails), and with the stats answered and the directory's request failing or
+    /// answered 503. Fails if one wait covers every failure (the brief's constraint on F4: the
+    /// review's F6 would then ask on the next show and be refused).
+    #[test]
+    fn an_offline_failure_waits_for_nothing() {
+        let down = || Err("dns error".to_string());
+        let stats = || ok(&stats_body(295));
+        for first in [
+            vec![down(), down(), down()],
+            vec![stats(), down(), down(), down()],
+            vec![stats(), status(503), status(503), status(503)],
+        ] {
+            let (cache, _now, _dir) = directory_cache("offline");
+            let script = [first, vec![stats(), ok(DIRECTORY)]].concat();
+            let calls = script.len();
+            let transport = FakeTransport::new(script);
+            let (h, log) = service_with(cache, transport.clone());
+            block_on(async {
+                assert!(failed(ask_directory(&h, &log, false).await.as_ref()));
+                assert!(ready(ask_directory(&h, &log, false).await.as_ref()));
+                assert_eq!(transport.calls(), calls);
+            });
+        }
+    }
+
+    /// A5 and P1, through the handle: `list_stations("")` is `NoDirectory` with no directory,
+    /// then, after a landing, the no-country rows (each with code `""`, `Cached`); the
+    /// countries list carries "No country" (code `""`, its own group, last, the count of those
+    /// rows) only once a directory exists; `cached_stations("")` is `None` either way;
+    /// `PT` and `pt` pass, `P`, `pt1` and `"  "` are `InvalidCountry`. Fails if `""` is refused
+    /// again, the list fetches, or "No country" is offered with nothing behind it.
+    #[test]
+    fn the_no_country_code_lists_the_directory_rows_and_names_its_entry() {
+        let (cache, _now, _dir) = directory_cache("nocountry");
+        let transport = FakeTransport::new(vec![ok(&stats_body(295)), ok(DIRECTORY)]);
+        let (h, log) = service_with(cache, transport.clone());
+        block_on(async {
+            assert_eq!(
+                within(1000, h.list_stations("")).await.unwrap_err(),
+                ServiceError::NoDirectory
+            );
+            assert_eq!(within(1000, h.cached_stations("")).await.unwrap(), None);
+            let countries = within(1000, h.list_countries()).await.unwrap();
+            assert!(countries.items.iter().all(|c| !c.code.is_empty()));
+            for ok in ["PT", "pt"] {
+                assert!(within(1000, h.list_stations(ok)).await.is_ok(), "{ok}");
+            }
+            for bad in ["P", "pt1", "  "] {
+                assert!(
+                    matches!(
+                        within(1000, h.list_stations(bad)).await,
+                        Err(ServiceError::InvalidCountry(_))
+                    ),
+                    "{bad:?}"
+                );
+            }
+
+            within(1000, h.directory_ensure()).await.unwrap();
+            settle_events(&log).await;
+            let none = within(1000, h.list_stations("")).await.unwrap();
+            assert_eq!(none.country_code, "");
+            assert_eq!(none.source, CacheSource::Cached);
+            assert_ne!(none.items.len(), 0);
+            assert!(none.items.iter().all(|s| s.country_code.is_empty()));
+            assert_eq!(within(1000, h.cached_stations("")).await.unwrap(), None);
+            let countries = within(1000, h.list_countries()).await.unwrap();
+            let last = countries.items.last().unwrap();
+            assert_eq!(
+                (last.code.as_str(), last.name.as_str(), last.group),
+                ("", "No country", CountryGroup::NoCountry)
+            );
+            assert_eq!(last.station_count as usize, none.items.len());
+            assert_eq!(
+                countries.items.iter().filter(|c| c.code.is_empty()).count(),
+                1
+            );
+            assert_eq!(transport.calls(), 2, "listing \"\" never fetched");
+        });
+    }
+
+    // ---- M5a part 2, commit 4: one search, the top N, across or within ----
+
+    fn within_country(cc: &str) -> SearchScope {
+        SearchScope::Country {
+            country_code: cc.into(),
+        }
+    }
+
+    /// P2 over a directory, against the ranked fixture itself: `All` answers the first `limit`
+    /// matches in rank order and counts them all; a country's scope narrows before the cut, so
+    /// its rows are the best of that country and not what it has in the overall top; `""` is the
+    /// stations with no country; the basis is the directory and `gen` its own. `rádio` finds what
+    /// `radio` does, a limit past 200 is 200 and one of 0 is 1, and nothing is fetched. Fails if
+    /// the limit is applied before the scope (the named mutation), if `total` counts the rows
+    /// answered, or if the query is not folded.
+    #[test]
+    fn a_search_answers_the_best_rows_of_its_scope_and_counts_them_all() {
+        let (cache, _now, _dir) = directory_cache("top");
+        let transport = FakeTransport::new(vec![ok(&stats_body(295)), ok(DIRECTORY)]);
+        let (h, log) = service_with(cache, transport.clone());
+        let known: HashSet<String> = crate::normalise::countries(COUNTRIES_FIXTURE)
+            .unwrap()
+            .into_iter()
+            .map(|c| c.code)
+            .collect();
+        let ranked = filter::rank(crate::normalise::stations(DIRECTORY).unwrap());
+        let matching = |cc: Option<&str>| -> Vec<String> {
+            ranked
+                .iter()
+                .filter(|s| filter::fold(&s.name).contains("radio"))
+                .filter(|s| {
+                    let code = crate::normalise::no_country(&s.country_code, Some(&known));
+                    cc.is_none_or(|cc| cc == code)
+                })
+                .map(|s| s.uuid.clone())
+                .collect()
+        };
+        let uuids = |r: &SearchResult| r.rows.iter().map(|s| s.uuid.clone()).collect::<Vec<_>>();
+        block_on(async {
+            within(1000, h.directory_ensure()).await.unwrap();
+            settle_events(&log).await;
+            let all = matching(None);
+            assert!(all.len() > 5, "the slice holds {} radios", all.len());
+            let top = within(1000, h.search("rádio", &SearchScope::All, 5))
+                .await
+                .unwrap();
+            assert_eq!(uuids(&top), all[..5], "the best five, in rank order");
+            assert_eq!(top.total as usize, all.len());
+            assert_eq!((top.basis, top.generation), (SearchBasis::Directory, 1));
+
+            // A country whose best match is not in the overall top: the cut must come after.
+            let outside = ranked
+                .iter()
+                .map(|s| s.country_code.as_str())
+                .find(|cc| {
+                    let own = matching(Some(cc));
+                    known.contains(*cc) && !own.is_empty() && !all[..1].contains(&own[0])
+                })
+                .expect("a country outside the top one");
+            let own = matching(Some(outside));
+            let one = within(1000, h.search("radio", &within_country(outside), 1))
+                .await
+                .unwrap();
+            assert_eq!(uuids(&one), own[..1], "the best of {outside}");
+            assert_eq!(one.total as usize, own.len());
+            assert_eq!(one.basis, SearchBasis::Directory);
+
+            let none = within(1000, h.search("radio", &within_country(""), 200))
+                .await
+                .unwrap();
+            assert_eq!(uuids(&none), matching(Some("")));
+            assert!(!none.rows.is_empty() && none.rows.iter().all(|s| s.country_code.is_empty()));
+
+            let most = within(1000, h.search("a", &SearchScope::All, 10_000))
+                .await
+                .unwrap();
+            assert!(most.total as usize > MAX_SEARCH_ROWS, "{}", most.total);
+            assert_eq!(most.rows.len(), MAX_SEARCH_ROWS);
+            let least = within(1000, h.search("a", &SearchScope::All, 0)).await;
+            assert_eq!(least.unwrap().rows.len(), 1);
+            assert_eq!(transport.calls(), 2, "a search never fetches");
+        });
+    }
+
+    /// P2 with no directory: a country's stored list is searched instead (`basis: country`), its
+    /// rows whole, in rank order, cut at the limit and all counted; its `gen` moves when the list
+    /// lands again, so the page asks again. `All` and `""` are `NoDirectory`; a country with
+    /// nothing stored has no match; a blank query and a bad code are refused. Fails if the gen
+    /// stands still over a landing or the rows are read at another country's ranks.
+    #[test]
+    fn with_no_directory_a_search_reads_the_countrys_stored_list() {
+        let ranked = filter::rank(
+            crate::normalise::stations(include_bytes!("../fixtures/stations-PT-60.json")).unwrap(),
+        );
+        let (clock, now) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        cache.put_stations("PT", &ranked, 56, T0).unwrap();
+        cache
+            .put_stations("FR", &named(&["Radio Un", "Deux"], "f"), 2, T0)
+            .unwrap();
+        let transport =
+            FakeTransport::new(vec![ok(include_bytes!("../fixtures/stations-PT-60.json"))]);
+        let (h, log) = service_with(cache, transport.clone());
+        block_on(async {
+            let expected: Vec<&Station> = ranked
+                .iter()
+                .filter(|s| filter::fold(&s.name).contains("radio"))
+                .collect();
+            let first = within(1000, h.search("Rádio", &within_country("pt"), 3))
+                .await
+                .unwrap();
+            assert_eq!(first.rows.iter().collect::<Vec<_>>(), expected[..3]);
+            assert_eq!(first.total, 8, "the fixture's radios");
+            assert_eq!(first.basis, SearchBasis::Country);
+            let fr = within(1000, h.search("radio", &within_country("FR"), 3))
+                .await
+                .unwrap();
+            assert_eq!((fr.total, fr.rows[0].name.as_str()), (1, "Radio Un"));
+            let empty = within(1000, h.search("radio", &within_country("DE"), 3))
+                .await
+                .unwrap();
+            assert_eq!((empty.total, empty.rows.len()), (0, 0));
+            for scope in [SearchScope::All, within_country("")] {
+                assert_eq!(
+                    within(1000, h.search("radio", &scope, 3)).await,
+                    Err(ServiceError::NoDirectory),
+                    "{scope:?}"
+                );
+            }
+            assert_eq!(
+                within(1000, h.search(" ", &within_country("PT"), 3)).await,
+                Err(ServiceError::InvalidQuery)
+            );
+            assert!(matches!(
+                within(1000, h.search("radio", &within_country("P"), 3)).await,
+                Err(ServiceError::InvalidCountry(_))
+            ));
+            assert_eq!(transport.calls(), 0, "a search never fetches");
+
+            *now.lock().unwrap() = T0 + 25 * 3600;
+            within(1000, h.list_stations("PT")).await.unwrap();
+            settle_events(&log).await;
+            let again = within(1000, h.search("radio", &within_country("PT"), 3))
+                .await
+                .unwrap();
+            assert_ne!(again.generation, first.generation, "the list landed again");
+        });
+    }
+
+    /// The write never holds the DB thread: with the directory's file writer held open by a
+    /// gate, `list_stations("PT")` is answered within 1 s; the landing follows the gate's
+    /// release. Fails if the build runs in the DB thread's handler.
+    #[test]
+    fn the_db_thread_answers_while_the_directory_is_written() {
+        let (cache, _now, _dir) = directory_cache("gated");
+        let (gate_tx, gate_rx) = mpsc::channel::<()>();
+        let (entered_tx, entered_rx) = mpsc::channel::<()>();
+        let gate_rx = Mutex::new(gate_rx);
+        let entered_tx = Mutex::new(entered_tx);
+        let builder: DirectoryBuilder = Arc::new(move |dir, ranked, meta| {
+            entered_tx.lock().unwrap().send(()).unwrap();
+            gate_rx.lock().unwrap().recv().unwrap();
+            directory_file::build(dir, ranked, meta)
+        });
+        let transport = FakeTransport::new(vec![ok(&stats_body(295)), ok(DIRECTORY)]);
+        let (sink, log) = events();
+        let client = Arc::new(client(transport, FakeHosts::new(&["h"]), FakeTiming::new()));
+        let h = StationsService::start_with_builder(cache, client, sink, false, builder, FLOOR);
+        block_on(async {
+            within(1000, h.directory_ensure()).await.unwrap();
+            entered_rx
+                .recv_timeout(Duration::from_secs(5))
+                .expect("the build started");
+            let pt = within(1000, h.list_stations("PT")).await.unwrap();
+            assert_eq!(pt.items.len(), 1);
+            assert_eq!(
+                within(1000, h.directory_state()).await.unwrap(),
+                DirectoryState::Fetching {
+                    has_directory: false
+                }
+            );
+            gate_tx.send(()).unwrap();
+            settle_events(&log).await;
+            assert!(matches!(
+                directory_events(&log).as_slice(),
+                [DirectoryState::Ready { generation: 1, .. }]
+            ));
+        });
+    }
+
+    fn named(names: &[&str], prefix: &str) -> Vec<Station> {
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| {
+                let mut s = st(&format!("{prefix}{i}"), 100 - i as i64);
+                s.name = (*n).to_string();
+                s.country_code = "FR".into();
+                s
+            })
+            .collect()
+    }
+
+    fn search_names(svc: &mut Service, query: &str) -> Vec<String> {
+        let (r, mut rx) = oneshot::channel();
+        svc.handle(Msg::Search(query.into(), None, 200, r));
+        rx.try_recv()
+            .expect("answered in the handler call")
+            .expect("searched")
+            .rows
+            .into_iter()
+            .map(|s| s.name)
+            .collect()
+    }
+
+    /// A1, driven message by message on a `Service` with no thread. The old directory ranks
+    /// its three jazz stations first; the new one ranks them last, so the old index's ranks
+    /// 0..2 name pop and rock rows in the new file. A search handled after the build and
+    /// before the swap message, and one handled right after it, both return only rows whose
+    /// folded name holds `jazz`. This is commit 3's named mutation: installing the index in a
+    /// later self-sent message leaves the old index on the new file for the search after the
+    /// swap, which then returns "Pop C", "Pop B", "Pop A".
+    #[test]
+    fn a1_the_index_swaps_with_the_file_in_one_handler_call() {
+        let dir = temp_dir("a1");
+        let (clock, _) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        cache.open_directory(&dir);
+        let old = named(
+            &[
+                "Jazz One",
+                "Jazz Two",
+                "Jazz Three",
+                "Rock A",
+                "Rock B",
+                "Pop A",
+                "Pop B",
+                "Pop C",
+            ],
+            "o",
+        );
+        let meta1 = DirectoryMeta {
+            generation: 1,
+            fetched_at: T0,
+            etag: None,
+            source_rows: 8,
+            kept_rows: 8,
+        };
+        directory_file::build(&dir, &old, &meta1).unwrap();
+        cache.swap_directory().unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let transport = FakeTransport::new(vec![status(500)]);
+        let client = Arc::new(client(transport, FakeHosts::new(&["h"]), FakeTiming::new()));
+        let (sink, log) = events();
+        let mut svc = Service::new(cache, client, sink, tx, false, file_builder(), FLOOR);
+        let jazz = |names: &[String]| {
+            names.len() == 3 && names.iter().all(|n| filter::fold(n).contains("jazz"))
+        };
+
+        let first = search_names(&mut svc, "jazz");
+        assert!(jazz(&first), "{first:?}");
+
+        let new = named(
+            &[
+                "Pop C",
+                "Pop B",
+                "Pop A",
+                "Rock B",
+                "Rock A",
+                "Jazz Three",
+                "Jazz Two",
+                "Jazz One",
+            ],
+            "n",
+        );
+        let fetched = DirectoryRows {
+            stations: new,
+            etag: None,
+            stats_stations: 8,
+            fetch: Duration::ZERO,
+            parse: Duration::ZERO,
+        };
+        let built = directory::prepare(
+            fetched,
+            &Prepare {
+                known: None,
+                generation: 2,
+                fetched_at: T0,
+                dir: dir.clone(),
+                builder: file_builder(),
+                floor: 1,
+            },
+        )
+        .unwrap();
+        let between = search_names(&mut svc, "jazz");
+        assert!(
+            jazz(&between),
+            "after the build, before the swap: {between:?}"
+        );
+
+        svc.handle(Msg::DirectoryBuilt(Box::new(DirectoryOutcome::Built(
+            Box::new(built),
+        ))));
+        let after = search_names(&mut svc, "jazz");
+        assert!(jazz(&after), "right after the swap: {after:?}");
+        assert_eq!(
+            after,
+            ["Jazz Three", "Jazz Two", "Jazz One"],
+            "the new order"
+        );
+        assert!(matches!(
+            directory_events(&log).as_slice(),
+            [DirectoryState::Ready { generation: 2, .. }]
+        ));
     }
 }
