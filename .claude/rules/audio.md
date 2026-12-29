@@ -66,6 +66,9 @@ in ONDAR.md under the section named.
    next play reopens it. **A session `Paused` for 30 s is ended** (`cancel_session` before the slot empties)
    and its `Play` parked; it stays `Paused`, and Resume replays it as a fresh session
    (`Connecting` → `Buffering` → `Playing`); Stop or a play forgets it. The close writes no state.
+   A session's end closes its connection even with the 256 KB buffer full: `stream::Reader`'s drop
+   cancels and then reads until the download task has seen it (`stream-download` 0.24.4 parks there
+   without looking at its cancellation; re-check at each release).
    (M5e1; "Beta item 1 A: the output owner")
 2. **Ondar owns all reconnects** (own `Backoff` + a fresh `stream::open()`): stream-download's
    internal reconnect splices byte 0 onto a live mount. The one bounded exception: it stays live

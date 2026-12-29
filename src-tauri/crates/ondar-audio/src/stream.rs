@@ -6,6 +6,7 @@
 //! response headers before handing the reader to the decoder.
 
 use std::error::Error as _;
+use std::io::{self, Read, Seek, SeekFrom};
 use std::num::NonZeroUsize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, OnceLock};
@@ -22,7 +23,76 @@ use tokio_util::sync::CancellationToken;
 use crate::ring::RING_SECONDS;
 use crate::types::ErrorCode;
 
-pub type Reader = StreamDownload<BoundedStorageProvider<MemoryStorageProvider>>;
+type Download = StreamDownload<BoundedStorageProvider<MemoryStorageProvider>>;
+
+/// The blocking end of a download: `stream-download`'s reader, whose drop also ends a download
+/// parked on a full buffer.
+///
+/// **Why the drop reads** (2026-12-29, `stream-download` 0.24.4): with no room left the task waits
+/// for a read (`source/mod.rs`, `write` → `wait_for_read`) and does not look at its cancellation
+/// there. A reader dropped then, as a paused close or a Stop drops it, left the task, its buffer
+/// and the HTTP connection alive until the server gave up. So the drop cancels and then reads on
+/// until the task has seen it: each read frees room and wakes the task, and the reads end once it
+/// has finished (an error, or the end). On a thread of its own, because the task may be inside a
+/// reconnect, which the crate does not cancel either (bounded by the client's timeouts), and a
+/// session's restart must not wait for that. Re-check at each `stream-download` release.
+pub struct Reader(Option<Download>);
+
+impl Reader {
+    pub(crate) fn new(download: Download) -> Self {
+        Self(Some(download))
+    }
+
+    /// The download task's token: cancelling it unblocks a read that waits on the network.
+    pub fn cancellation_token(&self) -> CancellationToken {
+        self.0
+            .as_ref()
+            .map(Download::cancellation_token)
+            .unwrap_or_default()
+    }
+
+    pub fn cancel_download(&self) {
+        self.cancellation_token().cancel();
+    }
+
+    /// `f` on the download, which is there until the drop takes it.
+    fn with<T>(&mut self, f: impl FnOnce(&mut Download) -> io::Result<T>) -> io::Result<T> {
+        self.0
+            .as_mut()
+            .map_or_else(|| Err(io::ErrorKind::NotConnected.into()), f)
+    }
+}
+
+impl Read for Reader {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.with(|d| d.read(buf))
+    }
+}
+
+impl Seek for Reader {
+    fn seek(&mut self, pos: SeekFrom) -> io::Result<u64> {
+        self.with(|d| d.seek(pos))
+    }
+}
+
+impl Drop for Reader {
+    fn drop(&mut self) {
+        let Some(mut download) = self.0.take() else {
+            return;
+        };
+        download.cancel_download();
+        // A refused thread drops the download here: cancelled, and as before this fix otherwise.
+        if let Err(e) = std::thread::Builder::new()
+            .name("ondar-download-end".into())
+            .spawn(move || {
+                let mut scrap = [0; 8 * 1024];
+                while download.read(&mut scrap).is_ok_and(|n| n > 0) {}
+            })
+        {
+            log::warn!("download end thread refused ({e})");
+        }
+    }
+}
 
 /// The **floor** of the bytes buffered before the decoder is allowed to start: one decoder
 /// read. Until M3b commit 6 this was the whole value (32 KB, 2.05 s at 128 kbit/s); now
@@ -363,7 +433,7 @@ pub(crate) async fn open(
     };
 
     Ok(OpenedStream {
-        reader,
+        reader: Reader::new(reader),
         kind: SourceKind::Http,
         metaint,
         content_type,
@@ -906,6 +976,49 @@ mod tests {
         );
         assert!(e.message.contains("404"), "{}", e.message);
         assert!(!e.message.contains("xxxx"), "no excerpt: {}", e.message);
+    }
+
+    /// Dropping a reader ends its download by itself, with no cancel before it (a decoder build that
+    /// fails drops one so). **What it pins:** on a body with no end, the server's writes fail
+    /// after the drop. **Fails if** the drop reads without cancelling: the thread then takes the
+    /// stream in for as long as the server sends.
+    #[test]
+    fn a_dropped_reader_closes_its_connection() {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let (closed, seen) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let (mut sock, _) = listener.accept().expect("accept");
+            let mut buf = [0u8; 2048];
+            let _ = sock.read(&mut buf);
+            let _ = sock.write_all(b"HTTP/1.1 200 OK\r\ncontent-type: audio/mpeg\r\n\r\n");
+            let chunk = vec![0u8; 64 * 1024];
+            while sock.write_all(&chunk).is_ok() {}
+            let _ = closed.send(());
+        });
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(1)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let opened = rt
+            .block_on(open(
+                &build_client("Ondar/test"),
+                format!("http://{addr}/stream").parse().expect("url"),
+                Arc::new(AtomicU64::new(0)),
+                Arc::new(crate::build::Arrivals::new()),
+                PREFETCH_FLOOR_BYTES,
+            ))
+            .unwrap_or_else(|e| panic!("open failed: {}", e.message));
+        assert!(
+            seen.try_recv().is_err(),
+            "the server stopped before the drop"
+        );
+        drop(opened);
+        assert!(
+            seen.recv_timeout(Duration::from_secs(10)).is_ok(),
+            "the dropped reader's connection is still open"
+        );
     }
 
     /// A refused connect is `Network`.

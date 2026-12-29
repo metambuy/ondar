@@ -5980,6 +5980,40 @@ mod session_tests {
         assert_eq!(ctx.shared.state(), PlaybackState::Paused);
     }
 
+    /// A session that ends closes its HTTP connection, whatever its download was doing (found by
+    /// merge B's R3 test, 2026-12-29). `stream-download` 0.24.4 parks its task on a full buffer
+    /// (256 KiB: 16 s of a pause at 128 kbit/s) waiting for a read, and does not look at its
+    /// cancellation there; the reader was gone, so the task, its buffer and the connection stayed
+    /// until the server gave up. **What it pins:** with a server that fills the buffer, both a
+    /// paused close and a Stop end in a connection the server sees closed. **Fails if** the
+    /// reader is dropped without waking the task (on `d5bd104`: neither ever closes).
+    #[test]
+    fn an_ended_session_closes_its_connection_though_its_buffer_is_full() {
+        let paused = tone_server();
+        let (tx, _ev_rx, _out) =
+            play_pause_and_close("ondar-audio:test-close-paused", &paused, "st-close-paused");
+        let closed = |s: &Paced| s.closed.load(Ordering::SeqCst) == 1;
+        assert!(
+            eventually(GUARD, || closed(&paused)),
+            "the paused close left its connection open"
+        );
+        let stopped = tone_server();
+        play(&tx, &stopped.url, "st-close-stopped");
+        // The server's writes stand still once the ring, the buffer and the socket are full.
+        let last = std::cell::Cell::new(0);
+        assert!(eventually(GUARD, || {
+            thread::sleep(Duration::from_millis(200));
+            let sent = stopped.sent.load(Ordering::SeqCst);
+            last.replace(sent) == sent && sent > crate::stream::BUFFER_BYTES as u64
+        }));
+        tx.send(AudioCommand::Stop).expect("send");
+        assert!(
+            eventually(GUARD, || closed(&stopped)),
+            "the Stop left its connection open"
+        );
+        drop(tx);
+    }
+
     /// The next `State` event, skipping the others; the hang guard is `GUARD`.
     fn next_state(rx: &Receiver<EngineEvent>) -> Option<PlaybackState> {
         let deadline = Instant::now() + GUARD;
@@ -6612,6 +6646,8 @@ mod session_tests {
     struct Paced {
         url: String,
         connections: Arc<AtomicUsize>,
+        /// Connections the client closed, while the server was sending or holding them.
+        closed: Arc<AtomicUsize>,
         sent: Arc<AtomicU64>,
         stop: Arc<AtomicBool>,
     }
@@ -6629,6 +6665,8 @@ mod session_tests {
         let sent = Arc::new(AtomicU64::new(0));
         let stop = Arc::new(AtomicBool::new(false));
         let (conns, total, halt) = (connections.clone(), sent.clone(), stop.clone());
+        let closed = Arc::new(AtomicUsize::new(0));
+        let closes = closed.clone();
         thread::spawn(move || {
             for sock in listener.incoming() {
                 let Ok(mut sock) = sock else { break };
@@ -6637,7 +6675,7 @@ mod session_tests {
                 }
                 let n = conns.fetch_add(1, Ordering::SeqCst);
                 let a = answers[n.min(answers.len() - 1)].clone();
-                let (total, halt) = (total.clone(), halt.clone());
+                let (total, halt, closes) = (total.clone(), halt.clone(), closes.clone());
                 thread::spawn(move || {
                     let mut buf = [0u8; 2048];
                     let _ = sock.read(&mut buf);
@@ -6663,6 +6701,7 @@ mod session_tests {
                             chunk = chunk.min(due - at);
                         }
                         if sock.write_all(&a.body[at..at + chunk]).is_err() {
+                            closes.fetch_add(1, Ordering::SeqCst);
                             return;
                         }
                         at += chunk;
@@ -6675,8 +6714,22 @@ mod session_tests {
                             thread::sleep(Duration::from_millis(200));
                         }
                         After::Hold => {
+                            let _ = sock.set_read_timeout(Some(Duration::from_millis(50)));
                             while !halt.load(Ordering::SeqCst) {
-                                thread::sleep(Duration::from_millis(50));
+                                // The client sends nothing more: a read ends only in its close.
+                                match sock.read(&mut buf) {
+                                    Err(e)
+                                        if matches!(
+                                            e.kind(),
+                                            std::io::ErrorKind::WouldBlock
+                                                | std::io::ErrorKind::TimedOut
+                                                | std::io::ErrorKind::Interrupted
+                                        ) => {}
+                                    _ => {
+                                        closes.fetch_add(1, Ordering::SeqCst);
+                                        return;
+                                    }
+                                }
                             }
                         }
                     }
@@ -6686,6 +6739,7 @@ mod session_tests {
         Paced {
             url: format!("http://{addr}/stream"),
             connections,
+            closed,
             sent,
             stop,
         }
