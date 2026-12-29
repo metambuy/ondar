@@ -2,6 +2,7 @@
   "name": "ondar",
   "private": true,
   "version": "0.1.6",
+  "license": "MIT",
   "type": "module",
   "packageManager": "pnpm@12.3.4",
   "scripts": {

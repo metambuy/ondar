@@ -643,15 +643,23 @@ and third-party licence notices.
 **Out, after the beta:** M5c; the rest of M5e; the universal binary, DMG art and CI release
 workflow.
 
-**Open, each decided before the beta:** the licence (`src-tauri/Cargo.toml` says MIT and the repo
-root has no `LICENSE` file); where strangers report problems; the minimum macOS (`12.0` is declared
-and has not been tested on 12).
+**Decided 2026-12-29** (the three lines that were open here): the licence is **MIT**, published under
+Martín's own name (`LICENSE` at the root); strangers report problems through **GitHub Issues**; the
+minimum macOS stays **`12.0`**, and the README says it is tested on macOS 26 only.
+
+**The way to 1.0 (Martín, 2026-12-29):** the whole scope above, in two releases.
+
+| Release | Holds | Branch |
+|---|---|---|
+| **0.1.7** | merge B (the lost-device pause and the pause rules), the daily update check, zoom buttons that show their limits, page errors in the log, `LICENSE` | `pause-rules` |
+| **0.1.8, the public beta** | M5b (one row per station), the four states, the README for strangers, third-party notices | `m5b` |
+| **1.0** | 0.1.8 plus fixes from January's testers; no new feature | – |
 
 **Exit:** a stranger opens the public DMG with no Gatekeeper warning and plays a station; "BBC"
 reaches BBC stations in one action; a beta install receives the next version through the prompt;
 a Mac-ended Bluetooth disconnect pauses Ondar and a manual output
 switch does not; the second tester's feedback is read and `m6lite-done` tagged; one overnight run with sleep and no
-wedge, its log read; every Open line above decided.
+wedge, its log read.
 
 ---
 
