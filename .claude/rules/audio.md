@@ -55,8 +55,12 @@ in ONDAR.md under the section named.
    default" is never believed, by the watcher or by the owner, which asks again on its `Tick`).
    **A release whose drop does not return in 5 s is given up** (`RELEASE_LIMIT`: the dispose is
    three HAL calls with no timeout): a WARN, and `Error { code: Device }` if a session was waiting
-   for the open. cpal's `DeviceNotAvailable` on the pinned stream is a loss: **until merge B**
-   it is a switch to the current default with no wait (F1's outcome); merge B makes it the pause.
+   for the open. **A lost device pauses** (merge B): cpal's `DeviceNotAvailable`
+   on the pinned stream, or a default change with the device held or wanted gone from the list
+   (`Host::present`; one still there is a switch). The output is released and nothing opens it again
+   but Resume or a play, not the device's return. Resume opens the current default and reconnects
+   live, with no second `Started`. `Releasing` ignores `DeviceNotAvailable`: a device left by hand
+   may go away just after the switch (`AirPlay`, ~0.3 s).
    `StreamInvalidated` (a nominal-rate change; cpal pauses the stream) reopens the same device.
    7d's stall WARN (5 s `Playing` with nothing pulled) still reopens, once per episode
    (`stall_reopen`'s latch, cleared only by a pull), through the same path. **Closed after 30 s

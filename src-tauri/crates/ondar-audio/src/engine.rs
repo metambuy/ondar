@@ -186,7 +186,7 @@ struct Shared {
     open_generation: Arc<AtomicU64>,
     /// Set while an open is coming (`Releasing { then: Open | Seek }`, `Waiting`, `Seeking`; OCR
     /// f2-1): the attach arm waits for the slot on this one, not on "the owner is not `Open`",
-    /// which holds for `Closed` too (merge B's loss pause is `Closed` with a live paused
+    /// which holds for `Closed` too (a loss pause is `Closed` with a live paused
     /// session). Raised before an event's actions and lowered after them, so it is never seen
     /// down before the slot the open filled ([`SessionCtx::await_output`]).
     output_pending: Arc<AtomicBool>,
@@ -450,7 +450,7 @@ struct SessionCtx {
     /// dead output no longer drains), and reconnects onto the new output. Cleared by the decode
     /// thread when it acts on it. Since beta item 1 (A4) the switch is a re-attach
     /// ([`Self::output_moved`]) instead; this one serves the lag bound (plan §3, review R6) and
-    /// merge B's resume after a loss.
+    /// a Resume after a loss (merge B).
     restart: Arc<AtomicBool>,
     /// The generation of the output this session's `Player` is attached to, 0 with none (before
     /// the first attach, between a re-attach's drop and its attach, and from a stream's end to the
@@ -498,7 +498,7 @@ impl SessionCtx {
     /// is not cancelled (polled every 20 ms; the wait is the owner's, at most the fresh device's
     /// 3 s plus the drop). `None` once the slot is empty with nothing coming, or on cancel. The
     /// flag is `output_pending`, not "the owner is not `Open`" (OCR f2-1): that holds for `Closed`
-    /// too, where merge B's loss pause keeps a live session for as long as it lasts.
+    /// too, where a loss pause keeps a live session for as long as it lasts.
     ///
     /// The slot is read again after `output_pending` reads down (F6b, OCR finding 3): an open
     /// fills the slot and then lowers the flag ([`Engine::feed`]), so one landing between the two
@@ -1336,7 +1336,16 @@ impl Engine {
                     self.shared.hold_buffering();
                 }
             }
-            Action::SessionPause => self.pause(),
+            Action::SessionPause => {
+                // The slot is left as it is: a session that has not attached yet finds the
+                // released output there, attaches paused, and goes on filling its ring. Emptied,
+                // it would end the decode thread of a live session (`SessionCtx::await_output`).
+                self.switch_began = None;
+                if self.session.is_some() {
+                    log::info!("the output device is gone; pausing");
+                }
+                self.pause();
+            }
             Action::SessionReattach => {
                 let away = self
                     .switch_began
@@ -1347,8 +1356,10 @@ impl Engine {
                 // output at its attach. The time away only (F6c): see `MAX_LAG`.
                 // Decided before the output is published, so a `restart` is set before the decode
                 // thread can see the new generation and begin a re-attach instead.
+                // One already reconnecting live (a Resume after a loss) has none either.
                 if let Some(session) = &self.session
                     && session.attached.load(Ordering::Relaxed) != 0
+                    && !session.restart.load(Ordering::Relaxed)
                 {
                     self.lag_estimate += away;
                     if self.lag_estimate > self.max_lag {
@@ -1570,6 +1581,10 @@ impl Engine {
     /// session, `Connecting` → `Buffering` → `Playing`, on a new connection and through
     /// `ensure_output`'s reopen. `parked` is set only by that close, in `Paused`, and cleared by
     /// `play`, `stop` and this replay, so it alone decides.
+    ///
+    /// **After a loss** (merge B) the session is live but no output is open or coming: the current
+    /// default is opened, and a session that was attached reconnects onto it (`restart`), live
+    /// again, rather than play what it had buffered when the device went away.
     fn resume(&mut self) {
         if self.session.is_none() {
             if let Some(Parked { args, started }) = self.parked.take() {
@@ -1600,6 +1615,22 @@ impl Engine {
                 });
                 self.shared
                     .write_resumed(|| s.ring_stats().is_some(), || s.on_open_output());
+                if self.owner.is_switching() && !self.owner.open_pending() {
+                    // Set before the output is published, so the decode thread reconnects instead
+                    // of re-attaching; its download is cancelled in place, since it may be
+                    // waiting on a read. With no attach there is nothing stale to leave.
+                    if s.attached.load(Ordering::Relaxed) != 0 {
+                        s.restart.store(true, Ordering::Relaxed);
+                        self.lag_estimate = Duration::ZERO;
+                        if let Some(t) = lock(&s.download).as_ref() {
+                            t.cancel();
+                        }
+                    }
+                    if let Err(message) = self.ensure_output() {
+                        // The state is already `Error { code: Device }` (`Action::Fail`).
+                        log::info!("resume found no output: {message}");
+                    }
+                }
             }
             // If we are Buffering, tick() resumes output once the ring refills.
         }
@@ -3253,6 +3284,11 @@ mod session_tests {
             });
         }
 
+        /// `uid` leaves the device list; what macOS then does is the test's to script.
+        fn remove(&self, uid: &str) {
+            lock(&self.devices).present.retain(|p| p != uid);
+        }
+
         /// No output device at all: the list empty, the default `None`, the watcher's `NoDefault`.
         fn no_devices(&self) {
             {
@@ -3329,6 +3365,11 @@ mod session_tests {
             self.host_calls.fetch_add(1, Ordering::SeqCst);
             lock(&self.devices).default.clone()
         }
+
+        fn present(&self, uid: &str) -> bool {
+            self.host_calls.fetch_add(1, Ordering::SeqCst);
+            lock(&self.devices).present.iter().any(|p| p == uid)
+        }
     }
 
     impl OutputOpener for TestOpener {
@@ -3383,11 +3424,6 @@ mod session_tests {
                     delay: *lock(&self.drop_delay),
                 }),
             })
-        }
-
-        fn present(&self, uid: &str) -> bool {
-            self.host_calls.fetch_add(1, Ordering::SeqCst);
-            lock(&self.devices).present.iter().any(|p| p == uid)
         }
 
         /// As the production watcher, seeded with the UID just opened (F6b, OCR finding 5): a
@@ -3583,25 +3619,21 @@ mod session_tests {
         .expect("send");
     }
 
-    /// F1 test 2 (0.1.2): the output reports its device gone (cpal 0.18's `DeviceNotAvailable`,
-    /// here the test opener's loss signal) while a session plays. **What it pins:** the engine
-    /// opens the output again (a second `open()`), the session goes `Buffering` and back to
-    /// `Playing` (beta item 1 A4: a re-attach on the new output, no `Reconnecting`; merge A still
-    /// treats a loss as a switch to the current default), and its audio reaches the **new**
-    /// output (loud samples pulled from the second mixer, read after awaiting `Playing`), with one
-    /// `output lost` WARN. **Fails if** the loss is ignored (no second open: the plant
-    /// `_handover/v012/plants/f1-loss-ignored.patch` on this commit's tree), if the session is
-    /// not moved (no `Buffering` then `Playing`), or if it attaches to the old mixer (nothing loud
-    /// on the second).
-    #[test]
-    fn a_lost_output_reopens_and_the_session_plays_on_the_new_one() {
-        capture_logs();
-        let server = tone_server();
+    /// The start of every loss test: `server` playing on a fresh engine's first output.
+    fn playing_engine(
+        name: &str,
+        server: &Paced,
+        station_id: &str,
+        configure: impl FnOnce(&mut Engine) + Send + 'static,
+    ) -> (
+        mpsc::Sender<AudioCommand>,
+        Receiver<EngineEvent>,
+        TestOutput,
+    ) {
         let opener = TestOpener::new(Arc::new(AtomicBool::new(false)));
         let out = opener.handles();
-        let name = "ondar-audio:test-f1-loss";
-        let (tx, ev_rx) = spawn_engine(name, opener);
-        play(&tx, &server.url, "st-f1-loss");
+        let (tx, ev_rx) = spawn_engine_configured(name, opener, configure);
+        play(&tx, &server.url, station_id);
         assert!(
             await_event(&ev_rx, GUARD, |ev| matches!(
                 ev,
@@ -3609,59 +3641,152 @@ mod session_tests {
             )),
             "the station never played"
         );
+        (tx, ev_rx, out)
+    }
+
+    /// Merge B, B3 (D2, D3): the output's device is gone (cpal's `DeviceNotAvailable`) while a
+    /// station plays. **What it pins:** the next state is `Paused` and the output is released; the
+    /// device coming back and macOS moving its default to it opens nothing and changes no state;
+    /// Resume opens the current default and reconnects the stream live, `Buffering`,
+    /// `Reconnecting { 1 }`, `Buffering`, `Playing`, on a second connection, heard on the second
+    /// output, with no second `Started`. **Fails if** the loss is a switch (merge A: `Buffering`,
+    /// `Playing` on the speakers), if the return resumes, if Resume opens nothing (mutation: no
+    /// `ensure_output` in `resume`: `Buffering` for ever) or plays the seconds buffered before the
+    /// loss (mutation: neither `restart` nor the cancel: no `Reconnecting`).
+    #[test]
+    fn a_lost_output_pauses_and_resume_plays_live_on_the_current_one() {
+        capture_logs();
+        let server = tone_server();
+        let name = "ondar-audio:test-b3-loss";
+        let (tx, ev_rx, out) = playing_engine(name, &server, "st-b3-loss", |_| {});
         assert!(
             eventually(GUARD, || out.loud(0) > 0),
             "the first output never heard the session"
         );
         out.fire_loss();
-        assert_eq!(
-            next_state(&ev_rx),
-            Some(PlaybackState::Buffering),
-            "the session was not moved after the loss"
+        assert_eq!(next_state(&ev_rx), Some(PlaybackState::Paused));
+        assert!(
+            eventually(GUARD, || out.closed(0)),
+            "the lost output was never released"
         );
+        out.default_changed("bt", true);
+        // Room for the engine to act on the return, were it to: a wrong state is the next one read.
+        thread::sleep(TICK_INTERVAL * 5);
+        assert_eq!(out.opened(), [TEST_OUT], "the return opened an output");
+        tx.send(AudioCommand::Resume).expect("send");
+        let seen = events_through_playing(&tx, &ev_rx);
         assert_eq!(
-            next_state(&ev_rx),
-            Some(PlaybackState::Playing),
-            "the moved session never played"
+            states_of(&seen),
+            vec![
+                PlaybackState::Buffering,
+                PlaybackState::Reconnecting { attempt: 1 },
+                PlaybackState::Buffering,
+                PlaybackState::Playing
+            ]
         );
-        assert_eq!(out.opens.load(Ordering::SeqCst), 2, "one reopen");
+        assert!(
+            !seen
+                .iter()
+                .any(|ev| matches!(ev, EngineEvent::Started { .. })),
+            "a second Started: {seen:?}"
+        );
+        assert_eq!(out.opened(), [TEST_OUT, "bt"]);
+        assert_eq!(server.connections.load(Ordering::SeqCst), 2);
+        tx.send(AudioCommand::Resume).expect("send");
         assert!(
             eventually(GUARD, || out.loud(1) > 0),
-            "the restarted session's audio never reached the new output"
+            "the resumed session was not heard on the new output"
         );
-        let lost = thread_lines(name, "output lost");
-        assert_eq!(lost.len(), 1, "{lost:?}");
+        assert_eq!(thread_lines(name, "output lost (").len(), 1);
         drop(tx);
     }
 
-    /// F1 test 3 (0.1.2): the output is lost and the reopen fails (no output device left).
-    /// **What it pins:** the session ends in `Error { code: Device }`, with one `playback error`
-    /// WARN for the station (0.1.1's 9c line), after exactly one reopen and its one retry (the
-    /// owner's `Waiting { retry }`, beta item 1; three opens in all). **Fails if** the failed
-    /// reopen leaves the state `Playing` (the F1 shape: silence with a playing state), if it
-    /// retries without end (a fourth open), or if it never retries (two opens): on the plant
-    /// `f1-loss-ignored.patch` no Error arrives. The WARN is written after the Error event is
-    /// sent (`Shared::write_with` logs once the session lock is released), so the test waits for
-    /// the line rather than reading the log on the event: read at once, a slow runner saw none
-    /// (CI run 48833531847, 2026-12-11; a 300 ms delay planted before the WARN failed the
-    /// read-at-once form 3 of 3).
+    /// Merge B, B3: a loss seen as a default change, on a device the session was switched to.
+    /// **What it pins:** the speakers, then `bt` with the speakers still there: plays on; then
+    /// `bt` gone and the default back on the speakers: `Paused`, and no third open. **Fails if**
+    /// the change is a switch whatever is left of the previous device (merge A), or if the device
+    /// asked about is the first one opened, not the one held (the speakers, still there: it would
+    /// play on).
     #[test]
-    fn a_lost_output_that_cannot_reopen_ends_in_a_device_error() {
+    fn a_default_change_after_the_held_device_left_pauses() {
+        let server = tone_server();
+        let (tx, ev_rx, out) =
+            playing_engine("ondar-audio:test-b3-gone", &server, "st-b3-gone", |_| {});
+        out.default_changed("bt", false);
+        assert_eq!(next_state(&ev_rx), Some(PlaybackState::Buffering));
+        assert_eq!(next_state(&ev_rx), Some(PlaybackState::Playing));
+        out.remove("bt");
+        out.default_changed(TEST_OUT, false);
+        assert_eq!(next_state(&ev_rx), Some(PlaybackState::Paused));
+        assert!(eventually(GUARD, || out.closed(1)), "bt was never released");
+        thread::sleep(TICK_INTERVAL * 5);
+        assert_eq!(out.opened(), [TEST_OUT, "bt"]);
+        assert!(
+            !states_of(&ev_rx.try_iter().collect::<Vec<_>>())
+                .iter()
+                .any(|s| *s != PlaybackState::Paused),
+            "the pause did not hold"
+        );
+        drop(tx);
+    }
+
+    /// Merge B, R3 end to end: a session paused by a loss is ended at the limit. **What it pins:**
+    /// loss, `Paused`, and with no output open the server sees its connection close; Resume then
+    /// replays the station, `Connecting` first, with no second `Started`. **Fails if** the paused
+    /// close needs an open output (mutation: drop `|| (self.watching && self.owner.at_rest())`:
+    /// the connection is held for as long as the pause lasts).
+    #[test]
+    fn a_loss_paused_session_closes_its_connection_and_resume_replays_it() {
+        let server = tone_server();
+        let (tx, ev_rx, out) =
+            playing_engine("ondar-audio:test-b3-park", &server, "st-b3-park", |e| {
+                e.output_idle_close = TEST_IDLE_CLOSE;
+            });
+        out.fire_loss();
+        assert_eq!(next_state(&ev_rx), Some(PlaybackState::Paused));
+        assert!(
+            eventually(GUARD, || server.closed.load(Ordering::SeqCst) == 1),
+            "the paused session's connection was never closed"
+        );
+        tx.send(AudioCommand::Resume).expect("send");
+        let seen = events_through_playing(&tx, &ev_rx);
+        assert_eq!(
+            states_of(&seen),
+            vec![
+                PlaybackState::Connecting,
+                PlaybackState::Buffering,
+                PlaybackState::Playing
+            ]
+        );
+        assert!(
+            !seen
+                .iter()
+                .any(|ev| matches!(ev, EngineEvent::Started { .. })),
+            "a second Started: {seen:?}"
+        );
+        drop(tx);
+    }
+
+    /// F1 test 3 (0.1.2), as merge B leaves it: the output is lost, and the Resume finds no output
+    /// that starts. **What it pins:** the loss itself is `Paused`, no Error; the Resume ends in
+    /// `Error { code: Device }`, with one `playback error` WARN for the station (0.1.1's 9c line),
+    /// after exactly one open and its one retry (the owner's `Waiting { retry }`; three opens in
+    /// all). **Fails if** the failed open leaves the state `Playing` or `Buffering`, if it retries
+    /// without end (a fourth open), or if it never retries (two opens). The WARN is written after
+    /// the Error event is sent (`Shared::write_with` logs once the session lock is released), so
+    /// the test waits for the line rather than reading the log on the event: read at once, a slow
+    /// runner saw none (CI run 48833531847, 2026-12-11; a 300 ms delay planted before the WARN
+    /// failed the read-at-once form 3 of 3).
+    #[test]
+    fn a_resume_after_a_loss_with_no_output_that_starts_ends_in_a_device_error() {
         capture_logs();
         let server = tone_server();
-        let opener = TestOpener::new(Arc::new(AtomicBool::new(false)));
-        let out = opener.handles();
-        let (tx, ev_rx) = spawn_engine("ondar-audio:test-f1-noout", opener);
-        play(&tx, &server.url, "st-f1-noout");
-        assert!(
-            await_event(&ev_rx, GUARD, |ev| matches!(
-                ev,
-                EngineEvent::Started { .. }
-            )),
-            "the station never played"
-        );
+        let (tx, ev_rx, out) =
+            playing_engine("ondar-audio:test-f1-noout", &server, "st-f1-noout", |_| {});
         out.fail.store(usize::MAX, Ordering::SeqCst);
         out.fire_loss();
+        assert_eq!(next_state(&ev_rx), Some(PlaybackState::Paused));
+        tx.send(AudioCommand::Resume).expect("send");
         assert!(
             await_event(&ev_rx, GUARD, |ev| matches!(
                 ev,
@@ -3670,7 +3795,7 @@ mod session_tests {
                     ..
                 })
             )),
-            "no Device error after a loss with no output to reopen"
+            "no Device error after a Resume with no output to open"
         );
         assert!(
             eventually(GUARD, || !lines_containing("playback error", "st-f1-noout")
@@ -3683,7 +3808,7 @@ mod session_tests {
         assert_eq!(
             out.opens.load(Ordering::SeqCst),
             3,
-            "one reopen attempt and its one retry"
+            "one open attempt and its one retry"
         );
         drop(tx);
     }
@@ -5421,16 +5546,16 @@ mod session_tests {
         drop(tx);
     }
 
-    /// R1 (the 0.1.2 review of commits 1-5): a loss while a session is still before its first
-    /// attach (`Buffering`, its ring filling at the stream's real pace), with an open that takes
-    /// 1.5 s. Until this fix `reopen_output` emptied the output slot before the open and filled it
-    /// after, so a decode thread reaching its fill target inside the open read `None` and ended
-    /// with no state change: the session sat in `Buffering` with no decode thread. **What it
-    /// pins:** the session reaches `Playing`, and its audio the new output. **Fails if** a live
-    /// session can read an empty slot while the output is replaced: on `eecc815` with this test
-    /// (`_handover/v012/plants/r1-test-on-eecc815.patch`), no `Playing` within the guard.
+    /// R1 (the 0.1.2 review of commits 1-5), as merge B leaves it: a loss while a session is still
+    /// before its first attach (`Buffering`, its ring filling at the stream's real pace), then a
+    /// Resume with an open that takes 1.5 s. **What it pins:** the loss is `Paused`, and stays so
+    /// while the ring fills and the decode thread attaches (its `attached` line awaited); the
+    /// Resume plays, heard on the second output, with the session's one `Started`. **Fails if** the
+    /// refill lifts the pause, or if the loss leaves the decode thread an empty slot with no open
+    /// coming (mutation: the slot emptied at the pause: the thread ends, and the Resume buffers for
+    /// ever; on `eecc815` the same emptied slot stopped the session mid-reopen).
     #[test]
-    fn a_loss_during_the_first_buffering_still_reaches_playing() {
+    fn a_loss_during_the_first_buffering_stays_paused_and_resumes() {
         capture_logs();
         let server = paced_server(vec![Answer {
             head: Vec::new(),
@@ -5449,11 +5574,27 @@ mod session_tests {
         );
         *lock(&out.delay) = Duration::from_millis(1500);
         out.fire_loss();
+        assert_eq!(next_state(&ev_rx), Some(PlaybackState::Paused));
         assert!(
-            await_event(&ev_rx, GUARD, |ev| *ev
-                == EngineEvent::State(PlaybackState::Playing)),
-            "the session never played: its attach read an empty output slot"
+            eventually(GUARD, || !thread_lines(
+                "ondar-decode:st-r1-slot",
+                "attached"
+            )
+            .is_empty()),
+            "the decode thread ended: its attach read an empty output slot"
         );
+        tx.send(AudioCommand::Resume).expect("send");
+        assert_eq!(
+            next_state(&ev_rx),
+            Some(PlaybackState::Buffering),
+            "the refill lifted the pause"
+        );
+        let started = events_through_playing(&tx, &ev_rx)
+            .iter()
+            .filter(|ev| matches!(ev, EngineEvent::Started { .. }))
+            .count();
+        assert_eq!(started, 1);
+        tx.send(AudioCommand::Resume).expect("send");
         assert!(
             eventually(GUARD, || out.loud(1) > 0),
             "the session's audio never reached the new output"
