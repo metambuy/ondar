@@ -126,6 +126,12 @@ export const onMapChanged = (cb: () => void): Promise<UnlistenFn> =>
 export const onPanelLayout = (cb: (l: PanelLayout) => void): Promise<UnlistenFn> =>
   listen<PanelLayout>("panel:layout", (e) => cb(e.payload));
 
+// What went wrong in the page, for Rust's log; only `pageErrors.ts` calls it.
+export const page = {
+  error: (message: string, source: string, line: number) =>
+    invoke<void>("page_error", { message, source, line }),
+};
+
 // Name and version from the bundle (`core:app:default` grants both).
 export const app = {
   info: async (): Promise<{ name: string; version: string }> => {

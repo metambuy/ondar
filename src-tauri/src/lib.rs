@@ -203,6 +203,7 @@ pub fn run() {
         // The in-app update (commit 4b): the plugin reads `plugins.updater` from the config; the
         // check and the install are Rust's (`updater.rs`), so no capability names it.
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(commands::page::PageErrors::default())
         // Tray menu items. Listeners run in the event loop, on the main thread
         // (tauri 2.11.5 `app.rs:2588-2598`).
         .on_menu_event(tray::on_menu_event)
@@ -396,6 +397,7 @@ pub fn run() {
             commands::stations::remove_favourite,
             commands::stations::list_recents,
             commands::updater::update_install,
+            commands::page::page_error,
             #[cfg(debug_assertions)]
             measure::measure_report,
         ])

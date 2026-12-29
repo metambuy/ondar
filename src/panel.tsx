@@ -3,6 +3,9 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import "./styles/tokens.css";
 import Panel from "./panel/Panel";
+import { reportPageErrors } from "./pageErrors";
+
+reportPageErrors();
 
 const root = document.getElementById("root");
 if (root) {

@@ -42,6 +42,10 @@ any session.
 completes a show or resize only when the page reports the generation; a 250 ms fallback, and
 `trigger=fallback` on a healthy page is a defect), `panel_view_back`, `get_panel_layout`.
 
+**Page errors** (`commands/page.rs`, `src/pageErrors.ts`): `page_error(message, source, line)` logs an
+uncaught error or unhandled rejection at WARN, one line cut to 500 characters, 20 per process. The
+page takes the text fields' content out first and sends a command's rejection by its code alone.
+
 **Stations** (`commands/stations.rs`), all `async` messages to the service's DB thread:
 `list_countries`, `list_stations`, `search(query, scope, limit)` (M5a part 2: the best rows
 whole, at most 200, every match counted, with their `basis` and `gen`; never a fetch),

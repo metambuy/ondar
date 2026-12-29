@@ -772,7 +772,7 @@ through the prompt; a log file arrives.
 - [ ] README with screenshots, credits (Natural Earth, radio-browser.info), licence
 - [x] A periodic update check (spike 5 of 0.1.2, 2026-11-03): once a day while running, for 0.1.7
       (2026-12-29); until then a running 0.1.x offered an update only after a relaunch
-- [ ] Page-error forwarding (0.1.1's 7b: `window.onerror` and `unhandledrejection` to one Rust
+- [x] Page-error forwarding (done for 0.1.7, 2026-12-29) (0.1.1's 7b: `window.onerror` and `unhandledrejection` to one Rust
       command that logs at WARN): dropped from 0.1.1 on 2026-10-26 because the F1 reads showed the
       page alive; kept for testers in general
 
