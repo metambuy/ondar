@@ -627,7 +627,8 @@ never `Playing` in silence; built 2026-11-19 on `lost-device`, hardened by F4–
 reviews (2026-11-23/27), **released as 0.1.4 on 2026-11-27 and merged, tag `beta1a-done`**; ONDAR.md,
 "Release 0.1.4"); then **M5a**, part 1 done, **released as 0.1.5 on 2026-12-13 and merged, tag `m5a1-done`** (ONDAR.md, "Release 0.1.5"),
 then **M5a part 2** (the search across countries), **released as 0.1.6 on 2026-12-29 and merged,
-tag `m5a2-done`** (ONDAR.md, "Release 0.1.6"); then **B, the pause rules**: Ondar pausing
+tag `m5a2-done`** (ONDAR.md, "Release 0.1.6"); then **B, the pause rules** (built 2026-12-29 on `pause-rules`, for
+0.1.7; ONDAR.md, "Beta item 1 B"): Ondar pausing
 itself when the previous output device no longer exists, on every output type, a manual switch
 playing on (the Step 0 of 2026-11-09: the device list is current at the change, 14 of 14 losses), a
 pause from any source in any state with a session, and with it the M5e1 review's findings 1, 2, 4,
