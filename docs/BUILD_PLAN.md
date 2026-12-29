@@ -318,7 +318,7 @@ France. **The cap and search are one decision** (D-cap, D-search).
       0's measurement and the virtualised list (commit 3) and the dots' thinning (commit 4).
       Measured at the live US list that day (12 013 fetched, 11 997 kept): B1 47 and 51 ms (the
       reply 45 and 49 of it), B2 4, **B4 278/279 (failed: the quadratic gather at 6 783 located
-      points)**, B5 0 dropped, B6 75 ms (failed); the bars were then re-set (below). On the pinned
+      points)**, B5 0 dropped, B6 (part 1's, the cache write) 75 ms (failed); the bars were then re-set (below). On the pinned
       list (12 204 stations, 2026-12-11) after the two commits below: B1's render 2 ms (the reply
       55 to 57 ms, 5.7 MB, recorded), B2 5, **B4 78/83** (every dot 94/95), B5 0 of 361, the write
       54 to 60 ms: every bar passes.
@@ -334,7 +334,7 @@ France. **The cap and search are one decision** (D-cap, D-search).
       as you type: Rust's `search_country` (`de0fead`), the field behind the magnifier (commit 7,
       `a710fb9`); not debounced: one request in flight, the latest wins (B3 17 and 22 ms at "r"
       after `9e5e84f`, 2026-12-13).
-- [x] The search across countries (M5a part 2, `m5a2`, 2026-12-28; ONDAR.md, "M5a part 2"). Built
+- [x] The search across countries (M5a part 2, 2026-12-28, `m5a2-done`; ONDAR.md, "M5a part 2"). Built
       otherwise than first written here: not the API's search endpoint but the whole directory stored
       locally, fetched when the search opens and at most weekly, and searched in Rust as you type; the
       best 200 rows with their flags and the total; the `<Country> only` toggle; "No country". With no
@@ -346,7 +346,8 @@ France. **The cap and search are one decision** (D-cap, D-search).
 - [x] **Part 1 complete** (2026-12-13; ONDAR.md, "M5a part 1"): the cap lifted, the search within
       the country, the dots thinned, the placeholder rule, the gather near-linear, the star; the
       code review's F1 and F2 fixed (`9e5e84f`). **Released as 0.1.5 on 2026-12-13 and merged, tag
-      `m5a1-done`** (ONDAR.md, "Release 0.1.5"). **Part 2 complete** (2026-12-28): the search across countries
+      `m5a1-done`** (ONDAR.md, "Release 0.1.5"). **Part 2 complete** (2026-12-28),
+      **released as 0.1.6 on 2026-12-29 and merged, tag `m5a2-done`** (ONDAR.md, "Release 0.1.6"): the search across countries
       (the box above), and the review's backlog for this display path, all three fixed (F4 in
       `09e72a7`, F5 and F6 in `d97940e`):
   - F4: a stale `pendingFocus` after Home on row 0 or End on the last row (the next render
@@ -376,7 +377,8 @@ France. **The cap and search are one decision** (D-cap, D-search).
   waiting for every locate.
 - **B5** scroll, 6 s at the US, 0 dropped frames, unchanged. Fails: layout from thousands of
   `<li>`.
-- **B6 dropped as a bar** (2026-12-11): the cache write runs on the DB thread, off the screen's
+- **B6 dropped as a bar** (2026-12-11; this is part 1's B6. Part 2's B6, the whole directory fetched and
+  stored in ≤ 15 s, is another bar and is live: ONDAR.md, "M5a part 2"): the cache write runs on the DB thread, off the screen's
   path. `write_ms` is recorded per row: 54 to 60 ms at 12 204 rows, ~4.5 µs a row.
 
 **Exit:** France selected, "rádio" and "radio" return the same stations from all 3690 within B3;
@@ -624,7 +626,8 @@ that just appeared, the session re-attached without a reconnect; exit: heard wit
 never `Playing` in silence; built 2026-11-19 on `lost-device`, hardened by F4–F7 after two code
 reviews (2026-11-23/27), **released as 0.1.4 on 2026-11-27 and merged, tag `beta1a-done`**; ONDAR.md,
 "Release 0.1.4"); then **M5a**, part 1 done, **released as 0.1.5 on 2026-12-13 and merged, tag `m5a1-done`** (ONDAR.md, "Release 0.1.5"),
-then **M5a part 2** (the search across countries), complete 2026-12-28, not yet released; then **B, the pause rules**: Ondar pausing
+then **M5a part 2** (the search across countries), **released as 0.1.6 on 2026-12-29 and merged,
+tag `m5a2-done`** (ONDAR.md, "Release 0.1.6"); then **B, the pause rules**: Ondar pausing
 itself when the previous output device no longer exists, on every output type, a manual switch
 playing on (the Step 0 of 2026-11-09: the device list is current at the change, 14 of 14 losses), a
 pause from any source in any state with a session, and with it the M5e1 review's findings 1, 2, 4,

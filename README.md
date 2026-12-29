@@ -2,7 +2,7 @@
 
 macOS menu bar radio player. Tauri v2 + Rust core. See `ONDAR.md` for the project document.
 
-## Status: M1 to M4 done (`m4c-done`); M5e1 done; beta item 1 A done; M5a part 1 done (`m5a1-done`); 0.1.5 released 2026-12-13
+## Status: M1 to M4 done (`m4c-done`); M5e1 done; beta item 1 A done; M5a done (`m5a2-done`); 0.1.6 released 2026-12-29
 
 M1 (scaffold + audio engine), M2 (tray + NSPanel popover, merged 2026-09-21 at `m2d-done`), M3
 (stations, `defect-b-done`) and M4 (the drawn map, `m4c-done`) are done. 0.1.0, signed and
@@ -13,7 +13,10 @@ committed the new layout. The M1 bench window retired at M2c into the popover;
 since M3b the popover is the product's collapsed view: Now Playing (name, the live ICY title,
 flag · codec · bitrate), the transport row (play/pause, stop, volume) with the ★ favourite beside the station's name in Now Playing (M5a, 0.1.5), the country
 select with a ★ toggle beside it for favourites and recents, and the station list — eight rows
-of the selected country's ranked list, scrolling. A search within the selected country, behind the magnifier in the country row or opened by typing (M5a, 0.1.5). No EQ sliders, ever: M5d was dropped 2026-12-13 (exit criterion 4 below).
+of the selected country's ranked list, scrolling. A search across every country, behind the magnifier in the
+country row or opened by typing: the whole station directory (about 81 MB) is downloaded when the search is first opened, refreshed at most
+weekly and searched locally; the best 200 matches show their flags, `<Country> only` limits it to the selected country, and until the
+directory lands the selected country's list is searched. "No country", last in the select, lists the stations with none (M5a part 2, 0.1.6). No EQ sliders, ever: M5d was dropped 2026-12-13 (exit criterion 4 below).
 
 ## Prerequisites (macOS, Apple Silicon)
 

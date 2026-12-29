@@ -4,8 +4,8 @@
 // Now Playing (M5a commit 8).
 //
 // Not carried over from the bench, deliberately: the custom-URL field, the on-page event log
-// (Rust's log has every event) and the EQ sliders (EQ UI is M5; the engine claim is held by
-// `eq::tests` and `eq_headroom_sweep`).
+// (Rust's log has every event) and the EQ sliders (the EQ UI, M5d, was dropped 2026-12-13; the
+// engine claim is held by `eq::tests` and `eq_headroom_sweep`).
 import { useEffect, useState } from "react";
 import { audio, onState } from "../api";
 import type { PlaybackState, Station } from "../api";
