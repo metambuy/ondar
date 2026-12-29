@@ -118,7 +118,9 @@ in ONDAR.md under the section named.
     `Buffering`, `Playing` and `Reconnecting` land as `Paused`, decided inside
     `Shared::write_with` under the session lock and only for writes that carry a generation;
     `Error` lands. A Resume then shows what the session has: no ring, `Connecting`; a ring,
-    `Buffering` or `Playing` by the invariant in 1. A session is attached to nothing (`attached`
+    `Buffering` or `Playing` by the invariant in 1, and an empty ring is `Buffering` with the `Player`
+    held (its underrun is already counted, so nothing would correct a `Playing`). `resume` asks for
+    `Paused` before it lowers the flag, and leaves an `Error`. A session is attached to nothing (`attached`
     0) from its stream's end to the reconnect's attach.
 14. **The per-sample DSP path** (`ring.rs`, `eq.rs`) has no allocation, lock, log or panic shape
     outside `#[cfg(test)]`.
