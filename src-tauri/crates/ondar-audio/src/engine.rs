@@ -220,7 +220,8 @@ impl Shared {
     /// however late it lands.
     ///
     /// `started` is `false` for a `Play`. The resume's replay after a paused close (M5e1) passes
-    /// `true`: it is a resume of a session that already sent its `Started` (audio.md 7).
+    /// what the ended session had ([`Parked`]): `true` once it had sent its `Started`
+    /// (audio.md 7).
     fn begin_session(&self, station_id: String, started: bool) -> u64 {
         let mut session = lock(&self.session);
         session.generation += 1;
@@ -278,16 +279,22 @@ impl Shared {
         });
     }
 
-    /// The engine's resume of a `Paused` session: `Playing` if the session is on the output that
-    /// is open now, `Buffering` if it is not, with `on_open_output` read under the session lock
-    /// (F7, the F6 review's finding 1). The attach's write ([`Self::write_attached`]) takes the
+    /// The engine's resume of a `Paused` session (merge B, §5's Resume column): `Connecting` with
+    /// no ring (`ring` false: no stream yet, or between a stream's end and its reconnect),
+    /// `Playing` with one if the session is on the output that is open now, `Buffering` if it is
+    /// not; both read under the session lock (F7, the F6 review's finding 1). The attach's write ([`Self::write_attached`]) takes the
     /// same lock after it has recorded the output it attached to, so the attach lands whole
     /// before this read, which then sees it, or whole after this write, over the `Buffering`
     /// written here. Read outside the lock, the decision could be `Buffering` from before the
     /// attach and the write land after its `Playing`: `Buffering` on a session that played.
-    fn write_resumed(&self, on_open_output: impl FnOnce() -> bool) {
+    /// The decode thread publishes a ring before it writes that ring's `Buffering`, so a resume
+    /// that finds none is followed by that write, which lands: `Connecting` cannot stay behind
+    /// with a ring that nobody supervises (the watchdog runs in `Buffering` only).
+    fn write_resumed(&self, ring: impl FnOnce() -> bool, on_open_output: impl FnOnce() -> bool) {
         self.write_with(None, |_| {
-            Some(if on_open_output() {
+            Some(if !ring() {
+                PlaybackState::Connecting
+            } else if on_open_output() {
                 PlaybackState::Playing
             } else {
                 PlaybackState::Buffering
@@ -304,6 +311,13 @@ impl Shared {
     }
 
     /// [`Self::write_state`]'s body, with the state decided under the locks from the current one.
+    ///
+    /// **`Paused` holds** (merge B, finding 5): while the user has paused, a session's own
+    /// `Buffering`, `Playing` and `Reconnecting` land as `Paused`, so nothing the decode thread
+    /// does under a pause (a build that finishes, an attach, a reconnect) shows as activity or
+    /// sends `Started`. `paused` is read here, under the session lock, never by the writer before
+    /// it (F7). A session's `Error` still lands, and so does every write of the engine thread's
+    /// own (`from` is `None`), which is what lifts the pause.
     fn write_with(
         &self,
         from: Option<u64>,
@@ -315,9 +329,20 @@ impl Shared {
         }
         let s = {
             let mut guard = lock(&self.state);
-            let Some(s) = decide(&guard) else {
+            let Some(mut s) = decide(&guard) else {
                 return;
             };
+            if from.is_some()
+                && self.paused.load(Ordering::Relaxed)
+                && matches!(
+                    s,
+                    PlaybackState::Buffering
+                        | PlaybackState::Playing
+                        | PlaybackState::Reconnecting { .. }
+                )
+            {
+                s = PlaybackState::Paused;
+            }
             if *guard == s {
                 return;
             }
@@ -419,7 +444,8 @@ struct SessionCtx {
     /// merge B's resume after a loss.
     restart: Arc<AtomicBool>,
     /// The generation of the output this session's `Player` is attached to, 0 with none (before
-    /// the first attach, and between a re-attach's drop and its attach). Written by the decode
+    /// the first attach, between a re-attach's drop and its attach, and from a stream's end to the
+    /// reconnect's attach). Written by the decode
     /// thread under `player`'s lock; read by the engine, which writes `Playing` only while it
     /// equals [`Shared::open_generation`] (F6b).
     attached: Arc<AtomicU64>,
@@ -656,6 +682,13 @@ struct PlayArgs {
     bitrate_kbps: Option<u32>,
 }
 
+/// A play the paused close ended (M5e1), with whether its session had sent `Started`: one paused
+/// before it ever played has not, and its replay must (merge B, finding 2).
+struct Parked {
+    args: PlayArgs,
+    started: bool,
+}
+
 struct Engine {
     shared: Shared,
     client: reqwest::Client,
@@ -749,7 +782,7 @@ struct Engine {
     /// The `Play` of the live session (M5e1), kept for the paused close to park.
     live_play: Option<PlayArgs>,
     /// The `Play` a paused close ended, which `resume` replays; see [`Engine::resume`].
-    parked: Option<PlayArgs>,
+    parked: Option<Parked>,
     /// Monotonic tick counter for `current_ring`'s lifetime, used to window `underrun_ticks`.
     tick_index: u64,
     /// `tick_index` of each underrun event still within `UNDERRUN_WINDOW_TICKS`, oldest
@@ -953,7 +986,8 @@ impl Engine {
                 // The session ends before the slot is emptied, so no live decode thread can read
                 // the `None` slot (R1). No state write: it stays `Paused`, `shared.paused` set.
                 self.cancel_session();
-                self.parked = self.live_play.take();
+                let started = lock(&self.shared.session).started;
+                self.parked = self.live_play.take().map(|args| Parked { args, started });
                 self.close_output(false);
                 log::info!(
                     "output closed after {} s paused; the session ended, resume replays it",
@@ -1437,7 +1471,8 @@ impl Engine {
     }
 
     /// A new session for `args`: a `Play`'s (`started` false), or the resume's replay of a paused
-    /// close (`started` true, so it sends no second `Started`; audio.md 7).
+    /// close (`started` as the ended session left it, so one listening sends one `Started`;
+    /// audio.md 7).
     fn start_session(&mut self, args: PlayArgs, started: bool) {
         // A new session is a new stall episode (R2): 7d's latch must not outlive the station it
         // was set for, or a reopen that landed on a dead output would leave every later station
@@ -1522,12 +1557,12 @@ impl Engine {
     /// `play`, `stop` and this replay, so it alone decides.
     fn resume(&mut self) {
         if self.session.is_none() {
-            if let Some(args) = self.parked.take() {
+            if let Some(Parked { args, started }) = self.parked.take() {
                 log::info!(
                     "resume replays station_id={} after the paused close",
                     args.station_id
                 );
-                self.start_session(args, true);
+                self.start_session(args, started);
             }
             return;
         }
@@ -1537,8 +1572,8 @@ impl Engine {
                 s.with_player(Player::play);
                 // `Playing` only on the output that is open now (F6b, OCR finding 1): during a
                 // switch, or before the session's attach, the resume shows `Buffering`, and the
-                // attach on the open output writes `Playing`. Otherwise tick() downgrades this to
-                // Buffering if the ring is starved.
+                // attach on the open output writes `Playing`. With no ring it shows `Connecting`
+                // (merge B). Otherwise tick() downgrades this to Buffering if the ring is starved.
                 // Decided under the session lock, with the write (F7, the F6 review's finding
                 // 1): the decode thread's attach landed between a read here and the write, and
                 // its `Playing` was overwritten with `Buffering`, where the session then stayed.
@@ -1548,7 +1583,8 @@ impl Engine {
                         hook();
                     }
                 });
-                self.shared.write_resumed(|| s.on_open_output());
+                self.shared
+                    .write_resumed(|| s.ring_stats().is_some(), || s.on_open_output());
             }
             // If we are Buffering, tick() resumes output once the ring refills.
         }
@@ -1783,7 +1819,6 @@ fn run_session(
             sample_rate: sample_rate.get(),
             channels: channels.get(),
         }));
-        ctx.set_state(PlaybackState::Buffering);
 
         // 3. Pre-fill half the ring, then attach the source so playback starts without a gap.
         //    From then on, this thread only reports occupancy (`stats.fill`, on the same
@@ -1791,7 +1826,9 @@ fn run_session(
         //    and flips `Buffering`/`Playing` in response, since it isn't at risk of blocking
         //    on the network the way this thread is.
         let (mut ring, source) = ring::ring(sample_rate, channels);
+        // The ring first, then the state: see `Shared::write_resumed`.
         *lock(&ctx.ring) = Some(ring.stats.clone());
+        ctx.set_state(PlaybackState::Buffering);
         let mut source = Some(source);
         let fill_target = ring.stats.capacity / 2;
         let mut samples_since_check: u32 = 0;
@@ -1883,7 +1920,10 @@ fn run_session(
         }
 
         // Dropping the producer lets the RingSource drain and end, which empties the Player
-        // queue; the reconnect path attaches a fresh source.
+        // queue; the reconnect path attaches a fresh source. Until it does, the session is
+        // attached to nothing: its last `Player` only plays out what it holds, and `Playing` must
+        // not be written for it (merge B; the F6 review's finding 3).
+        ctx.attached.store(0, Ordering::Relaxed);
         *lock(&ctx.ring) = None;
         drop(ring);
         drop(decoder);
@@ -4892,6 +4932,12 @@ mod session_tests {
         ctx.shared.open_generation.store(2, Ordering::Relaxed);
         ctx.shared.paused.store(true, Ordering::Relaxed);
         ctx.shared.set_state(PlaybackState::Paused);
+        // A session that re-attaches has its ring (merge B: a resume with none is `Connecting`).
+        let (ring, _source) = ring::ring(
+            std::num::NonZero::new(44_100).expect("rate"),
+            std::num::NonZero::new(2).expect("channels"),
+        );
+        *lock(&ctx.ring) = Some(ring.stats.clone());
         let mut engine = Engine::new(ctx.shared.clone(), "Ondar/test");
         engine.session = Some(ctx.clone());
         let attach = ctx.clone();
@@ -5758,6 +5804,162 @@ mod session_tests {
         );
         assert_eq!(first.connections.load(Ordering::SeqCst), 1);
         drop(tx);
+    }
+
+    /// Merge B, B1 (finding 5, D2): a Pause in `Connecting` holds through everything the decode
+    /// thread does next. **What it pins:** play, then Pause at once, on a server whose first
+    /// stream ends after 1.5 s: the state goes to `Paused`, and nothing more is sent through
+    /// the first attach, the stream's end, the reconnect and the second attach (both read off the
+    /// decode thread's `attached` lines); then Resume's first state is `Playing`, with the
+    /// session's one `Started` behind it. **Fails if** a session's `Buffering`, `Playing` or
+    /// `Reconnecting` lands while the user has paused (mutation: no hold in `write_with`; the
+    /// unfixed engine: `Buffering` after `Paused`).
+    #[test]
+    fn a_pause_while_connecting_holds_through_the_attach_and_a_reconnect() {
+        capture_logs();
+        let server = paced_server(vec![
+            Answer {
+                head: Vec::new(),
+                body: Arc::new(wav_response(1.5)),
+                bytes_per_sec: 0,
+                after: After::Close,
+            },
+            Answer {
+                head: Vec::new(),
+                body: Arc::new(tone_wav_response(44_100, 2, 440.0, 60.0)),
+                bytes_per_sec: 0,
+                after: After::Hold,
+            },
+        ]);
+        let opener = TestOpener::new(Arc::new(AtomicBool::new(false)));
+        let (tx, ev_rx) = spawn_engine("ondar-audio:test-b1-hold", opener);
+        play(&tx, &server.url, "st-b1-hold");
+        tx.send(AudioCommand::Pause).expect("send");
+        // The harness starts in `Connecting`, so the play's own write of it sends no event.
+        assert_eq!(next_state(&ev_rx), Some(PlaybackState::Paused));
+        assert!(
+            eventually(GUARD, || thread_lines(
+                "ondar-decode:st-b1-hold",
+                "attached"
+            )
+            .len()
+                == 2),
+            "the paused session never attached again after its reconnect"
+        );
+        tx.send(AudioCommand::Resume).expect("send");
+        let seen = events_through_playing(&tx, &ev_rx);
+        assert_eq!(states_of(&seen), vec![PlaybackState::Playing], "{seen:?}");
+        let started = seen
+            .iter()
+            .filter(|ev| matches!(ev, EngineEvent::Started { .. }))
+            .count();
+        assert_eq!(started, 1, "{seen:?}");
+        drop(tx);
+    }
+
+    /// Merge B, B1 (finding 2): the parked play carries whether its session has sent `Started`.
+    /// **What it pins:** a session paused in `Connecting`, so never heard, is ended by the paused
+    /// close; its resume's replay sends the one `Started`; paused, closed and resumed again, it
+    /// sends none. **Fails if** the replay always begins with `started` up (the unfixed engine:
+    /// a station that is then heard sends no click and no recent) or always down (mutation:
+    /// `false` at the replay: a second `Started` on the second resume).
+    #[test]
+    fn a_session_paused_before_it_played_sends_its_started_after_the_paused_close() {
+        let server = tone_server();
+        let opener = TestOpener::new(Arc::new(AtomicBool::new(false)));
+        let out = opener.handles();
+        let (tx, ev_rx) = spawn_engine_configured("ondar-audio:test-b1-started", opener, |e| {
+            e.output_idle_close = TEST_IDLE_CLOSE;
+        });
+        play(&tx, &server.url, "st-b1-started");
+        tx.send(AudioCommand::Pause).expect("send");
+        for (closes, expected) in [(0, 1), (1, 0)] {
+            assert!(
+                eventually(GUARD, || out.closed(closes)),
+                "the paused close {closes} never came"
+            );
+            tx.send(AudioCommand::Resume).expect("send");
+            // Leaves the session paused (its sentinel), which is the next round's pause.
+            let seen = events_through_playing(&tx, &ev_rx);
+            let started = seen
+                .iter()
+                .filter(|ev| matches!(ev, EngineEvent::Started { .. }))
+                .count();
+            assert_eq!(started, expected, "after close {closes}: {seen:?}");
+        }
+        drop(tx);
+    }
+
+    /// Merge B, B1 (§5's Resume column; the F6 review's finding 3): what a Resume shows is what
+    /// the session has. **What it pins:** resumed with no ring (connecting, or between a stream's
+    /// end and its reconnect) the state is `Connecting`; with a ring and no attach on the open
+    /// output, `Buffering`; attached to it, `Playing`. **Fails if** the ring is not asked
+    /// (mutation: drop the ring's arm in `write_resumed`: a session between streams, still
+    /// attached to the open output by its last `Player`, reads `Playing` in silence).
+    #[test]
+    fn a_resume_shows_what_the_session_has() {
+        let (ring, _source) = ring::ring(
+            std::num::NonZero::new(44_100).expect("rate"),
+            std::num::NonZero::new(2).expect("channels"),
+        );
+        for (has_ring, attached, expected) in [
+            (false, 0, PlaybackState::Connecting),
+            (false, 2, PlaybackState::Connecting),
+            (true, 0, PlaybackState::Buffering),
+            (true, 1, PlaybackState::Buffering),
+            (true, 2, PlaybackState::Playing),
+        ] {
+            let (ev_tx, _ev_rx) = mpsc::channel();
+            let ctx = test_ctx(ev_tx);
+            ctx.shared.open_generation.store(2, Ordering::Relaxed);
+            ctx.shared.paused.store(true, Ordering::Relaxed);
+            ctx.shared.set_state(PlaybackState::Paused);
+            *lock(&ctx.ring) = has_ring.then(|| ring.stats.clone());
+            ctx.attached.store(attached, Ordering::Relaxed);
+            let mut engine = Engine::new(ctx.shared.clone(), "Ondar/test");
+            engine.owner = OutputState::Open {
+                uid: TEST_OUT.into(),
+            };
+            engine.session = Some(ctx.clone());
+            engine.resume();
+            assert_eq!(
+                ctx.shared.state(),
+                expected,
+                "ring {has_ring}, attached to {attached}"
+            );
+        }
+    }
+
+    /// Merge B, R3: a `Paused` session whose output was lost is ended at the limit like any
+    /// other. **What it pins:** an engine with a live paused session, the owner `Closed` with no
+    /// output and the watcher running (what a loss leaves behind): two ticks a limit apart end
+    /// the session, park its play and leave `Paused`. **Fails if** the close needs an open output
+    /// (mutation: drop `|| (self.watching && self.owner.at_rest())` in `tick`: the session, its
+    /// decoder and its HTTP connection live until the user acts).
+    #[test]
+    fn a_paused_session_with_no_output_is_ended_and_parked() {
+        let (ev_tx, _ev_rx) = mpsc::channel();
+        let ctx = test_ctx(ev_tx);
+        ctx.shared.paused.store(true, Ordering::Relaxed);
+        ctx.shared.set_state(PlaybackState::Paused);
+        let opener = TestOpener::new(Arc::new(AtomicBool::new(false)));
+        let mut engine = Engine::with_opener(ctx.shared.clone(), "Ondar/test", Box::new(opener));
+        engine.output_idle_close = Duration::from_millis(50);
+        engine.watching = true;
+        engine.session = Some(ctx.clone());
+        engine.live_play = Some(PlayArgs {
+            url: "http://127.0.0.1/none".into(),
+            station_id: "st-r3".into(),
+            bitrate_kbps: None,
+        });
+        engine.tick();
+        assert!(engine.session.is_some(), "ended before the limit");
+        thread::sleep(Duration::from_millis(60));
+        engine.tick();
+        assert!(ctx.cancelled(), "the paused session was not ended");
+        assert!(engine.session.is_none());
+        assert!(engine.parked.is_some(), "the play was not parked");
+        assert_eq!(ctx.shared.state(), PlaybackState::Paused);
     }
 
     /// The next `State` event, skipping the others; the hang guard is `GUARD`.
@@ -8655,6 +8857,39 @@ mod started_tests {
         // A stale session's attach writes nothing.
         s.write_attached(generation + 1, 2);
         assert_eq!(s.state(), Paused);
+    }
+
+    /// Merge B, B1: `Paused` holds against the session's own writes and nothing else. **What it
+    /// pins:** with `paused` up, a session's `Buffering`, `Playing`, `Reconnecting` and its
+    /// attach's `Playing` all land as `Paused`, with no `Started`; its `Error` lands (a failed
+    /// session must say so), and so does the engine thread's own `Connecting`. **Fails if** the
+    /// hold is dropped for any of the three, covers `Error`, or applies to a write that carries no
+    /// generation (mutation: no `from.is_some()` in the hold: a new play's `Connecting` or a
+    /// Stop's `Idle` swallowed).
+    #[test]
+    fn paused_holds_against_the_sessions_writes_but_not_its_error() {
+        let (s, rx) = shared();
+        let c = ctx(&s, s.begin_session("u1".into(), false));
+        s.open_generation.store(1, Ordering::Relaxed);
+        s.set_state(Connecting);
+        s.paused.store(true, Ordering::Relaxed);
+        for w in [Buffering, Playing, Reconnecting { attempt: 1 }] {
+            c.set_state(w.clone());
+            assert_eq!(s.state(), Paused, "{w:?} landed under a pause");
+        }
+        s.write_attached(c.generation, 1);
+        assert_eq!(s.state(), Paused);
+        assert!(started_ids(&rx).is_empty(), "Started under a pause");
+        let error = PlaybackState::Error {
+            code: ErrorCode::Network,
+            message: "gone".into(),
+        };
+        c.set_state(error.clone());
+        assert_eq!(s.state(), error);
+        s.set_state(Connecting);
+        assert_eq!(s.state(), Connecting);
+        s.set_state(Buffering);
+        assert_eq!(s.state(), Buffering);
     }
 
     /// Fails if the setter's no-op return is bypassed for the flag check (a second `State`

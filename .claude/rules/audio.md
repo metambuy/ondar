@@ -83,8 +83,9 @@ in ONDAR.md under the section named.
    keep the filter state (no click). No makeup gain; the soft-clip (identity below 0.95, ceiling
    1.0) is the last operation inside `Equalizer` and cannot be bypassed.
 7. **The click endpoint, once per session**, on the first `Playing` of the session a `play` began
-   (`EngineEvent::Started`). A resume's replay after a paused close is a resume: no `Started`
-   (`begin_session(…, true)`). Write, liveness and flag are decided under one lock. **Every session
+   (`EngineEvent::Started`). A resume's replay after a paused close begins with `started` as
+   the ended session left it (`Parked`): no second `Started` for one that had played, the one it
+   still owes for one paused before it ever played. Write, liveness and flag are decided under one lock. **Every session
    event goes through `SessionCtx::emit` → `Shared::emit_from`** (generation-gated); a new event
    must choose, and an event from the audio path (a spectrum, were one ever built; M5d was dropped
    2026-12-13) must **not** take that lock.
@@ -106,6 +107,12 @@ in ONDAR.md under the section named.
 13. **State changes go through `decide_tick`** (pure, at the bottom of `engine.rs`); do not route
     transitions around it. Buffering supervision lives on the engine thread, never the decode loop.
     **The output's transitions go through `decide_output`** (pure, `output::owner`), the same way.
+    **`Paused` holds** (merge B, 2026-12-29): while the user has paused, a session's own
+    `Buffering`, `Playing` and `Reconnecting` land as `Paused`, decided inside
+    `Shared::write_with` under the session lock and only for writes that carry a generation;
+    `Error` lands. A Resume then shows what the session has: no ring, `Connecting`; a ring,
+    `Buffering` or `Playing` by the invariant in 1. A session is attached to nothing (`attached`
+    0) from its stream's end to the reconnect's attach.
 14. **The per-sample DSP path** (`ring.rs`, `eq.rs`) has no allocation, lock, log or panic shape
     outside `#[cfg(test)]`.
 15. **No `log::` / `tracing::` call site in the Source chain the audio callback pulls** (ring
