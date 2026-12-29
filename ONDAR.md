@@ -2460,11 +2460,12 @@ the brief `_handover/v017-brief-2026-12-29.md`. For 0.1.7. The decisions (Martí
 - **A loss or a switch.** cpal's `DeviceNotAvailable` on the open output is a loss. A default change is
   a loss if the device held or wanted is gone from the list, and a switch if it is there: on
   2026-11-09 the list was already right at the change in 14 of 14 losses.
-- **Leaving AirPlay by hand.** The 2026-11-11 brief expected a pause there, a known gap. The records
-  say otherwise: the route device goes ~0.3 s after the default moves (4 of 4), so the change finds
-  it present, a switch, and `Releasing` ignores the `DeviceNotAvailable` that follows. A pause is left
-  only if the device goes first. Not measured on this build. Moving the Audio Pro from its Bluetooth
-  entry to its AirPlay entry drops the Bluetooth link first, a real loss, and pauses.
+- **Leaving AirPlay by hand can pause (known gap, as the 2026-11-11 brief said).** The route device
+  goes ~0.3 s after the default moves (4 of 4). `present` is asked when the engine handles the
+  change, and the watcher's period, its poll and the engine's wait can add up to more than that: in
+  time, it is a switch and `Releasing` ignores the `DeviceNotAvailable` that follows; late, it reads
+  as a loss. Not measured on this build; BUILD_PLAN's backlog has the fix. Moving the Audio Pro from
+  its Bluetooth entry to its AirPlay entry drops the Bluetooth link first, a real loss, and pauses.
 - **A session paused for 30 s is ended**, with an output open or without. R3's `session_park` was not
   needed: the test passed unchanged on `3478b92` (F6c keeps the watcher running after a loss).
 
@@ -2474,6 +2475,13 @@ the brief `_handover/v017-brief-2026-12-29.md`. For 0.1.7. The decisions (Martí
 | `d5bd104` | B2: every pause and toggle with a session goes to the engine; the shell decides only in `Idle` and `Error` |
 | `45e4425` | found by B3's test: an ended session left its connection open when its buffer was full |
 | `a5c90f3` | B3: the loss pauses, Resume reconnects live |
+| `6e49c0f` | the review's fixes to Resume (below) |
+
+**Reviews (2026-12-29).** OCR on B1 to B3 and the connection fix, four chunks, 0 failed, 4 findings, no
+change (`_handover/output-owner-ocr-triage-b1-b3-2026-12-29.md`). `/code-review` on `3478b92..6ca2dd3`: 4
+findings. Three were fixed, all in `resume`: an empty ring resumed as `Playing`; a race that opened no
+output; a spent backoff. The fourth is the AirPlay gap above
+(`_handover/v017-code-review-triage-2026-12-29.md`).
 
 **The connection left open (2026-12-29).** `stream-download` 0.24.4 parks its task on a full buffer
 (256 KiB) until a read and does not look at its cancellation there. A paused close or a Stop dropped

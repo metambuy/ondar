@@ -592,6 +592,10 @@ state has a test.
   the logs). That neither explains nor fixes it: a failure in 1 launch of 5 would pass such a test about
   one time in three. If it is seen: note the frontmost app and whether it was the first show after the
   launch.
+- **0.1.7's review backlog** (2026-12-29, `_handover/v017-code-review-triage-2026-12-29.md`): leaving
+  AirPlay by hand can pause instead of playing on. The fix: the watcher's event carries whether the
+  previous device was in its own snapshot, and a `DeviceNotAvailable` just after a default change is
+  part of the switch. An extra pause, never silence; accepted as a known gap on 2026-11-11.
 - **M5a part 2's review backlog** (2026-12-28, `_handover/m5a2-code-review-2026-12-28.md`; F1, F2, F4, F5,
   F6 and F8 fixed before the merge):
   - F3: the directory is deduplicated across countries (`directory.rs`, `filter::rank` over all rows), so
