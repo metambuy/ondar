@@ -1558,7 +1558,10 @@ redaction**; a tester sends it knowingly.
   tao 0.37.1, tray-icon 0.25.1; npm `@tauri-apps/api` 2.12.3, `cli` 2.12.2), pushed alone as the
   check of the pinned `tauri-nspanel` rev against 2.12: green, panel still non-activating.
   **`tauri-plugin-process` is not used:** the restart is tauri core's `AppHandle::restart`.
-- **Rust-only check, once per launch** (`updater.rs`): 5 s after `setup`, on the async runtime,
+- **Rust-only check, at launch and once a day while running** (`updater.rs`; daily since 0.1.7,
+  2026-12-29): an hourly tick checks when 24 h of wall clock have passed since the last attempt, so
+  sleep counts; never during an install; an offered update is replaced only by a newer one; a check
+  with no answer in 60 s has failed and waits for the next day. The first is 5 s after `setup`, on the async runtime,
   `updater_builder().build().check()`. Newer version → the `Update` is held in managed state and
   **`update:available` `{ version, notes }`** goes to the page; nothing newer (204) → `info!`; any
   failure → `warn!` and nothing on screen. **Debug builds skip the check unless

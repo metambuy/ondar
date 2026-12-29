@@ -40,7 +40,7 @@ Lo que sale de tu Mac:
 
 - Las emisiones de radio que escuchas. El servidor de la emisora ve tu dirección IP, como con cualquier reproductor.
 - Las peticiones al directorio de emisoras, radio-browser.info: listas de países y emisoras, el directorio completo de emisoras cuando buscas (como mucho una vez por semana; lo que escribes no sale de tu Mac) y un «clic» por cada emisora que inicias, que el directorio pide a las apps para contar escuchas. Ondar encuentra un servidor del directorio mediante la resolución de nombres normal de macOS, como las demás apps.
-- Una comprobación de actualizaciones cada vez que Ondar arranca, a cdn.crabnebula.app (CrabNebula aloja las versiones de Ondar). Envía la versión que usas y la plataforma de tu Mac (macOS, Apple silicon).
+- Una comprobación de actualizaciones cada vez que se abre Ondar, y una al día mientras está abierto, a cdn.crabnebula.app (CrabNebula aloja las versiones de Ondar). Envía la versión que usas y la plataforma de tu Mac (macOS, Apple silicon).
 
 Sin analíticas, sin informes de fallos, sin cuenta.
 

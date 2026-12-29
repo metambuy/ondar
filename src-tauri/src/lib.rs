@@ -93,7 +93,7 @@ pub mod events {
     /// The selected country's dots were installed (M4c): after a `map_select`, or after a refresh
     /// of its list landed. No payload: the page pulls, and the frame comes at the view it has.
     pub const MAP_CHANGED: &str = "map:changed";
-    /// The launch's one update check found a newer version (M6-lite commit 4b). Payload
+    /// An update check (at launch, then daily) found a newer version (M6-lite commit 4b). Payload
     /// `UpdateAvailable { version, notes }`; the page shows the line and, on a click, calls
     /// `update_install`. Never emitted when the check fails or finds nothing.
     pub const UPDATE_AVAILABLE: &str = "update:available";

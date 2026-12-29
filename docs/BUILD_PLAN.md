@@ -770,8 +770,8 @@ through the prompt; a log file arrives.
 - [ ] Signing and notarisation in a CI release workflow (`APPLE_*` secrets)
 - [ ] Universal binary (aarch64 + x86_64)
 - [ ] README with screenshots, credits (Natural Earth, radio-browser.info), licence
-- [ ] A periodic update check (spike 5 of 0.1.2, 2026-11-03): the check runs once per launch, so a
-      running 0.1.x offers an update only after a relaunch
+- [x] A periodic update check (spike 5 of 0.1.2, 2026-11-03): once a day while running, for 0.1.7
+      (2026-12-29); until then a running 0.1.x offered an update only after a relaunch
 - [ ] Page-error forwarding (0.1.1's 7b: `window.onerror` and `unhandledrejection` to one Rust
       command that logs at WARN): dropped from 0.1.1 on 2026-10-26 because the F1 reads showed the
       page alive; kept for testers in general

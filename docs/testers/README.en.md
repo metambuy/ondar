@@ -40,7 +40,7 @@ What leaves your Mac:
 
 - The radio streams you play. The station's server sees your IP address, as with any player.
 - Requests to the station directory, radio-browser.info: country and station lists, the whole station directory when you search (at most weekly; what you type stays on your Mac), and one "click" for each station you start, which the directory asks apps to send so it can count plays. Ondar finds a directory server through macOS's normal name lookup, as other apps do.
-- One update check each time Ondar starts, to cdn.crabnebula.app (CrabNebula hosts Ondar's releases). It sends the version you run and your Mac's platform (macOS, Apple silicon).
+- One update check each time Ondar starts, and once a day while it runs, to cdn.crabnebula.app (CrabNebula hosts Ondar's releases). It sends the version you run and your Mac's platform (macOS, Apple silicon).
 
 No analytics, no crash reports, no account.
 
