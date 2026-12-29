@@ -212,6 +212,16 @@ impl Store {
         })
     }
 
+    /// Whether a zoom step changes a clamped view: `(in, out)`. In until the 1.5 km/pt floor, out
+    /// until the fit; neither where the fit is the floor (107 of 248 countries, F7).
+    pub fn zoom_room(&self, c: usize, pane: &Pane, view: View) -> (bool, bool) {
+        let further_in = view.scale > rules::FLOOR_KM_PER_PT * (1.0 + FIT_SNAP);
+        let further_out = self
+            .fit(c, pane)
+            .is_some_and(|fit| view.scale < fit.scale * (1.0 - FIT_SNAP));
+        (further_in, further_out)
+    }
+
     /// D6: the scale into [1.5, widest] and the view inside the fit rectangle (the pane at the
     /// widest scale, centred on the frame bbox) — at the widest scale the view is the fit and
     /// cannot pan. A non-finite view is the fit, and so is a scale within `FIT_SNAP` of the

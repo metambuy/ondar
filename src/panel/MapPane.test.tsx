@@ -77,6 +77,8 @@ const reply = (seq: number, n: number): MapReply => ({
   band,
   view: { centre: [0, 0], scale: 2 },
   frame: frame(n),
+  can_zoom_in: true,
+  can_zoom_out: true,
 });
 
 // jsdom's requestAnimationFrame is a timer: run it.
@@ -219,6 +221,37 @@ describe("MapPane", () => {
     expect(pulls[3].inputs.fit).toBe(true);
   });
 
+  // 6b. The zoom buttons show Rust's limits (0.1.7): each is `aria-disabled` when its flag is false
+  //     and a click on it sends nothing; `fit` always works; the focus stays on a button that
+  //     reaches its limit. Fails if a flag is ignored or swapped, if a greyed button still
+  //     pulls, or if the native `disabled` is used (the focused button would lose the keyboard).
+  it("6b. a zoom button at its limit is greyed, inert and keeps the focus", async () => {
+    const r = await mounted();
+    const out = r.getByRole("button", { name: "Zoom out" });
+    const zin = r.getByRole("button", { name: "Zoom in" });
+    const off = (b: HTMLElement) => b.getAttribute("aria-disabled") === "true";
+    act(() => pulls[0].resolve({ ...reply(1, 1), can_zoom_out: false }));
+    await settle();
+    expect([off(out), off(zin)]).toEqual([true, false]);
+    fireEvent.click(out);
+    await frames();
+    expect(pulls.length).toBe(1);
+    zin.focus();
+    fireEvent.click(zin);
+    await frames();
+    act(() => pulls[1].resolve({ ...reply(2, 1), can_zoom_in: false }));
+    await settle();
+    expect([off(out), off(zin)]).toEqual([false, true]);
+    expect(document.activeElement).toBe(zin);
+    expect(zin.hasAttribute("disabled")).toBe(false);
+    fireEvent.click(zin);
+    await frames();
+    expect(pulls.length).toBe(2);
+    fireEvent.click(r.getByRole("button", { name: "Fit the country" }));
+    await frames();
+    expect(pulls[2].inputs.fit).toBe(true);
+  });
+
   // 7. One `<path>` per shape with `fill-rule="evenodd"`, every inset's label whole, the platter
   //    at the band's size and the controls at the rect Rust gave. Fails if the renderer computes
   //    any of it.
@@ -330,7 +363,7 @@ describe("MapPane", () => {
     for (const [status, text, paths] of cases) {
       const { container, unmount } = await mounted();
       const r: MapReply =
-        status === "frame" ? reply(1, 2) : { seq: 1, status, band: null, view: null, frame: null };
+        status === "frame" ? reply(1, 2) : { seq: 1, status, band: null, view: null, frame: null, can_zoom_in: false, can_zoom_out: false };
       act(() => pulls[0].resolve(r));
       await settle();
       expect(container.querySelector("p")?.textContent ?? null, status).toBe(text);

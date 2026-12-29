@@ -13,4 +13,9 @@ seq: number, status: MapStatus, band: MapBand | null,
 /**
  * With `Frame`: the clamped view the frame was made at, and the frame.
  */
-view: View | null, frame: Frame | null, };
+view: View | null, frame: Frame | null, 
+/**
+ * Whether `+` and `−` can still change the view (`Store::zoom_room`): the page greys out the
+ * one that cannot. Both `false` with no frame.
+ */
+can_zoom_in: boolean, can_zoom_out: boolean, };

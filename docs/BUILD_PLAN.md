@@ -469,7 +469,7 @@ feel more like a map; rivers too (D-map).
       check of the country list; the selected country's own name is not wanted there). Not 0.1.2.
 - [ ] The B5 fix.
 - [ ] Finer levels for frames finer than 1.5 km/pt (F7, 2026-11-04), the floor set from Natural
-      Earth 10m's measured vertex spacing; the zoom controls show their limits.
+      Earth 10m's measured vertex spacing; the zoom controls show their limits (done for 0.1.7, 2026-12-29).
 - [ ] **Review F3 of M5a part 1** (2026-12-13), decided here: dots whose centres lie closer than
       r1 + r2 at the 1.5 km/pt floor are cut at every zoom (their stations are in the list). The
       finer levels move the floor; decide then whether the cut stays or the floor keeps them.
