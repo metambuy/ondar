@@ -117,7 +117,6 @@ fn on_press(app: &AppHandle, cmd: Remote) -> MPRemoteCommandHandlerStatus {
             crate::now_playing::play(app, station);
             MPRemoteCommandHandlerStatus::Success
         }
-        Action::Ignore => MPRemoteCommandHandlerStatus::Success,
         Action::NothingToPlay => MPRemoteCommandHandlerStatus::NoActionableNowPlayingItem,
     }
 }
@@ -211,7 +210,6 @@ fn action_label(a: &Action) -> &'static str {
         Action::Send(AudioCommand::Pause) => "pause",
         Action::Send(_) => "send",
         Action::PlayStation(_) => "play_station",
-        Action::Ignore => "ignore",
         Action::NothingToPlay => "nothing_to_play",
     }
 }

@@ -112,7 +112,8 @@ pub enum AudioCommand {
     },
     Pause,
     Resume,
-    /// Pause if `Playing`, resume if `Paused`, nothing otherwise: decided on the engine thread
+    /// Resume if `Paused`, pause in any other state with a session, nothing in `Idle` and `Error`:
+    /// decided on the engine thread
     /// against its own state ([`toggle_action`]), so a media key's toggle cannot act on a stale
     /// snapshot (M5e1, decision 4).
     TogglePlayPause,
@@ -299,6 +300,14 @@ impl Shared {
             } else {
                 PlaybackState::Buffering
             })
+        });
+    }
+
+    /// The engine's pause: `Paused` over any state but `Idle` and `Error`, read under the session
+    /// lock, so a session that fails while the pause is being handled stays `Error`.
+    fn write_paused(&self) {
+        self.write_with(None, |current| {
+            has_live_session(current).then_some(PlaybackState::Paused)
         });
     }
 
@@ -1542,11 +1551,17 @@ impl Engine {
             .expect("spawn decode thread");
     }
 
+    /// A Pause counts in every state with a session (merge B, D2): in flight, it holds against
+    /// whatever the decode thread does next ([`Shared::write_with`]) until Resume, Stop or a play.
+    /// A session that is over (`Error`; the decode thread has returned) is not paused: `Paused`
+    /// would offer a Resume that nothing answers.
     fn pause(&mut self) {
-        if let Some(s) = &self.session {
+        if let Some(s) = &self.session
+            && has_live_session(&self.shared.state())
+        {
             self.shared.paused.store(true, Ordering::Relaxed);
             s.with_player(Player::pause);
-            self.shared.set_state(PlaybackState::Paused);
+            self.shared.write_paused();
         }
         self.feed(OutputEvent::Pause);
     }
@@ -2229,20 +2244,23 @@ enum Toggle {
     Ignore,
 }
 
-/// The toggle, pure (M5e1, decision 4): `Playing` pauses, `Paused` resumes, and every other
-/// state does nothing. `Connecting`, `Buffering` and `Reconnecting` are in flight: the
-/// transport's Pause is disabled outside `Playing` and a Play there would be a new session, so the
-/// toggle, like the key, leaves them alone. `Idle` and `Error` have no session to toggle; the
-/// shell decides whether a key replays a station there.
+/// Whether a state belongs to a session that is under way: every one but `Idle` and `Error`.
+fn has_live_session(state: &PlaybackState) -> bool {
+    !matches!(state, PlaybackState::Idle | PlaybackState::Error { .. })
+}
+
+/// The toggle, pure (M5e1, decision 4; merge B, D2): `Paused` resumes, and every other state with
+/// a session pauses, in flight (`Connecting`, `Buffering`, `Reconnecting`) as in `Playing`, as the
+/// transport's button does. `Idle` and `Error` have no session to toggle; the shell decides
+/// whether a key replays a station there.
 fn toggle_action(state: &PlaybackState) -> Toggle {
     match state {
-        PlaybackState::Playing => Toggle::Pause,
-        PlaybackState::Paused => Toggle::Resume,
-        PlaybackState::Idle
-        | PlaybackState::Connecting
+        PlaybackState::Connecting
         | PlaybackState::Buffering
-        | PlaybackState::Reconnecting { .. }
-        | PlaybackState::Error { .. } => Toggle::Ignore,
+        | PlaybackState::Playing
+        | PlaybackState::Reconnecting { .. } => Toggle::Pause,
+        PlaybackState::Paused => Toggle::Resume,
+        PlaybackState::Idle | PlaybackState::Error { .. } => Toggle::Ignore,
     }
 }
 
@@ -6000,6 +6018,63 @@ mod session_tests {
         drop(tx);
     }
 
+    /// Merge B, B2 (findings 1 and 4, D2): the engine resolves every pause, play and toggle with a
+    /// session against its own state. **What it pins,** per state on a live session: a Pause and a
+    /// Toggle in `Connecting`, `Buffering`, `Reconnecting` and `Playing` end in `Paused`; a second
+    /// Pause (macOS's, then ours) sends no second `Paused`; a Resume there changes nothing; and a
+    /// Pause on a session that is over (`Error`, `Idle`) leaves its state. **Fails if** the toggle
+    /// ignores an in-flight state (the unfixed `toggle_action`), if a Pause overwrites an `Error`
+    /// (the unfixed `pause`: a dead session shown as `Paused`, which a Resume cannot revive), or if
+    /// a Resume acts outside `Paused`.
+    #[test]
+    fn a_pause_from_any_source_counts_in_every_state_with_a_session() {
+        type Command = fn(&mut Engine);
+        let on = |state: &PlaybackState, commands: &[Command]| {
+            let (ev_tx, ev_rx) = mpsc::channel();
+            let ctx = test_ctx(ev_tx);
+            ctx.shared.set_state(state.clone());
+            while ev_rx.try_recv().is_ok() {}
+            let mut engine = Engine::new(ctx.shared.clone(), "Ondar/test");
+            engine.session = Some(ctx.clone());
+            for command in commands {
+                command(&mut engine);
+            }
+            let sent = ev_rx.try_iter().count();
+            (ctx.shared.state(), sent)
+        };
+        for state in [
+            PlaybackState::Connecting,
+            PlaybackState::Buffering,
+            PlaybackState::Reconnecting { attempt: 1 },
+            PlaybackState::Playing,
+        ] {
+            assert_eq!(
+                on(&state, &[Engine::pause, Engine::pause]),
+                (PlaybackState::Paused, 1),
+                "two pauses in {state:?}"
+            );
+            assert_eq!(
+                on(&state, &[Engine::toggle]),
+                (PlaybackState::Paused, 1),
+                "a toggle in {state:?}"
+            );
+            assert_eq!(
+                on(&state, &[Engine::resume]),
+                (state.clone(), 0),
+                "a play in {state:?}"
+            );
+        }
+        let error = PlaybackState::Error {
+            code: ErrorCode::Network,
+            message: "gone".into(),
+        };
+        for over in [error, PlaybackState::Idle] {
+            for command in [Engine::pause as Command, Engine::toggle, Engine::resume] {
+                assert_eq!(on(&over, &[command]), (over.clone(), 0), "{over:?}");
+            }
+        }
+    }
+
     /// F1 (0.1.2), the decode thread's side (Step 0 A1, row 3): a stream ends and reconnects
     /// while the output is halted. Until 0.1.2 the reattach called `Player::clear()` before
     /// `append`, and with the first stream's source still current in a queue nobody pulls, that
@@ -9089,18 +9164,19 @@ mod tick_tests {
         );
     }
 
-    /// M5e1 commit 3, the toggle per state (all seven). **Fails if** any state maps to another
-    /// action: an in-flight state toggling (a pause the transport would not offer), `Idle` or
-    /// `Error` acting with no session, or `Playing` / `Paused` swapped.
+    /// M5e1 commit 3, the toggle per state (all seven); since merge B (D2) an in-flight state
+    /// pauses, as the transport's button does. **Fails if** any state maps to another action: an
+    /// in-flight state ignored (the unfixed toggle), `Idle` or `Error` acting with no session, or
+    /// `Playing` / `Paused` swapped.
     #[test]
-    fn toggle_action_pauses_playing_resumes_paused_and_ignores_the_rest() {
+    fn toggle_action_pauses_what_is_under_way_resumes_paused_and_ignores_the_rest() {
         let rows = [
             (PlaybackState::Idle, Toggle::Ignore),
-            (PlaybackState::Connecting, Toggle::Ignore),
-            (PlaybackState::Buffering, Toggle::Ignore),
+            (PlaybackState::Connecting, Toggle::Pause),
+            (PlaybackState::Buffering, Toggle::Pause),
             (PlaybackState::Playing, Toggle::Pause),
             (PlaybackState::Paused, Toggle::Resume),
-            (PlaybackState::Reconnecting { attempt: 2 }, Toggle::Ignore),
+            (PlaybackState::Reconnecting { attempt: 2 }, Toggle::Pause),
             (
                 PlaybackState::Error {
                     code: ErrorCode::Network,

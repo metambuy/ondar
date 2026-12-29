@@ -16,6 +16,7 @@ const mock = vi.hoisted(() => {
     rejectPlay: (e: unknown) => {
       playRejection = e;
     },
+    pause: vi.fn(() => Promise.resolve()),
     play: () => (playRejection === null ? Promise.resolve() : Promise.reject(playRejection)),
     onState: (cb: (s: PlaybackState) => void) => {
       stateListeners.push(cb);
@@ -27,7 +28,7 @@ const mock = vi.hoisted(() => {
 vi.mock("../api", () => ({
   audio: {
     play: mock.play,
-    pause: () => Promise.resolve(),
+    pause: mock.pause,
     resume: () => Promise.resolve(),
     stop: () => Promise.resolve(),
     setVolume: () => Promise.resolve(),
@@ -63,6 +64,7 @@ afterEach(() => {
   cleanup();
   mock.stateListeners.length = 0;
   mock.rejectPlay(null);
+  mock.pause.mockClear();
 });
 
 describe("Transport", () => {
@@ -70,21 +72,24 @@ describe("Transport", () => {
   // backoff, `.claude/rules/audio.md` 4 — and a Play here would be a new `play` call: a new session,
   // a reset backoff, and a second vote on that session's first `Playing`. The list's row already
   // treats `reconnecting` as audible (StationList.test.tsx, test 10); this pins the transport
-  // to the same reading, one test per surface, so the two cannot drift apart again. Fails if
-  // `reconnecting` falls through to the Play branch (the code before this test), or if Stop —
-  // the one thing a person may want during a reconnect — is not offered.
-  it("offers no Play while reconnecting — Pause disabled and Stop enabled, as during connecting", async () => {
+  // to the same reading, one test per surface, so the two cannot drift apart again. Since merge
+  // B (D2) Pause works there too: Rust pauses in every state with a session. Fails if an
+  // in-flight state falls through to the Play branch, if its Pause is disabled or sends no pause
+  // (the code before this test), or if Stop is not offered.
+  it.each<PlaybackState>([
+    { kind: "connecting" },
+    { kind: "buffering" },
+    { kind: "reconnecting", attempt: 1 },
+  ])("offers a Pause that works and no Play while $kind", async (state) => {
     render(<Transport station={fip} />);
     await act(async () => {});
     expect(button("Play").disabled).toBe(false);
-    await emitState({ kind: "reconnecting", attempt: 1 });
+    await emitState(state);
     expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
-    expect(button("Pause").disabled).toBe(true);
     expect(button("Stop").disabled).toBe(false);
-    await emitState({ kind: "connecting" });
-    expect(screen.queryByRole("button", { name: "Play" })).toBeNull();
-    expect(button("Pause").disabled).toBe(true);
-    expect(button("Stop").disabled).toBe(false);
+    expect(mock.pause).not.toHaveBeenCalled();
+    fireEvent.click(button("Pause"));
+    expect(mock.pause).toHaveBeenCalledTimes(1);
   });
 
   // `/code-review` finding 8: a rejected `play` — argument validation, the only thing a

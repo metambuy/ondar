@@ -28,6 +28,12 @@ stores the `Station` and sends its `Play` under one lock, then emits `playback:s
 key takes the same path. The page mirrors `playback:station` and `get_station` (on mount, `null`
 before the first play) and never names the row it clicked.
 
+**A media key or a headset's button** (`now_playing::on_remote`, merge B): the shell decides only
+whether a Toggle or a Play with nothing under way (`Idle`, `Error`) replays the station playing;
+every other press goes to the engine as `Pause`, `Resume` or `TogglePlayPause`, and the engine
+resolves it on its own thread. A Pause counts in every state with a session, from every source; the
+transport's Pause is enabled in all of them.
+
 EQ changes are **not** ordered against `play`/`stop`: gains live on the engine handle and outlive
 any session.
 
