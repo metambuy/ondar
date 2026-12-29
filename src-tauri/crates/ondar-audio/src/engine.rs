@@ -6120,23 +6120,28 @@ mod session_tests {
     }
 
     /// The 0.1.7 review's finding 1: a Pause and a Resume inside a stall. **What it pins:** a
-    /// station that plays 5 s and goes silent: the ring runs dry, `Buffering`; Pause, `Paused`;
+    /// station that plays 3 s and goes silent: the ring runs dry, `Buffering`; Pause, `Paused`;
     /// Resume, `Buffering` again, from where the refill or the watchdog takes it. **Fails if** the
     /// resume writes `Playing` on the attach alone: the dry ring was counted as an underrun
     /// before the pause and is not counted twice, so nothing corrects it, and Ondar says
     /// `Playing` in silence.
     #[test]
     fn a_resume_inside_a_stall_stays_buffering() {
-        let server = paced_server(vec![Answer {
-            head: Vec::new(),
-            body: Arc::new({
-                let mut body = tone_wav_response(44_100, 2, 440.0, 60.0);
-                body.truncate(44_100 * 4 * 5);
-                body
-            }),
-            bytes_per_sec: 0,
-            after: After::Hold,
-        }]);
+        // The second connection is `stream-download`'s own retry after 5 s of silence: answered
+        // with more tone, a runner that plays the first 3 s slower than that never runs dry.
+        let server = paced_server(vec![
+            Answer {
+                head: Vec::new(),
+                body: Arc::new({
+                    let mut body = tone_wav_response(44_100, 2, 440.0, 60.0);
+                    body.truncate(44_100 * 4 * 3);
+                    body
+                }),
+                bytes_per_sec: 0,
+                after: After::Hold,
+            },
+            mute(),
+        ]);
         let (tx, ev_rx, _out) =
             playing_engine("ondar-audio:test-stall-resume", &server, "st-stall", |_| {});
         assert_eq!(next_state(&ev_rx), Some(PlaybackState::Buffering));
