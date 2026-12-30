@@ -68,6 +68,7 @@ pub struct IndexStream {
     name: String,
     country_code: String,
     homepage: String,
+    url: String,
     #[serde(default)]
     state: String,
     codec: Codec,
@@ -84,6 +85,9 @@ impl Stream for IndexStream {
     }
     fn homepage(&self) -> &str {
         &self.homepage
+    }
+    fn url(&self) -> &str {
+        &self.url
     }
     fn state(&self) -> &str {
         &self.state
@@ -243,6 +247,7 @@ mod tests {
             name: name.into(),
             country_code: cc.into(),
             homepage: homepage.into(),
+            url: String::new(),
             state: String::new(),
             codec: Codec::Mp3,
             bitrate_kbps: None,

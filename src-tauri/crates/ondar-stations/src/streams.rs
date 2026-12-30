@@ -7,7 +7,8 @@
 //! - the same country code, and the same name, folded ([`filter::fold`]) and reduced to its letters
 //!   and digits (`RFI Afrique`, `RFI-Afrique`);
 //! - the same homepage registrable domain (`psl`'s eTLD+1). A row with no usable homepage is a
-//!   station of its own;
+//!   station of its own, and so is one whose homepage is the stream's own address, which says where
+//!   it is hosted and not whose it is (two strangers called Solly on zeno.fm, Egypt);
 //! - that domain is used by at most [`MAX_NAMES`] different names in the country: amperwave.net
 //!   (561 in the US) or laut.fm hosts many stations, and two called "Rewind 94.3" there are two;
 //! - their `state`s do not say otherwise: with two or more different ones, rows join only inside one
@@ -38,6 +39,8 @@ pub trait Stream {
     fn name(&self) -> &str;
     /// Its homepage as listed.
     fn homepage(&self) -> &str;
+    /// Its stream's address.
+    fn url(&self) -> &str;
     /// Its region as listed.
     fn state(&self) -> &str;
     /// What decides which stream of a row is best ([`quality`]).
@@ -68,6 +71,9 @@ impl Stream for Station {
     }
     fn homepage(&self) -> &str {
         &self.homepage
+    }
+    fn url(&self) -> &str {
+        &self.url
     }
     fn state(&self) -> &str {
         &self.state
@@ -141,6 +147,16 @@ fn name_key(name: &str) -> String {
     if key.is_empty() { folded } else { key }
 }
 
+/// Whether the homepage given is the stream itself, the scheme and a last `/` aside.
+fn homepage_is_the_stream(s: &impl Stream) -> bool {
+    let bare = |url: &str| {
+        let url = url.trim().to_lowercase();
+        let rest = url.split_once("://").map_or(url.as_str(), |(_, rest)| rest);
+        rest.trim_end_matches('/').to_string()
+    };
+    bare(s.homepage()) == bare(s.url())
+}
+
 /// The rows of `list`, which is in rank order (the module's rule).
 pub fn group<S: Stream>(list: &[S]) -> Rows {
     // Each stream's name and domain as numbers: compared often, and most appear once.
@@ -176,9 +192,10 @@ pub fn group<S: Stream>(list: &[S]) -> Rows {
     for (i, (s, &(name, domain))) in list.iter().zip(&keys).enumerate() {
         match domain {
             Some(domain)
-                if names_on
-                    .get(&(s.country(), domain))
-                    .is_some_and(|n| n.len() <= MAX_NAMES) =>
+                if !homepage_is_the_stream(s)
+                    && names_on
+                        .get(&(s.country(), domain))
+                        .is_some_and(|n| n.len() <= MAX_NAMES) =>
             {
                 candidates
                     .entry((s.country(), name, domain))
@@ -297,6 +314,46 @@ mod tests {
             s("France Info", "not a url", ""),
         ];
         assert_eq!(rows(&list).len(), list.len());
+    }
+
+    /// A homepage that is the stream's own address joins nothing: two stations called Solly, each
+    /// "at home" at its own zeno.fm stream (they were one row, found reading 40 random groups). It
+    /// still counts among its domain's names, so a host stays over the cap. Two streams that name a
+    /// real page still join. Fails without the exclusion, if the scheme or a last `/` hides it, or if
+    /// the row is left out of the cap's count.
+    #[test]
+    fn a_homepage_that_is_the_stream_itself_joins_nothing() {
+        let own = |name: &str, homepage: &str, url: &str| Station {
+            url: url.into(),
+            ..s(name, homepage, "")
+        };
+        let two = [
+            own(
+                "S_O_L_L_Y",
+                "http://stream.zeno.fm/a",
+                "https://stream.zeno.fm/a",
+            ),
+            own(
+                "Solly",
+                "https://stream.zeno.fm/b",
+                "http://stream.zeno.fm/b",
+            ),
+        ];
+        assert_eq!(rows(&two).len(), 2, "but for the scheme");
+        let slash = ["a", "b"].map(|x| {
+            let url = format!("https://stream.zeno.fm/{x}");
+            own("Solly", &format!("{url}/"), &url)
+        });
+        assert_eq!(rows(&slash).len(), 2, "but for a last /");
+        let page =
+            ["a", "b"].map(|x| own("Solly", "https://zeno.fm/solly", &format!("https://{x}/")));
+        assert_eq!(rows(&page).len(), 1);
+        let mut host: Vec<Station> = (0..100)
+            .map(|i| format!("https://stream.zeno.fm/{i}"))
+            .map(|url| own(&format!("Station {url}"), &url, &url))
+            .collect();
+        host.extend(page);
+        assert_eq!(rows(&host).len(), 102, "101 names on zeno.fm");
     }
 
     /// The domain cap, at its edge: a homepage with 100 different names in the country still joins,
@@ -428,10 +485,12 @@ mod tests {
             );
         }
         if let Ok(path) = std::env::var("ONDAR_GROUPS_OUT") {
-            // A fixed walk with a step prime to the count: spread over the list, the same each run.
+            // A fixed walk with a step prime to the count: spread over the list, the same each run;
+            // `ONDAR_GROUPS_FROM` starts it elsewhere, for 40 others.
+            let from = std::env::var("ONDAR_GROUPS_FROM").map_or(13, |n| n.parse().unwrap());
             let mut out = String::new();
             for k in 0..40.min(joined.len()) {
-                let row = &joined[(k * 7919 + 13) % joined.len()];
+                let row = &joined[(k * 7919 + from) % joined.len()];
                 writeln!(
                     out,
                     "{}. {} {}",
