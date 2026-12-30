@@ -3,7 +3,7 @@
 
 Loops an MP3 file at real-time rate over a raw socket (not http.server — we need control of
 the status line, headers, and half-open/reset/hang behaviour that http.server hides). See
-README "Stall testing" for the procedure this feeds and what each mode is meant to exercise.
+docs/DEVELOPMENT.md "Stall testing" for the procedure this feeds and what each mode is meant to exercise.
 
 Usage:
     python3 scripts/stall-server.py --file loop.mp3 --mode stall --after 8 --hold 20

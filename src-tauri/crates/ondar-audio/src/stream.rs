@@ -174,7 +174,7 @@ fn env_duration_secs(var: &str, default_secs: u64) -> Duration {
 /// fires first, the body stream yields a fast `Err` on every subsequent poll instead of
 /// hanging (`reqwest`'s `ReadTimeoutBody` never resets its sleep on that path), so
 /// `stream-download`'s `handle_bytes` logs and retries in a tight loop forever — a real spin,
-/// not just a slow reconnect. See README "Stall testing" (Run A) for the measured case.
+/// not just a slow reconnect. See docs/DEVELOPMENT.md "Stall testing" (Run A) for the measured case.
 /// Resolved and clamped once per process; both `read_timeout()` and `retry_timeout()` read
 /// from the same memoized pair so they can never observe different env snapshots.
 fn resolved_timeouts() -> (Duration, Duration) {
@@ -187,7 +187,7 @@ fn resolved_timeouts() -> (Duration, Duration) {
             log::warn!(
                 "read_timeout ({read:?}) <= retry_timeout ({retry:?}); this can never let \
                  stream-download's idle reconnect run and spins instead on a fast read error \
-                 (see README \"Stall testing\"). Clamping read_timeout to {clamped:?}."
+                 (see docs/DEVELOPMENT.md \"Stall testing\"). Clamping read_timeout to {clamped:?}."
             );
             (clamped, retry)
         } else {

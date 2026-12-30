@@ -1,4 +1,4 @@
-//! Headless bench for stall/reconnect testing (`scripts/stall-server.py`, README "Stall
+//! Headless bench for stall/reconnect testing (`scripts/stall-server.py`, docs/DEVELOPMENT.md "Stall
 //! testing"). Drives the real `AudioEngine` — the same code path the popover's dev transport
 //! (`src/panel/Transport.tsx`) uses — without a webview or a human clicking Play, so runs are
 //! scriptable and give

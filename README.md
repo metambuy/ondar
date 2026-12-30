@@ -1,254 +1,61 @@
 # Ondar
 
-macOS menu bar radio player. Tauri v2 + Rust core. See `ONDAR.md` for the project document.
+A small radio player for the macOS menu bar. Click the icon, pick a country, pick a station, listen.
 
-## Status: M1 to M4 done (`m4c-done`); M5e1 done; M5a done (`m5a2-done`); beta item 1 done (`beta1b-done`); 0.1.7 released 2026-12-30
+Ondar plays live internet radio from the community directory [radio-browser.info](https://www.radio-browser.info), which lists tens of thousands of stations. It has no account, no ads and no analytics.
 
-M1 (scaffold + audio engine), M2 (tray + NSPanel popover, merged 2026-09-21 at `m2d-done`), M3
-(stations, `defect-b-done`) and M4 (the drawn map, `m4c-done`) are done. 0.1.0, signed and
-notarised with the in-app updater, was released to testers on 2026-10-14 (`docs/testers/`). M2d added the two height states: an Expand/Collapse control in
-the popover, the expanded height capped to the display the tray icon is on (598 pt on a 640 pt
-display, 720 pt where it fits), resized and repositioned in one frame change after the page has
-committed the new layout. The M1 bench window retired at M2c into the popover;
-since M3b the popover is the product's collapsed view: Now Playing (name, the live ICY title,
-flag · codec · bitrate), the transport row (play/pause, stop, volume) with the ★ favourite beside the station's name in Now Playing (M5a, 0.1.5), the country
-select with a ★ toggle beside it for favourites and recents, and the station list — eight rows
-of the selected country's ranked list, scrolling. A search across every country, behind the magnifier in the
-country row or opened by typing: the whole station directory (about 81 MB) is downloaded when the search is first opened, refreshed at most
-weekly and searched locally; the best 200 matches show their flags, `<Country> only` limits it to the selected country, and until the
-directory lands the selected country's list is searched. "No country", last in the select, lists the stations with none (M5a part 2, 0.1.6). No EQ sliders, ever: M5d was dropped 2026-12-13 (exit criterion 4 below).
+This is a beta. It works, and it still has rough edges.
 
-## Prerequisites (macOS, Apple Silicon)
+## What it does
 
-- Rust via rustup: the toolchain is pinned by `rust-toolchain.toml` (1.99.1) and `rustup`
-  installs it from the file; no `rustup update`. The crates' MSRV is 1.91 (`rust-version`,
-  `clippy.toml`)
-- Node 26 (what CI pins and what this is developed against)
-- pnpm 12.3.4 — pinned in `package.json`'s `packageManager`, so CI and local installs
-  cannot drift apart
-- Xcode Command Line Tools (`xcode-select --install`)
+- Stations by country, and a search across all of them
+- Favourites and recently played stations
+- The title of the current track, when the station sends one
+- A map of the selected country that shows where its stations are
+- The play/pause key and Control Centre
+- Pauses when your headphones or speaker disconnect
 
-## First run
+## What you need
 
-```sh
-pnpm install
-cd src-tauri && cargo test --workspace      # runs EQ/ICY/ring tests AND regenerates src/bindings/*.ts (ts-rs)
-cd .. && pnpm tauri:dev                     # `tauri dev` with the dev identifier `<id>.dev`, so it runs
-                                            # beside a bundled build; bare `pnpm tauri dev` hands off to one
-```
+A Mac with Apple Silicon (M1 or later) and macOS 12 or newer. It has been tested on macOS 26 only; if you run an older version, a report either way helps. Intel Macs are not supported.
 
-Icons are generated from `src-tauri/icons/ondar-icon-master.svg` — regenerate with
-`pnpm tauri icon <master>.png` rather than upscaling a PNG.
+## Install
 
-## M1 exit criteria
+1. [Download Ondar](https://cdn.crabnebula.app/download/metambuy/ondar/latest/platform/dmg-aarch64).
+2. Open the DMG and drag Ondar to Applications before you open it for the first time. Updates need it there.
+3. Open Ondar. It has no window and no Dock icon: look for it in the menu bar, at the top right of the screen.
 
-1. Play an MP3 and an AAC stream from the popover's dev transport; hear audio;
-   `playback:stream_info` arrives.
-2. ICY titles update in the "Now" line on stations that send them.
-3. Pull the network: state goes `buffering` → `reconnecting (n)` → `playing` when it returns,
-   or `error [network]` after 5 attempts (1+2+4+8+16 s).
-4. EQ sliders audibly change the sound, and the output stays bounded below ±1.0 however
-   far a band is boosted; `cargo test -p ondar-audio` passes. *(Unexercisable by hand since
-   M2c retired the bench; closed as dropped, not met, on 2026-12-13, when the EQ UI (M5d) was
-   dropped; `eq::tests` and `examples/eq_headroom_sweep.rs` hold the engine-side claim.)*
-5. Switching stations silences the old one immediately.
+The app is signed and notarised by Apple, so macOS should not show a security warning. If it does, please report it.
 
-## Layout
+To quit, right-click the icon in the menu bar and choose Quit Ondar. When there is a new version, a blue button appears at the bottom of the popover.
 
-```
-src/                     React renderer for the popover (renderer only). src/api.ts is the sole Rust boundary;
-                         src/styles/tokens.css the only file with colour/size literals (scripts/check-tokens.sh).
-src/bindings/            TypeScript types generated from Rust by ts-rs (checked in, regenerated by cargo test)
-src-tauri/src/           Tauri shell: commands, event forwarding, tray and the NSPanel popover
-                         (placement geometry and the D3 round trip, unit-tested). No domain logic.
-src-tauri/crates/ondar-audio/
-  lib.rs                 The crate's door; two source scans over the engine (no log in the
-                         callback chain, no Player::clear)
-  engine.rs              Engine thread (Player, tokio) + per-session decode thread
-  output.rs              The output owner: the device pinned by UID, the default watched,
-                         every transition through the pure decide_output
-  build.rs               The decoder build's clock, stamped by the decode thread for the engine
-  sync.rs                The one place a Mutex is locked
-  stream.rs              HTTP open via stream-download; ICY headers
-  icy.rs                 In-band ICY metadata stripping
-  adts.rs                ADTS front end: realigns and normalises Icecast AAC before the decoder
-  ring.rs                rtrb ring buffer → rodio Source (never blocks the audio callback)
-  eq.rs                  10-band biquad peaking EQ as a rodio Source adapter; its
-                         output is soft-clipped, so it cannot exceed ±1.0
-  hls/                   M3c: playlist parsing, ADTS segment normalisation, the fetch task
-  reconnect.rs           Backoff policy
-  types.rs               IPC types (ts-rs exported)
-src-tauri/crates/ondar-stations/
-                         radio-browser client, normalise/rank, SQLite cache + favourites/recents store
-src-tauri/crates/ondar-map/
-                         map core: projection, the resource format, framing, gathering; no Tauri, no network
-src-tauri/crates/ondar-map-build/
-                         build-time tool, Natural Earth → src-tauri/resources/map/world.ondarmap; never in the app
-docs/testers/            the tester note for the M6-lite build, in English, Spanish and Portuguese
-```
+## Known limits
 
-## M1 deviations
+- Some stations will not play: HE-AAC v2 and Opus streams are not supported, and some stations in the directory are off air.
+- Fewer than half of the stations in the directory give a location, so the map shows only part of them. The list has them all.
+- There is no sleep timer, and the next and previous media keys do nothing.
+- Right after you choose a country, typing in the search may do nothing. Close the popover and open it again. The cause is not known yet; if it happens to you, a report helps.
 
-Changes made while bringing the scaffold up and while fixing a design bug found during
-manual testing.
+## Privacy
 
-**Build fixes** (the scaffold had never been compiled against the pinned crate versions):
+What leaves your Mac:
 
-- `Box<dyn Read + Seek + Send + Sync>` isn't legal Rust — only one non-auto trait is allowed
-  in a trait object. Added a `ReadSeek: Read + Seek` supertrait in `engine.rs`.
-- A test in `icy.rs` needed an explicit `Vec<u8>` annotation the compiler couldn't infer.
-- `Backoff::next` collides with clippy's `should_implement_trait` lint (it isn't an
-  `Iterator`); allowed rather than renamed, since it isn't meant to be one and renaming would
-  touch two call sites for no benefit.
+- **The stream you play.** The station's server sees your IP address, as with any player.
+- **Requests to radio-browser.info** for the lists of countries and stations. The first search downloads the whole directory (about 80 MB), then at most once a week. What you type stays on your Mac. Each station you start sends one "click", which the directory asks apps to send so it can count plays.
+- **An update check** when Ondar starts, and once a day while it runs, to cdn.crabnebula.app, which hosts the releases. It sends Ondar's version and your Mac's platform.
 
-**Design fix — buffering supervision moved off the decode thread:**
+Ondar keeps a log on your Mac, in `~/Library/Logs/eu.ondar.radio/`. It lists the stations you played. It is never sent anywhere.
 
-The decode loop used to detect ring starvation and drive the `Buffering`/`Playing`
-transitions itself, on its own per-1024-sample cadence. That cadence only advances between
-calls to `decoder.next()` — and a dead network connection leaves that call blocked
-indefinitely, so a stalled stream was never reported as `Buffering`; audio just went silent
-while the state stayed `Playing`. The `reqwest` client also had no `read_timeout`, so nothing
-ever forced a stuck read to fail and unblock the decode thread.
+## Report a problem
 
-Fixed by:
+[Open an issue](https://github.com/metambuy/ondar/issues) and say what you did, what you expected and what happened, with your macOS version and Ondar's version (right-click the icon, About). Issues are public, so read the log before you attach it.
 
-- `ring.rs` gained `RingStats { starved, fill, capacity }`, shared via `SessionCtx`. The audio
-  callback (never blocked) sets `starved`, and now also zeroes `fill` the instant it detects
-  starvation — otherwise a stale, pre-hang `fill` value could make the engine think the ring
-  had already recovered while the decode thread was still stuck.
-- The decode thread reports `fill` on its existing 1024-sample cadence and keeps only the
-  initial pre-fill/attach transition; the ongoing pause/resume logic moved out entirely.
-- The engine thread now polls every 100 ms (`rx.recv_timeout` + `tick()`) instead of blocking
-  on `rx.recv()` forever. `tick()` — not the decode loop — pauses/resumes the player and
-  flips `Buffering`/`Playing` in response to `RingStats`, and resets the reconnect backoff
-  after 30 s of stable playback.
-- 'stream::build_client' gained '.read_timeout(Duration::from_secs(20))' as a backstop. Note that 'stream-download' already re-requests on its own after 'retry_timeout' (default 5 s) of no data, so on a stalled stream the internal reconnect fires first; read_timeout only matters if that reconnect connects and then never delivers a byte.
-- `Backoff` moved from a decode-thread-local variable into `SessionCtx`
-  (`Arc<Mutex<Backoff>>`), since both the decode thread (advancing it on failure) and the
-  engine thread (resetting it on stability) need it now.
-- `engine.rs`'s `tick()` decision logic is factored into a pure `decide_tick()` function,
-  unit-tested directly (`Player` is a concrete rodio type, not a trait, so faking it would
-  have meant real structural changes; testing the decision in isolation from the I/O avoids
-  that).
+## Build it yourself
 
-Verified by hand: a real 10 s Wi-Fi drop → `buffering` → recovers to `playing` on Wi-Fi
-returning. A real ~2-minute Wi-Fi-off did *not* produce a clean test of the reconnect cascade
-— the OS kept trickling partial data through rather than a full outage, so `read_timeout`
-never got a full 20 s silent gap to fire on. `buffering` did fire repeatedly during that
-trickle — confirmation the underrun-driven supervision itself works — but at the time
-neither the reconnect counter nor `stream_download=debug` logs were captured, so whether
-those recoveries were `stream-download`'s internal `retry_timeout` reconnects (as opposed
-to, say, underrun/resume cycling with no reconnect involved at all) was never actually
-confirmed. Both are available now (`ReconnectInfo`'s count, `RUST_LOG=stream_download=debug`
-— see "Stall testing") if this particular test is repeated. The
-`reconnecting (1)…(5) → error [network]` cascade was instead verified deterministically by
-poisoning DNS for the stream host via `/etc/hosts` and hitting Play, forcing 6 real connect
-failures (the initial attempt + 5 retries) with the expected 1/2/4/8/16 s backoff before
-`Error`.
+Ondar is written in Rust with [Tauri](https://tauri.app) and a thin React view. See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
-**Design fix — underrun counter replaces a boolean `starved` flag:**
+## Credits and licence
 
-The boolean `RingStats.starved` was written by two different threads in two different
-directions: the audio callback set it `true` on every underrun, and the engine thread (plus,
-before the previous fix, the decode thread) cleared it `false` on resume. A plain boolean
-can't distinguish "nothing happened" from "something happened right as it was being
-cleared" — if the engine's `store(false)` on resume landed after a genuinely new underrun's
-`store(true)` from the audio thread, that new underrun was silently lost, and `tick()` would
-have no way to know a fresh starvation had just occurred. This is a dedupe/lost-wakeup race,
-not a data race (each individual store is atomic and safe) — but a clear from one thread can
-still clobber a set from another.
+Station data: [radio-browser.info](https://www.radio-browser.info). Map: made with [Natural Earth](https://www.naturalearthdata.com). Audio: [rodio](https://github.com/RustAudio/rodio) and [Symphonia](https://github.com/pdeljanov/Symphonia).
 
-Fixed by making the audio thread the *only* writer, and making it *only ever increment*:
-`RingStats.starved: AtomicBool` → `underruns: AtomicU64`, a monotonic count of underrun
-*events* (a contiguous silent run counts once, via `RingSource.in_underrun`, not once per
-sample). The engine now only ever reads it, comparing against its own private
-`last_underruns` snapshot (reset whenever a new ring attaches) to derive `new_underrun` —
-nothing clears the counter, so nothing can be clobbered. All three `starved.store(false)`
-sites from the previous fix (decode-thread initial attach, and `tick()`'s two resume arms)
-are gone.
-
-**Design fix — pause and resume can no longer land in the same tick:**
-
-The previous `decide_tick` could return both a pause and a resume action in one call — a real
-test (`both_conditions_can_fire_in_the_same_tick`) asserted this was fine. It wasn't: an
-Icecast burst-on-connect (default burst-size 64 KB, ≈4 s at 128 kbps — more than the whole 2 s
-ring) can refill the ring within a single 100 ms tick, and `stream-download`'s own
-`retry_timeout` reconnect (default 5 s of no data) fires on *every* stall. So on every
-internal reconnect, the old logic would flash `Buffering` then `Playing` back-to-back — the
-UI would never show a stable `Buffering` state for what is, from the listener's perspective, a
-real interruption. `decide_tick` now returns a single `TickOutcome` and early-returns
-immediately after deciding to `PauseAndBuffer`, before ever reaching the resume check, so the
-two can no longer coexist in one outcome.
-
-Resuming also now requires *sustained* recovery, not just an instantaneous fill reading:
-`ready_ticks` counts consecutive ticks with the ring ≥75% full and no new underrun, and must
-reach a dwell threshold (`DWELL_TICKS` = 10 ticks / 1.0 s normally, `DWELL_TICKS_UNSTABLE` =
-40 ticks / 4.0 s once a connection has logged ≥3 underruns within the last
-`UNDERRUN_WINDOW_TICKS` = 300 ticks / 30 s) before `tick()` resumes output. **These numbers
-are unmeasured**; `UNDERRUN_WINDOW_TICKS` and `UNDERRUN_PANIC_COUNT` were investigated and kept
-(ONDAR.md, "The unstable dwell was selected and then cancelled"), and `RESUME_FILL_NUM/DEN` is
-observed and deliberately not swept. The dwell lengths and the fill threshold remain untuned.
-
-## Stall testing
-
-**Shoutcast v1 (`ICY 200 OK`) check, M3a:** `python3 scripts/stall-server.py --file <any .mp3>
---mode icy200 --port 18765` then
-`cargo run -p ondar-audio --example stall_bench -- http://127.0.0.1:18765/stream 12` — expected
-`Error { code: Http, .. }` on the first attempt and no `Reconnecting`. Before M3a this went into
-the reconnect loop (measured 2026-09-21); the unit test
-`stream::tests::icy_status_line_is_http_not_network` pins it against a real socket, and
-`engine::session_tests` pins the one-request policy. (`scripts/icy-server.py`, a second server
-that did only this, was removed on 2026-09-22 — the `icy200` mode is the same answer.)
-
-Pulling real Wi-Fi is nondeterministic and slow to repeat. `scripts/stall-server.py` is a
-deterministic stand-in: a raw-socket test server (not `http.server` — this needs control
-over the status line and half-open/reset/hang behaviour that `http.server` hides) that
-loops an MP3 at real-time rate and can simulate a stall (holds the connection open, sends
-nothing further), a clean close, a TCP reset, a legacy Shoutcast `ICY 200 OK` status line,
-a bare accept-and-hold `hang` (no status line at all), and in-band ICY metadata with title
-rotation on a schedule.
-
-```sh
-python3 scripts/stall-server.py --file <mp3> --mode stall --after 8 --hold 20
-```
-
-See `--help` for the full flag set (`--range {honour,ignore,reject}`, `--burst-bytes`,
-`--icy-metaint`, `--titles`, `--title-every`, `--bitrate`).
-
-`cargo run -p ondar-audio --example stall_bench -- <url> [duration_secs]` drives the real
-`AudioEngine` headlessly against it — the same code path the popover's dev transport
-(`src/panel/Transport.tsx`) uses, without a webview or a human clicking Play — and prints a timestamped event trace
-(state transitions, `StreamInfo`, `IcyMetadata`, and the `ReconnectInfo` count). Three env
-vars, read directly by the engine, let a run vary timeouts and prefetch without a rebuild:
-`ONDAR_READ_TIMEOUT_SECS`, `ONDAR_RETRY_TIMEOUT_SECS`, `ONDAR_PREFETCH_BYTES`. Add
-`RUST_LOG=stream_download=debug,ondar_audio=debug` to see the underlying `stream-download`
-spans alongside the bench's own trace.
-
-Findings from this pass — mechanism, measurements, and the four-point latency model are in
-ONDAR.md ("Reconnect ownership and stream timeouts"); summary:
-
-- **Ondar owns recovery, not `stream-download`.** Its internal reconnect only fires on a
-  hang, and (being a file-download feature) would splice a plain GET onto the writer's
-  current position with no `Accept-Ranges` from a live Icecast mount — an audible,
-  unannounced content jump. In practice `close`/`reset` recover through Ondar's own
-  external Backoff and a fresh `stream::open()`, which is what actually surfaces
-  `Reconnecting`/`Buffering` correctly.
-- **`read_timeout` must stay strictly greater than `retry_timeout`.** Get this backwards
-  (both are env-overridable, so a bad override alone can do it) and a fast read error spins
-  the download loop forever instead of ever reaching a reconnect — measured at 4.15M log
-  lines in 40 s, stuck in `Buffering`. `stream.rs` now clamps and warns if this is violated.
-  Two related bugs found upstream in `stream-download` 0.24.4 (plus a companion question
-  against `reqwest`) — see ONDAR.md for detail; not filed upstream (decision recorded there).
-- **Latency-to-live ≈ `max(prefetch_secs, burst_secs)`**, not bounded by the ring
-  (`RING_SECONDS`) as an earlier `ring.rs` comment claimed — see ONDAR.md for the measured
-  model, its harness-resolution caveats, and what it means for `prefetch_bytes` tuning.
-
-## Known limitations (M1)
-
-- Shoutcast v1 servers that answer `ICY 200 OK` instead of `HTTP/1.x` are rejected by hyper
-  and surface as `error [http]`. radio-browser's `url_resolved` is usually the Icecast/HTTP
-  endpoint, so this is rare; measure at M3.
-- Pause holds the buffered audio for 30 s; then the output closes, the session ends and Resume
-  replays the station live (M5e1, 0.1.3).
-- Sample-rate/channel changes mid-stream (rare on radio) are handled by the EQ adapter but
-  not by the ring buffer; the stream restarts via the reconnect path if the decoder ends.
+Ondar is a project by Martín Vieira, built during an apprenticeship at [CrabNebula](https://crabnebula.dev). The code is under the [MIT licence](LICENSE). The licences of the software it includes are in the app, under About. *Ondar* is Basque for sand.

@@ -33,7 +33,7 @@ use rtrb::{Consumer, Producer, RingBuffer};
 ///   `RING_SECONDS`.
 ///
 /// Re-measured 2026-09-11 via `scripts/stall-server.py --mode metaint`, five samples per cell
-/// over 55 s (README "Stall testing"): the model fits to within 0.15 s across prefetch
+/// over 55 s (docs/DEVELOPMENT.md "Stall testing"): the model fits to within 0.15 s across prefetch
 /// 8192–49152 B and burst 0/65536/131072 B. Earlier figures here were taken against a harness
 /// that paced 3.57% slow, which made freshness decay ~0.3 s per 10 s through every run and
 /// produced an apparent 0.49 s miss at the smallest point that was recorded as "unexplained".
