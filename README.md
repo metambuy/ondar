@@ -2,7 +2,7 @@
 
 macOS menu bar radio player. Tauri v2 + Rust core. See `ONDAR.md` for the project document.
 
-## Status: M1 to M4 done (`m4c-done`); M5e1 done; beta item 1 A done; M5a done (`m5a2-done`); 0.1.6 released 2026-12-29
+## Status: M1 to M4 done (`m4c-done`); M5e1 done; M5a done (`m5a2-done`); beta item 1 done (`beta1b-done`); 0.1.7 released 2026-12-30
 
 M1 (scaffold + audio engine), M2 (tray + NSPanel popover, merged 2026-09-21 at `m2d-done`), M3
 (stations, `defect-b-done`) and M4 (the drawn map, `m4c-done`) are done. 0.1.0, signed and
