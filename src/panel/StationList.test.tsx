@@ -178,7 +178,7 @@ afterEach(() => {
   toCountry = 0;
 });
 
-const UNREACHABLE = "Can't reach the station directory. Check your internet connection.";
+const UNREACHABLE = "Can't reach the station directory. It may be down, or your internet connection may be.";
 const notice = () => document.querySelector("[data-measure='list_notice'] p")?.textContent ?? null;
 const rowNames = () =>
     screen

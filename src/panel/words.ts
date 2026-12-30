@@ -41,7 +41,7 @@ export type Notice = { text: string; retry: boolean };
 export function listError(code: string): Notice {
   switch (code) {
     case "stations_unreachable":
-      return { text: "Can't reach the station directory. Check your internet connection.", retry: true };
+      return { text: "Can't reach the station directory. It may be down, or your internet connection may be.", retry: true };
     case "stations_data":
       return { text: "Ondar can't open its station data. Quit Ondar and open it again.", retry: false };
     case "no_directory":

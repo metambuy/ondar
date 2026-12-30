@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager};
 const REPORT_URL: &str = "https://github.com/metambuy/ondar/issues";
 
 /// The licences of everything the app includes, in the bundle's resources
-/// (`scripts/licences.sh` writes it, `tauri.conf.json` ships it under this name).
+/// (`scripts/licences.py` writes it, `tauri.conf.json` ships it under this name).
 const LICENCES: &str = "licences.txt";
 
 /// "Report a problem": the issues page, in the user's browser.
