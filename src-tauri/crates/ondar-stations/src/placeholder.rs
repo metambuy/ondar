@@ -105,7 +105,7 @@ fn root(parent: &[usize], mut i: usize) -> usize {
 /// A url's broadcaster key: its host's registrable domain (eTLD+1), lower-cased; an IP address or
 /// a host that is itself a public suffix (or a single label) stands for itself; `None` when the
 /// string is no absolute url with a host (an empty homepage, `www.example.com` without a scheme).
-fn domain_of(url: &str) -> Option<String> {
+pub(crate) fn domain_of(url: &str) -> Option<String> {
     let u = Url::parse(url.trim()).ok()?;
     let host = u.host_str()?.trim_end_matches('.').to_ascii_lowercase();
     if host.is_empty() {

@@ -1,0 +1,128 @@
+1. ES Ibiza Global Radio
+     Ibiza Global Radio                       MP3         0 Illes Balears [Islas Baleares] http://www.ibizaglobalradio.com/             http://ibizaglobalradio.streaming-pro.com:8024/
+     Ibiza Global Radio                       MP3         0                    https://www.ibizaglobalradio.com/            https://listenssl.ibizaglobalradio.com:8024/ibizaglobalradio.mp3
+2. GR REBEL 105.2
+     REBEL 105.2                              AAC       192                    https://www.rebelfm.gr/                      http://netradio.live24.gr/rebel1052
+     REBEL 105.2                              AAC       192                    https://www.rebelfm.gr/                      https://netradio.live24.gr/rebel1052
+3. DE - 1 A - NDW (Neue Deutsche Welle) von 1A Radio
+     - 1 A - NDW (Neue Deutsche Welle) von 1A Radio MP3       128 Bayern             http://www.1aradio.com/                      https://1a-ndw.radionetz.de/1a-ndw.mp3
+     - 1 A - NDW (Neue Deutsche Welle) von 1A Radio AAC+       64 Bayern             http://www.1aradio.com/                      https://1a-ndw.radionetz.de/1a-ndw.aac
+4. PL Radio ZET
+     Radio ZET                                MP3       128                    https://www.radiozet.pl/                     https://zt01.cdn.eurozet.pl/zet-net.mp3?redirected=01
+     Radio ZET                                AAC+       64                    https://www.radiozet.pl/                     https://hub.radiostream.pl/stream.pls?radio=8400&type=none&dist=zet&app=none&coding=aac&redirect=true
+5. FR Radio Bonheur
+     Radio Bonheur                            MP3       128 Bretagne           http://www.radiobonheur.com/                 http://radiobonheur.ice.infomaniak.ch/radiobonheur-128-1.mp3
+     Radio Bonheur                            MP3       128 Bretagne           https://radiobonheur.com/                    https://radiobonheur.ice.infomaniak.ch/radiobonheur-128-1.mp3
+6. HN RadioActiva 99.7 Honduras
+     RadioActiva 99.7 Honduras                MP3       256                    http://radioactiva997.com/                   https://stream.zeno.fm/fh8qfg75puquv
+     Radioactiva 99.7 Honduras                MP3       256                    http://radioactiva997.com/                   https://stream.zeno.fm/6n7fp9t2pceuv
+7. BR Radio Amigos do Sertanejo
+     Radio Amigos do Sertanejo                MP3       128 São Paulo          https://adosertanejo.wixsite.com/meusite     https://stm4.voxhd.com.br:7086/
+     Rádio Amigos do Sertanejo                MP3       128 São Paulo          https://adosertanejo.wixsite.com/meusite     https://stm10.voxhd.com.br:7846/;
+8. FR FIP Cultes
+     FIP Cultes                               AAC       105                    https://www.radiofrance.fr/fip/radio-cultes  https://stream.radiofrance.fr/fipcultes/fipcultes.m3u8?id=radiofranceBose
+     Fip Cultes                               UNKNOWN     0                    https://www.radiofrance.fr/fip/radio-cultes  https://stream.radiofrance.fr/fipcultes/fipcultes_hifi.m3u8
+     FIP Cultes                               UNKNOWN     0                    https://www.radiofrance.fr/fip/radio-cultes  https://stream.radiofrance.fr/fipcultes/fipcultes_hifi.m3u8?id=radiofrance
+9. NG Domi Radio
+     Domi Radio                               AAC+      128                    https://domimedia.org/#                      https://domimedia.org/stream
+     Domi Radio                               AAC+      128                    http://www.domimedia.org/                    http://radio.shoutcastmedia.net:8302/
+10. DE Radio SAW - Relax
+     Radio SAW - Relax                        MP3         0 Sachsen-Anhalt     https://www.radiosaw.de/                     https://stream.saw-musikwelt.de/saw-relax/stream.mp3
+     radio SAW-Relax                          MP3         0 Sachsen-Anhalt     https://www.radiosaw.de/                     https://stream.radiosaw.de/saw-relax/mp3-192/radio-browser/
+11. PT Rádio Limite
+     Rádio Limite                             MP3       128 Viseu              http://www.radiolimite.net/                  http://centova.radio.com.pt:9408/;
+     Rádio Limite                             MP3       128 Viseu              https://radiolimite.net/                     http://centova.radios.pt:9408/stream
+12. US Delicious Agony
+     Delicious Agony                          MP3       128                    http://deliciousagony.com/                   http://deliciousagony.streamguys1.com/live
+     Delicious Agony                          MP3       128 New Hampshire      https://www.deliciousagony.com/              https://deliciousagony.streamguys1.com/
+     Delicious Agony                          MP3       128                    http://www.deliciousagony.com/               http://deliciousagony.streamguys1.com/
+13. NL Progressieve Rock
+     Progressieve Rock                        MP3       320                    https://progressieverock.nl/                 http://progressieverock.nl/luisteren
+     Progressieve Rock                        MP3       320                    https://progressieverock.nl/                 https://progressieverock.nl/luisteren
+     Progressieve Rock                        OGG         0                    https://progressieverock.nl/                 https://progressieverock.nl/flac
+14. NL GlassRock
+     GlassRock                                MP3       320 Zuid-Holland       https://glassrock.nl/                        https://mscp3.live-streams.nl:8092/stream
+     GlassRock                                MP3       320                    http://www.glassrock.nl/                     http://mscp3.live-streams.nl:8090/stream
+15. CN 白山交通广播（HLS）
+     白山交通广播（HLS）                              UNKNOWN     0 Jilin Sheng        http://www.0439.com/                         https://ls-hw.qtfm.cn/live/5083/64k.m3u8
+     白山交通广播（HLS）                              UNKNOWN     0 Jilin Sheng        http://www.0439.com/                         https://ls-hw.qtfm.cn/live/5083/64k.m3u8?format=aac
+16. CN 陕西音乐广播（HLS）
+     陕西音乐广播（HLS）                              UNKNOWN     0 Shaanxi Sheng      http://www.sxtvs.com/                        https://ls-hw.qtfm.cn/live/4873/64k.m3u8?format=aac
+     陕西音乐广播（HLS）                              UNKNOWN     0 Shaanxi Sheng      http://www.sxtvs.com/                        https://ls-hw.qtfm.cn/live/4873/64k.m3u8
+17. PT RFM
+     RFM                                      AAC+       64                    https://rfm.sapo.pt/                         https://23603.live.streamtheworld.com/RFMAAC.aac
+     RFM                                      AAC+       64 Lisboa             https://rfm.sapo.pt/                         https://playerservices.streamtheworld.com/api/livestream-redirect/RFMAAC_SC
+     RFM                                      AAC+       64                    https://rfm.sapo.pt/                         https://22593.live.streamtheworld.com/RFMAAC.aac
+18. US Thegooshradio Deep House
+     Thegooshradio Deep House                 MP3       128                    https://thegooshradio.com/                   http://eu2.fastcast4u.com:3732/stream/1/
+     TheGoosh Radio - Deep House              MP3       128                    https://thegooshradio.com/                   http://eu2.fastcast4u.com:3732/stream/stream/
+19. IT Love FM
+     Love FM                                  MP3       128 Puglia             http://www.lovefm.it/                        http://wma07.fluidstream.net:7600/;stream.mp3
+     Lovefm                                   MP3       128                    https://www.lovefm.it/national-radio.htm     https://rh.fluidstream.eu/lovefm.mp3?FLID=1
+20. DE Radio HBR
+     Radio HBR                                MP3       128                    https://heukelbach.org/radio-hbr/            http://stream1.radiohbr.de/stream.mp3
+     RadioHBR                                 MP3       128 Nordrhein-Westfalen https://heukelbach.org/radio-hbr             https://stream1.radiohbr.de:80/stream.mp3
+     Radio HBR                                AAC+       48                    https://heukelbach.org/radio-hbr/            http://stream2.radiohbr.de:8080/stream.aac
+21. FR FIP Sacré Français !
+     FIP Sacré Français !                     AAC       192                    https://www.radiofrance.fr/fip/radio-sacre-francais http://icecast.radiofrance.fr/fipsacrefrancais-hifi.aac
+     FIP Sacré Français !                     AAC       107                    https://www.radiofrance.fr/fip/radio-sacre-francais https://stream.radiofrance.fr/fipsacrefrancais/fipsacrefrancais.m3u8?id=radiofrance
+     FIP Sacré Français !                     UNKNOWN     0                    https://www.radiofrance.fr/fip/radio-sacre-francais https://stream.radiofrance.fr/fipsacrefrancais/fipsacrefrancais_hifi.m3u8?id=radiofrance
+22. DE - 0 N - Reggae on Radio
+     - 0 N - Reggae on Radio                  MP3       128 Bayern             http://www.0nradio.com/                      https://0n-reggae.radionetz.de/0n-reggae.mp3
+     - 0 N - Reggae on Radio                  AAC+       64 Bayern             http://www.0nradio.com/                      https://0n-reggae.radionetz.de/0n-reggae.aac
+23. BG Radio Fresh!
+     Radio Fresh!                             MP3       128                    http://radiofresh.bg/                        http://193.108.24.21:8000/fresh
+     Radio Fresh!                             MP3       128                    https://radiofresh.bg/                       https://streamer.atlantis.bg:8443/fresh
+     Radio Fresh                              OGG         0 Sofia              http://radiofresh.bg/                        http://31.13.223.148:8000/fresh.ogg
+24. DK DR P4 Syd
+     DR P4 Syd                                MP3       128                    http://www.dr.dk/p4syd                       http://live-icy.dr.dk/A/A12H.mp3
+     DR P4 Syd                                MP3       128                    https://www.dr.dk/lyd/programmer             http://live-icy.gss.dr.dk/A/A12H.mp3
+25. BR antenAZero
+     antenAZero                               MP3       128 São Paulo          https://servidor26-4.brlogic.com:8006/live   https://servidor26-4.brlogic.com:8006/live
+     Antena Zero                              MP3       128                    https://servidor26.brlogic.com/              https://servidor26.brlogic.com:8006/live
+26. US Folk Alley
+     Folk Alley                               MP3       128 Ohio               https://folkalley.com/stream/irish-stream/   https://freshgrass.streamguys1.com/irish-128mp3
+     Folk Alley                               MP3       128                    https://folkalley.com/                       https://freshgrass.streamguys1.com/folkalley-128mp3
+27. DE Absolut Coffemusic
+     Absolut Coffemusic                       MP3       128                    https://absolutradio.de/                     https://absolut-coffeemusic.live-sm.absolutradio.de/absolut-coffeemusic/stream/mp3
+     Absolut coffemusic                       AAC         0                    https://absolutradio.de/empfang              https://absolut-coffeemusic.live-sm.absolutradio.de/absolut-coffeemusic/stream/aacp?maxvbr=3&aggregator=website
+28.  RPR1. - Koblenz
+     RPR1. - Koblenz                          AAC         0                    http://www.rpr1.de/                          http://streams.rpr1.de/rpr-koblenz-64-aac
+     RPR1. - Koblenz                          MP3         0                    http://www.rpr1.de/                          http://streams.rpr1.de/rpr-koblenz-128-mp3
+29. FR Hotmix Lo-Fi
+     Hotmix Lo-Fi                             MP3       128                    https://hotmixradio.com/                     https://streaming.hotmixradio.com/hotmix-lofi-en-mp3?provider=radiobrowser
+     hotmix LoFi                              MP3       128                    https://hotmixradio.com/                     https://streaming.hotmixradio.com/hotmix-lofi-en-mp3
+30. FR Hotmix Classic Rock
+     Hotmix Classic Rock                      MP3       128                    https://hotmixradio.com/                     https://streaming.hotmixradio.com/hotmix-classic-rock-en-mp3?provider=radiobrowser
+     Hotmix Classic Rock                      MP3       128                    https://web.hotmixradio.com/fr               https://streaming.hotmixradio.fr/hotmix-classic-rock-en-mp3
+31. CN 牟平广播电视台（HLS）
+     牟平广播电视台（HLS）                             UNKNOWN     0 Shandong Sheng     http://www.shm.com.cn/                       https://ls-hw.qtfm.cn/live/5022382/64k.m3u8?format=aac
+     牟平广播电视台（HLS）                             UNKNOWN     0 Shandong Sheng     http://www.shm.com.cn/                       https://ls-hw.qtfm.cn/live/5022382/64k.m3u8
+32. CN 南宁综合广播（HLS）
+     南宁综合广播（HLS）                              UNKNOWN     0 Guangxi Zhuangzu Zizhiqu http://www.nntv.cn/                          https://ls-hw.qtfm.cn/live/20358/64k.m3u8?format=aac
+     南宁综合广播（HLS）                              UNKNOWN     0 Guangxi Zhuangzu Zizhiqu http://www.nntv.cn/                          https://ls-hw.qtfm.cn/live/20358/64k.m3u8
+33. FR Jazz Radio Electro Swing
+     Jazz Radio Electro Swing                 MP3       128                    http://www.jazzradio.fr/radio/webradio/17/electro-swing http://jazz-wr04.ice.infomaniak.ch/jazz-wr04-128.mp3
+     Jazz Radio Electro Swing                 AAC+       64                    https://www.jazzradio.fr/                    https://jazz-wr04.ice.infomaniak.ch/jazz-wr04-64.aac?i=67090
+34. FR Generations Rap U.S Gold
+     Generations Rap U.S Gold                 MP3       128                    http://generations.fr/                       http://gene-wr08.ice.infomaniak.ch/gene-wr08.mp3
+     Generations Rap U.S Gold                 AAC+       64                    http://generations.fr/                       http://gene-wr08.ice.infomaniak.ch/gene-wr08.aac
+35. ZA Amapiano FM
+     Amapiano FM                              MP3       128                    https://radiosa.org/amapiano/                https://stream.zeno.fm/xs6zeac1ts8uv
+     Amapiano FM                              MP3       128                    https://radiosa.org/amapiano/                https://stream-37.zeno.fm/xs6zeac1ts8uv?zs=Tf36JxfyQTKE-KteyZLrww
+36. DK Always Elvis Radio
+     Always Elvis Radio                       MP3       256 Midtjylland        https://www.memphismansion.com/              http://radioserver.dk/alwayselvisradio
+     Always ELVIS Radio                       MP3       256                    https://www.memphismansion.com/              https://radioserver.dk/alwayselvisradio
+37. FR France Bleu Alsace
+     France Bleu Alsace                       MP3       128 Alsace             https://www.francebleu.fr/alsace             https://icecast.radiofrance.fr/fbalsace-midfi.mp3
+     France Bleu Alsace                       AAC       107 Alsace             https://www.francebleu.fr/alsace             https://stream.radiofrance.fr/fbalsace/fbalsace.m3u8?id=radiofrance
+38. US Sleepbot
+     Sleepbot                                 MP3        56                    https://www.sleepbot.com/ambience/broadcast/ http://backupstream.sleepbot.com:8096/seb
+     Sleepbot                                 MP3        56                    https://sleepbot.com/ambience/broadcast/     http://primarystream.sleepbot.com:8218/seb
+39. DE - 0 N - Gay on Radio
+     - 0 N - Gay on Radio                     MP3       128 Bayern             http://www.0nradio.com/                      https://0n-gay.radionetz.de/0n-gay.mp3
+     - 0 N - Gay on Radio                     AAC+       64 Bayern             http://www.0nradio.com/                      https://0n-gay.radionetz.de/0n-gay.aac
+40. FR fip rock
+     fip rock                                 MP3       128                    https://www.radiofrance.fr/fip               http://direct.fipradio.fr/live/fip-webradio4.mp3
+     FIP Rock                                 AAC       107                    https://www.radiofrance.fr/fip/radio-rock    https://stream.radiofrance.fr/fiprock/fiprock.m3u8?id=radiofrance
+     FIP Rock                                 UNKNOWN     0                    https://www.radiofrance.fr/fip/radio-rock    https://stream.radiofrance.fr/fiprock/fiprock_hifi.m3u8?id=radiofrance

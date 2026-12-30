@@ -52,6 +52,7 @@ pub mod normalise;
 pub mod placeholder;
 pub mod service;
 pub mod store;
+pub mod streams;
 mod sync;
 #[cfg(test)]
 mod test_log;
