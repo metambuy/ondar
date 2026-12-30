@@ -657,7 +657,7 @@ minimum macOS stays **`12.0`**, and the README says it is tested on macOS 26 onl
 | Release | Holds | Branch |
 |---|---|---|
 | **0.1.7** | merge B (the lost-device pause and the pause rules), the daily update check, zoom buttons that show their limits, page errors in the log, `LICENSE` | `pause-rules` |
-| **0.1.8, the public beta** | M5b (one row per station), the four states, the README for strangers, third-party notices | `m5b` |
+| **0.1.8, the public beta** | M5b (one row per station), the four states, the README for strangers, third-party notices (2026-12-30: all but M5b built; M5b waits for 0.1.7's overnight log) | `m5b` |
 | **1.0** | 0.1.8 plus fixes from January's testers; no new feature | – |
 
 **Exit:** a stranger opens the public DMG with no Gatekeeper warning and plays a station; "BBC"
@@ -773,7 +773,7 @@ through the prompt; a log file arrives.
 - [ ] DMG background art
 - [ ] Signing and notarisation in a CI release workflow (`APPLE_*` secrets)
 - [ ] Universal binary (aarch64 + x86_64)
-- [ ] README with screenshots, credits (Natural Earth, radio-browser.info), licence
+- [ ] README with screenshots, credits (Natural Earth, radio-browser.info), licence (the text and the licence done on `m5b`, 0.1.8; the screenshots open)
 - [x] A periodic update check (spike 5 of 0.1.2, 2026-11-03): once a day while running, for 0.1.7
       (2026-12-29); until then a running 0.1.x offered an update only after a relaunch
 - [x] Page-error forwarding (done for 0.1.7, 2026-12-29) (0.1.1's 7b: `window.onerror` and `unhandledrejection` to one Rust
