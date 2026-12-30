@@ -89,12 +89,6 @@ impl OpenError {
 pub(crate) trait OutputOpener: Send + owner::Host {
     /// Open the device `uid`, pinned (no follow); `signal` carries its `DeviceGone` and `Reopen`.
     fn open(&mut self, uid: &str, signal: OutputSignal) -> Result<Opened, OpenError>;
-    /// Whether the device `uid` still exists (`device_by_id`).
-    #[allow(
-        dead_code,
-        reason = "merge B asks it at a default change: gone pauses, present switches"
-    )]
-    fn present(&self, uid: &str) -> bool;
     /// Start the default-output watcher sending on `tx`, seeded with `opened`, the UID of the
     /// output just opened (F6b, OCR finding 5): if the default is another by its first poll, that
     /// is its first report. A no-op while one runs: a running watcher saw the change itself.
@@ -331,6 +325,12 @@ impl owner::Host for DeviceOpener {
             .default_output_device()
             .and_then(|d| uid_of(&d))
     }
+
+    fn present(&self, uid: &str) -> bool {
+        rodio::cpal::default_host()
+            .device_by_id(&device_id(uid))
+            .is_some()
+    }
 }
 
 impl OutputOpener for DeviceOpener {
@@ -370,12 +370,6 @@ impl OutputOpener for DeviceOpener {
             format,
             guard: Box::new(sink),
         })
-    }
-
-    fn present(&self, uid: &str) -> bool {
-        rodio::cpal::default_host()
-            .device_by_id(&device_id(uid))
-            .is_some()
     }
 
     fn start_watch(&mut self, tx: Sender<OutputMsg>, opened: &str) {
@@ -490,8 +484,7 @@ pub(crate) mod owner {
     pub(crate) enum Then {
         /// Open `uid`, not before `not_before` (the fresh-device wait counts from the change).
         Open { uid: String, not_before: Instant },
-        /// Nothing: the session was paused at the loss (merge B; unused by merge A's table).
-        #[allow(dead_code, reason = "merge B wires the loss pause")]
+        /// Nothing: the session was paused at the loss (merge B).
         Pause,
         /// Nothing: the idle close, or a Stop while an open was pending.
         Close,
@@ -632,8 +625,8 @@ pub(crate) mod owner {
         Open { uid: String },
         /// A live, unpaused session shows `Buffering` while the output is away (review R1).
         SessionBuffering,
-        /// The session is paused (merge B's loss).
-        #[allow(dead_code, reason = "merge B wires the loss pause")]
+        /// The device is lost: the session is paused (merge B, D2). Nothing resumes it but the
+        /// user (D3).
         SessionPause,
         /// The session attaches a new `Player` on the new output (plan §3).
         SessionReattach,
@@ -657,19 +650,30 @@ pub(crate) mod owner {
     }
 
     /// The host, asked lazily (the chat's C2, 2026-11-19): only the cells that open "the current
-    /// default" call it (`Closed` + `Play`, `Releasing { Close | Pause }` + `Play`, `Open` +
-    /// `DeviceGone`, and `Seeking` + `Tick` or `Play`, at most [`NO_DEFAULT_HOLD`] long); a `Tick`
+    /// default" ask for it (`Closed` + `Play`, `Releasing { Close | Pause }` + `Play`, and
+    /// `Seeking` + `Tick` or `Play`, at most [`NO_DEFAULT_HOLD`] long), and only a default change
+    /// with a device held or wanted asks whether that one is present (merge B); a `Tick`
     /// while `Waiting` or `Releasing` asks nothing, because `default_output_device()` took
     /// 35–191 ms during exactly that window (R2) and this runs on the engine thread.
     pub(crate) trait Host {
         /// `default_output_device()`'s UID right now, `None` with no output device at all.
         fn current_default(&self) -> Option<String>;
+        /// Whether the output device `uid` exists right now (`device_by_id`, 3–98 µs measured
+        /// 2026-11-09).
+        fn present(&self, uid: &str) -> bool;
     }
 
-    /// The owner's table (plan §2, with reviews R1–R5 and the OCR triage of A1–A3), pure. Merge A's
-    /// loss column: a device that is gone is a switch to the current default with no wait (today's
-    /// F1 outcome through the new path); merge B replaces it with the pause (`Then::Pause`,
-    /// `Action::SessionPause`).
+    /// The owner's table (plan §2, with reviews R1–R5 and the OCR triage of A1–A3), pure.
+    ///
+    /// **A loss or a switch (merge B, D1 to D3).** `DeviceGone` on the open output is a loss. A
+    /// default change is one if the device the owner has (`Open`) or wants (`Then::Open`,
+    /// `Waiting`) no longer exists, and a switch if it does: at the change the list was already
+    /// right in 14 of 14 losses, and the old device still there in every manual switch
+    /// (2026-11-09). A loss releases the output, or drops the pending open, and pauses; the
+    /// device's return only updates `last`. **Never asked of, or decided by, the device being
+    /// released:** after a loss and a new Play it is gone by definition, and a device left by hand
+    /// can go away a moment later (`AirPlay`, ~0.3 s, 4 of 4), so `Releasing` ignores
+    /// `DeviceGone`.
     #[allow(
         clippy::match_same_arms,
         reason = "one fall-through arm per row of the table keeps each row readable on its own"
@@ -761,9 +765,17 @@ pub(crate) mod owner {
 
             // ---- Open -----------------------------------------------------------------------
             (S::Open { uid }, E::DefaultChanged { uid: d, .. }) if *uid == d => unchanged,
-            (S::Open { .. }, E::DefaultChanged { uid: d, fresh }) => {
-                // Merge A: present or gone (merge B asks the host `present(previous)` here and
-                // pauses on gone), the new default is opened; only the wait differs.
+            (S::Open { uid }, E::DefaultChanged { uid: d, fresh }) => {
+                if !host.present(uid) {
+                    return (
+                        S::Releasing {
+                            then: Then::Pause,
+                            last: changed(&d, fresh),
+                            deadline,
+                        },
+                        vec![A::Release, A::SessionPause],
+                    );
+                }
                 (
                     S::Releasing {
                         then: Then::Open {
@@ -784,27 +796,14 @@ pub(crate) mod owner {
                 },
                 vec![A::Release, fail_no_output()],
             ),
-            (S::Open { .. }, E::DeviceGone) => match host.current_default() {
-                Some(d) => (
-                    S::Releasing {
-                        then: Then::Open {
-                            uid: d,
-                            not_before: env.now,
-                        },
-                        last: None,
-                        deadline,
-                    },
-                    vec![A::Release, A::SessionBuffering],
-                ),
-                None => (
-                    S::Releasing {
-                        then: Then::Seek { until: seek_until },
-                        last: None,
-                        deadline,
-                    },
-                    vec![A::Release, A::SessionBuffering],
-                ),
-            },
+            (S::Open { .. }, E::DeviceGone) => (
+                S::Releasing {
+                    then: Then::Pause,
+                    last: None,
+                    deadline,
+                },
+                vec![A::Release, A::SessionPause],
+            ),
             (S::Open { uid }, E::Reopen) => (
                 S::Releasing {
                     then: Then::Open {
@@ -831,6 +830,15 @@ pub(crate) mod owner {
             // only records the change (OCR a3-5: the slot is empty, nothing may open on it).
             (S::Releasing { then, deadline, .. }, E::DefaultChanged { uid: d, fresh }) => {
                 match then {
+                    // The device wanted is gone before it was opened.
+                    Then::Open { uid, .. } if *uid != d && !host.present(uid) => (
+                        S::Releasing {
+                            then: Then::Pause,
+                            last: changed(&d, fresh),
+                            deadline: *deadline,
+                        },
+                        vec![A::SessionPause],
+                    ),
                     Then::Open { .. } | Then::Seek { .. } => (
                         S::Releasing {
                             then: Then::Open {
@@ -940,6 +948,14 @@ pub(crate) mod owner {
 
             // ---- Waiting --------------------------------------------------------------------
             (S::Waiting { uid, .. }, E::DefaultChanged { uid: d, .. }) if *uid == d => unchanged,
+            (S::Waiting { uid, .. }, E::DefaultChanged { uid: d, fresh }) if !host.present(uid) => {
+                (
+                    S::Closed {
+                        last: changed(&d, fresh),
+                    },
+                    vec![A::SessionPause],
+                )
+            }
             (S::Waiting { .. }, E::DefaultChanged { uid: d, fresh }) => (
                 S::Waiting {
                     uid: d.clone(),
@@ -1007,6 +1023,7 @@ mod owner_tests {
     //! cell, named `row_column`. Every test says the mutation that fails it. Times are explicit
     //! `Instant`s, so no test sleeps.
 
+    use std::cell::RefCell;
     use std::time::{Duration, Instant};
 
     use std::sync::LazyLock;
@@ -1016,12 +1033,46 @@ mod owner_tests {
         OutputState as S, RELEASE_STUCK_MESSAGE, Then, decide_output as decide_with,
     };
 
-    /// A host whose default is scripted; the speakers unless a test says otherwise.
+    /// A host whose default is scripted, on which every device is present.
     struct Scripted(Option<&'static str>);
 
     impl Host for Scripted {
         fn current_default(&self) -> Option<String> {
             self.0.map(str::to_string)
+        }
+
+        fn present(&self, _uid: &str) -> bool {
+            true
+        }
+    }
+
+    /// A host with `gone` missing from its devices, that records which it was asked about.
+    struct Missing {
+        gone: &'static str,
+        asked: RefCell<Vec<String>>,
+    }
+
+    impl Missing {
+        fn new(gone: &'static str) -> Self {
+            Self {
+                gone,
+                asked: RefCell::new(Vec::new()),
+            }
+        }
+
+        fn asked(&self) -> Vec<String> {
+            self.asked.borrow().clone()
+        }
+    }
+
+    impl Host for Missing {
+        fn current_default(&self) -> Option<String> {
+            panic!("a loss asked for the default: nothing is to be opened")
+        }
+
+        fn present(&self, uid: &str) -> bool {
+            self.asked.borrow_mut().push(uid.into());
+            uid != self.gone
         }
     }
 
@@ -1032,6 +1083,10 @@ mod owner_tests {
     impl Host for Unasked {
         fn current_default(&self) -> Option<String> {
             panic!("the owner asked the host in a cell that does not open the current default")
+        }
+
+        fn present(&self, _uid: &str) -> bool {
+            panic!("the owner asked whether a device is present outside a default change")
         }
     }
 
@@ -1054,10 +1109,17 @@ mod owner_tests {
         (state, actions)
     }
 
-    /// Every cell is decided against the host that must not be asked, except the ones that open
-    /// the current default, which name their host.
+    /// Every cell is decided against the host that must not be asked, except a default change
+    /// (merge B: it asks whether the previous device is there; here it is, and the cells where it
+    /// is gone are `a_default_change_with_the_previous_device_gone_is_a_loss`'s) and the ones that
+    /// open the current default, which name their host.
     fn decide_output(state: &S, ev: E, env: &Env) -> (S, Vec<A>) {
-        any_deadline(decide_with(state, ev, env, &Unasked))
+        let host: &dyn Host = if matches!(ev, E::DefaultChanged { .. }) {
+            &Missing::new("")
+        } else {
+            &Unasked
+        };
+        any_deadline(decide_with(state, ev, env, host))
     }
 
     fn decide_on(state: &S, ev: E, env: &Env, default: Option<&'static str>) -> (S, Vec<A>) {
@@ -1249,7 +1311,8 @@ mod owner_tests {
     fn a_release_past_its_deadline_is_given_up() {
         let t = Instant::now();
         let hp = change(HP, false, t);
-        let (released, _) = decide_with(&open("spk"), changed(HP, false), &env(t), &Unasked);
+        let (released, _) =
+            decide_with(&open("spk"), changed(HP, false), &env(t), &Missing::new(""));
         let at = |deadline: Instant, then: Then, last: Option<Change>| S::Releasing {
             then,
             last,
@@ -1263,7 +1326,7 @@ mod owner_tests {
         // Kept across the release's later events.
         let t1 = t + Duration::from_secs(1);
         for ev in [changed("bt", false), E::Stop, E::IdleClose, E::NoDefault] {
-            let (s, _) = decide_with(&released, ev.clone(), &env(t1), &Unasked);
+            let (s, _) = decide_with(&released, ev.clone(), &env(t1), &Missing::new(""));
             assert!(
                 matches!(s, S::Releasing { deadline, .. } if deadline == t + LIMIT),
                 "{ev:?} moved the deadline: {s:?}"
@@ -1312,10 +1375,10 @@ mod owner_tests {
     }
 
     /// F6a (OCR finding 7): one read of "no default output" is not believed. **What it pins:**
-    /// the three cells that ask the host (`Closed` + `Play`, `Open` + `DeviceGone`, `Releasing {
-    /// Close | Pause }` + `Play`), on `None`, look for a default until `now + no_default_hold`
-    /// and fail nothing; the open output is released first and a playing session shows
-    /// `Buffering`; `last` is kept. **Fails if** any of them is `Fail` on the one read (the
+    /// the two cells that ask the host for the default (`Closed` + `Play`, `Releasing { Close |
+    /// Pause }` + `Play`), on `None`, look for one until `now + no_default_hold` and fail nothing;
+    /// `last` is kept. (`Open` + `DeviceGone` was the third until merge B: a loss opens nothing.)
+    /// **Fails if** either of them is `Fail` on the one read (the
     /// unfixed table: F3's false `No audio output found`, through another door).
     #[test]
     fn one_read_of_no_default_is_looked_for_not_failed() {
@@ -1324,13 +1387,6 @@ mod owner_tests {
         assert_eq!(
             decide_on(&S::Closed { last: hp.clone() }, E::Play, &env(t), None),
             (seeking(t + HOLD, hp.clone()), vec![])
-        );
-        assert_eq!(
-            decide_on(&open(HP), E::DeviceGone, &env(t), None),
-            (
-                releasing(Then::Seek { until: t + HOLD }, None),
-                vec![A::Release, A::SessionBuffering]
-            )
         );
         for then in [Then::Close, Then::Pause] {
             assert_eq!(
@@ -1540,12 +1596,13 @@ mod owner_tests {
         );
     }
 
-    /// Open row (R4, R5; merge A's loss column). **Fails if** a change to the held UID moves
-    /// anything, if a switch to a fresh device does not wait 3 s from the change (mutation:
-    /// `not_before: now`), if one to an existing device waits, if the release does not come
-    /// first with the session's `Buffering` (R1), if a rate change does not reopen the same UID at
-    /// once, if no default at all waits instead of failing, if a Play, Pause or Stop touches the
-    /// open output, or if the idle close does not release it.
+    /// Open row (R4, R5; merge B's loss column for `DeviceGone`). **Fails if** the held device gone
+    /// opens the current default (merge A's table: the station on the speakers), if a change to the
+    /// held UID moves anything, if a switch to a fresh device does not wait 3 s from the change
+    /// (mutation: `not_before: now`), if one to an existing device waits, if the release does not
+    /// come first with the session's `Buffering` (R1), if a rate change does not reopen the same
+    /// UID at once, if no default at all waits instead of failing, if a Play, Pause or Stop touches
+    /// the open output, or if the idle close does not release it.
     #[test]
     fn open_switches_reopens_on_a_rate_change_and_releases_on_idle() {
         let t = Instant::now();
@@ -1582,20 +1639,13 @@ mod owner_tests {
                 vec![A::Release, fail_no_output()]
             )
         );
-        // Merge A: the held device gone = a switch to the current default, now.
+        // The held device gone is a loss (merge B): released, the session paused, the host not
+        // asked.
         assert_eq!(
-            decide_on(&open(HP), E::DeviceGone, &env(t), Some("spk")),
+            decide_output(&open(HP), E::DeviceGone, &env(t)),
             (
-                releasing_open("spk", t),
-                vec![A::Release, A::SessionBuffering]
-            )
-        );
-        // No default read at the loss: released, and looked for (F6a, finding 7).
-        assert_eq!(
-            decide_on(&open(HP), E::DeviceGone, &env(t), None),
-            (
-                releasing(Then::Seek { until: t + HOLD }, None),
-                vec![A::Release, A::SessionBuffering]
+                releasing(Then::Pause, None),
+                vec![A::Release, A::SessionPause]
             )
         );
         for ev in [E::Play, E::Pause, E::Stop, E::Dropped, E::Tick] {
@@ -1803,6 +1853,102 @@ mod owner_tests {
                 "{ev:?}"
             );
         }
+    }
+
+    /// Merge B, B3: the default moved and the device the owner has, or wants, is gone: a loss.
+    /// **What it pins:** `Open` releases with `Then::Pause` and pauses; a pending open (`Releasing
+    /// { Open }`, `Waiting`) is dropped with the session paused; the change is kept in `last` (a
+    /// Play on that device waits out its fresh window, F9); the device asked about is the one held
+    /// or wanted, once, and never the new default. **Fails if** any of the three switches (merge
+    /// A's table: the station goes on through the speakers), or if the new default is asked about.
+    #[test]
+    fn a_default_change_with_the_previous_device_gone_is_a_loss() {
+        let t = Instant::now();
+        let spk = change("spk", false, t);
+        let rows = [
+            (
+                open(BT),
+                releasing(Then::Pause, spk.clone()),
+                vec![A::Release, A::SessionPause],
+            ),
+            (
+                releasing_open(BT, t),
+                releasing(Then::Pause, spk.clone()),
+                vec![A::SessionPause],
+            ),
+            (
+                waiting(BT, t + WAIT, false),
+                S::Closed { last: spk.clone() },
+                vec![A::SessionPause],
+            ),
+        ];
+        for (state, next, actions) in rows {
+            let host = Missing::new(BT);
+            assert_eq!(
+                any_deadline(decide_with(&state, changed("spk", false), &env(t), &host)),
+                (next, actions),
+                "{state:?}"
+            );
+            assert_eq!(host.asked(), [BT], "{state:?}");
+        }
+    }
+
+    /// Merge B, B3 (D3): after a loss nothing resumes by itself. **Fails if** the device's return,
+    /// macOS moving its default back to it, opens anything or asks the host, in the release or once
+    /// closed.
+    #[test]
+    fn a_lost_devices_return_opens_nothing() {
+        let t = Instant::now();
+        for (state, next) in [
+            (
+                releasing(Then::Pause, None),
+                releasing(Then::Pause, change(BT, true, t)),
+            ),
+            (
+                S::closed(),
+                S::Closed {
+                    last: change(BT, true, t),
+                },
+            ),
+        ] {
+            assert_eq!(
+                any_deadline(decide_with(&state, changed(BT, true), &env(t), &Unasked)),
+                (next, vec![]),
+                "{state:?}"
+            );
+        }
+    }
+
+    /// Merge B, B3: the question is never about the device being released. **What it pins:** the
+    /// headphones lost (`DeviceGone`), a Play inside the release (the speakers wanted now), then a
+    /// late `DefaultChanged` to a third device: the speakers are asked about, they are there, and
+    /// the owner follows; a `DeviceGone` of the released headphones there changes nothing (leaving
+    /// `AirPlay` by hand removes the device ~0.3 s after the switch, 4 of 4, 2026-11-09). **Fails
+    /// if** the released device is asked about (mutation: `host.present(BT)` in the `Releasing`
+    /// cell: it is gone, and what the user just started is paused), or if the released device's
+    /// own `DeviceGone` pauses.
+    #[test]
+    fn a_play_after_a_loss_is_not_paused_by_the_lost_device() {
+        let t = Instant::now();
+        let (lost, _) = decide_with(&open(BT), E::DeviceGone, &env(t), &Unasked);
+        let (wanted, _) = decide_with(&lost, E::Play, &env(t), &Scripted(Some("spk")));
+        assert_eq!(
+            any_deadline((wanted.clone(), vec![])).0,
+            releasing_open("spk", t)
+        );
+        let host = Missing::new(BT);
+        assert_eq!(
+            any_deadline(decide_with(&wanted, changed("hdmi", false), &env(t), &host)),
+            (
+                releasing_open_last("hdmi", t, change("hdmi", false, t)),
+                vec![A::SessionBuffering]
+            )
+        );
+        assert_eq!(host.asked(), ["spk"]);
+        assert_eq!(
+            decide_with(&wanted, E::DeviceGone, &env(t), &Unasked),
+            (wanted.clone(), vec![])
+        );
     }
 
     /// The chat's C1 (2026-11-19): a `Play` opens the **current default**; `last` only supplies

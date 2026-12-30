@@ -34,7 +34,8 @@ export default function Transport({ station }: Props) {
   // outcomes arrive as `playback:state` events.
   //
   // `reconnecting` reads as the list's row reads it — audible, Rust's to recover (the backoff,
-  // `.claude/rules/audio.md` 4): Pause offered but disabled, Stop offered, no Play. A Play here would
+  // `.claude/rules/audio.md` 4): Pause and Stop offered, no Play. Pause works in every in-flight
+  // state (merge B, D2): Rust holds `paused` through the connect, the attach and a reconnect. A Play here would
   // be a new `play` call — a new session, a reset backoff and a second vote on its first
   // `Playing` (`/code-review` finding 3, 2026-09-23; Transport.test.tsx).
   const report = (what: string) => (e: unknown) => setLastError(`${what}: ${describeError(e)}`);
@@ -52,7 +53,7 @@ export default function Transport({ station }: Props) {
         state.kind === "buffering" ||
         state.kind === "connecting" ||
         state.kind === "reconnecting" ? (
-          <button type="button" onClick={() => audio.pause()} disabled={state.kind !== "playing"}>
+          <button type="button" onClick={() => audio.pause()}>
             Pause
           </button>
         ) : state.kind === "paused" ? (

@@ -93,7 +93,7 @@ pub mod events {
     /// The selected country's dots were installed (M4c): after a `map_select`, or after a refresh
     /// of its list landed. No payload: the page pulls, and the frame comes at the view it has.
     pub const MAP_CHANGED: &str = "map:changed";
-    /// The launch's one update check found a newer version (M6-lite commit 4b). Payload
+    /// An update check (at launch, then daily) found a newer version (M6-lite commit 4b). Payload
     /// `UpdateAvailable { version, notes }`; the page shows the line and, on a click, calls
     /// `update_install`. Never emitted when the check fails or finds nothing.
     pub const UPDATE_AVAILABLE: &str = "update:available";
@@ -203,6 +203,7 @@ pub fn run() {
         // The in-app update (commit 4b): the plugin reads `plugins.updater` from the config; the
         // check and the install are Rust's (`updater.rs`), so no capability names it.
         .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(commands::page::PageErrors::default())
         // Tray menu items. Listeners run in the event loop, on the main thread
         // (tauri 2.11.5 `app.rs:2588-2598`).
         .on_menu_event(tray::on_menu_event)
@@ -396,6 +397,7 @@ pub fn run() {
             commands::stations::remove_favourite,
             commands::stations::list_recents,
             commands::updater::update_install,
+            commands::page::page_error,
             #[cfg(debug_assertions)]
             measure::measure_report,
         ])

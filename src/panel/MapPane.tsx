@@ -436,6 +436,8 @@ export default function MapPane({ band, country, countryName, playingUuid, onHit
   }, [push, zoom]);
 
   const frame: Frame | null = reply?.status === "frame" ? (reply.frame ?? null) : null;
+  const canZoomIn = reply?.can_zoom_in ?? false;
+  const canZoomOut = reply?.can_zoom_out ?? false;
   const message = reply ? statusMessage(reply.status) : null;
   // MT (decision 5): stations, none of them located.
   const noLocations = frame !== null && frame.stats.stations_total > 0 && frame.stats.stations_located === 0;
@@ -557,13 +559,26 @@ export default function MapPane({ band, country, countryName, playingUuid, onHit
           "No country": there is no frame to zoom (M5a part 2). */}
       {reply?.status !== "no_country" && (
         <div className={styles.controls} role="group" aria-label="Zoom">
-          <button type="button" aria-label="Zoom out" onClick={() => zoom(-1)}>
+          {/* Rust says when the view can go no further. `aria-disabled` and not `disabled`: WebKit
+              takes the focus from a button that is disabled, and `+` pressed by keyboard down to
+              the floor would leave it nowhere. */}
+          <button
+            type="button"
+            aria-label="Zoom out"
+            aria-disabled={!canZoomOut}
+            onClick={() => canZoomOut && zoom(-1)}
+          >
             −
           </button>
           <button type="button" aria-label="Fit the country" onClick={fit}>
             fit
           </button>
-          <button type="button" aria-label="Zoom in" onClick={() => zoom(1)}>
+          <button
+            type="button"
+            aria-label="Zoom in"
+            aria-disabled={!canZoomIn}
+            onClick={() => canZoomIn && zoom(1)}
+          >
             +
           </button>
         </div>

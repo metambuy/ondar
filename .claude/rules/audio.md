@@ -55,8 +55,12 @@ in ONDAR.md under the section named.
    default" is never believed, by the watcher or by the owner, which asks again on its `Tick`).
    **A release whose drop does not return in 5 s is given up** (`RELEASE_LIMIT`: the dispose is
    three HAL calls with no timeout): a WARN, and `Error { code: Device }` if a session was waiting
-   for the open. cpal's `DeviceNotAvailable` on the pinned stream is a loss: **until merge B**
-   it is a switch to the current default with no wait (F1's outcome); merge B makes it the pause.
+   for the open. **A lost device pauses** (merge B): cpal's `DeviceNotAvailable`
+   on the pinned stream, or a default change with the device held or wanted gone from the list
+   (`Host::present`; one still there is a switch). The output is released and nothing opens it again
+   but Resume or a play, not the device's return. Resume opens the current default and reconnects
+   live, with no second `Started`. `Releasing` ignores `DeviceNotAvailable`: a device left by hand
+   may go away just after the switch (`AirPlay`, ~0.3 s).
    `StreamInvalidated` (a nominal-rate change; cpal pauses the stream) reopens the same device.
    7d's stall WARN (5 s `Playing` with nothing pulled) still reopens, once per episode
    (`stall_reopen`'s latch, cleared only by a pull), through the same path. **Closed after 30 s
@@ -66,6 +70,9 @@ in ONDAR.md under the section named.
    next play reopens it. **A session `Paused` for 30 s is ended** (`cancel_session` before the slot empties)
    and its `Play` parked; it stays `Paused`, and Resume replays it as a fresh session
    (`Connecting` → `Buffering` → `Playing`); Stop or a play forgets it. The close writes no state.
+   A session's end closes its connection even with the 256 KB buffer full: `stream::Reader`'s drop
+   cancels and then reads until the download task has seen it (`stream-download` 0.24.4 parks there
+   without looking at its cancellation; re-check at each release).
    (M5e1; "Beta item 1 A: the output owner")
 2. **Ondar owns all reconnects** (own `Backoff` + a fresh `stream::open()`): stream-download's
    internal reconnect splices byte 0 onto a live mount. The one bounded exception: it stays live
@@ -83,8 +90,9 @@ in ONDAR.md under the section named.
    keep the filter state (no click). No makeup gain; the soft-clip (identity below 0.95, ceiling
    1.0) is the last operation inside `Equalizer` and cannot be bypassed.
 7. **The click endpoint, once per session**, on the first `Playing` of the session a `play` began
-   (`EngineEvent::Started`). A resume's replay after a paused close is a resume: no `Started`
-   (`begin_session(…, true)`). Write, liveness and flag are decided under one lock. **Every session
+   (`EngineEvent::Started`). A resume's replay after a paused close begins with `started` as
+   the ended session left it (`Parked`): no second `Started` for one that had played, the one it
+   still owes for one paused before it ever played. Write, liveness and flag are decided under one lock. **Every session
    event goes through `SessionCtx::emit` → `Shared::emit_from`** (generation-gated); a new event
    must choose, and an event from the audio path (a spectrum, were one ever built; M5d was dropped
    2026-12-13) must **not** take that lock.
@@ -106,6 +114,14 @@ in ONDAR.md under the section named.
 13. **State changes go through `decide_tick`** (pure, at the bottom of `engine.rs`); do not route
     transitions around it. Buffering supervision lives on the engine thread, never the decode loop.
     **The output's transitions go through `decide_output`** (pure, `output::owner`), the same way.
+    **`Paused` holds** (merge B, 2026-12-29): while the user has paused, a session's own
+    `Buffering`, `Playing` and `Reconnecting` land as `Paused`, decided inside
+    `Shared::write_with` under the session lock and only for writes that carry a generation;
+    `Error` lands. A Resume then shows what the session has: no ring, `Connecting`; a ring,
+    `Buffering` or `Playing` by the invariant in 1, and an empty ring is `Buffering` with the `Player`
+    held (its underrun is already counted, so nothing would correct a `Playing`). `resume` asks for
+    `Paused` before it lowers the flag, and leaves an `Error`. A session is attached to nothing (`attached`
+    0) from its stream's end to the reconnect's attach.
 14. **The per-sample DSP path** (`ring.rs`, `eq.rs`) has no allocation, lock, log or panic shape
     outside `#[cfg(test)]`.
 15. **No `log::` / `tracing::` call site in the Source chain the audio callback pulls** (ring

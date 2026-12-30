@@ -436,6 +436,11 @@
   border-radius: var(--map-inset-radius);
 }
 
+/* A zoom button at its limit (0.1.7): `aria-disabled`, so it keeps the focus (`MapPane.tsx`). */
+.controls > button[aria-disabled="true"] {
+  color: var(--map-controls-fg-off);
+}
+
 /* The magnifier (M5a commit 7): a line drawing in the button's text colour, so both appearances
    and the disabled state follow the native button. */
 .icon {

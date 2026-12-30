@@ -725,7 +725,7 @@ pub(crate) async fn open(
         .map_err(|e| network(format!("HLS reader: {e}")))?;
 
     Ok(OpenedStream {
-        reader,
+        reader: crate::stream::Reader::new(reader),
         kind: crate::stream::SourceKind::Hls,
         metaint: None,
         content_type: Some(content_type.unwrap_or_else(|| "audio/aac".to_string())),

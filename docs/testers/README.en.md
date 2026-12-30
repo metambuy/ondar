@@ -18,7 +18,7 @@ Country list, station list with search, play and pause, volume, favourites and r
 
 ## What is not there yet (no need to report these)
 
-On small countries (Belgium, Switzerland, Malta, most islands) the map's zoom buttons do little or nothing yet. The next and previous media keys do nothing yet, and the volume keys change the Mac's volume, not Ondar's slider. If a Bluetooth speaker or headphones lose their connection, Ondar may keep playing through the Mac's speakers; a fix is planned. Plugging headphones into the jack while playing pauses the sound for about three seconds, then it continues in them. No sleep timer. The menu bar icon does not animate while playing. Some streams will not play: HE-AAC v2 and Opus streams, and some stations whose stream is simply down. When a stream fails, the app says so; if it does not, tell me.
+On small countries (Belgium, Switzerland, Malta, most islands) the map zooms little or not at all; a greyed-out − or + means it can go no further. The next and previous media keys do nothing yet, and the volume keys change the Mac's volume, not Ondar's slider. If your headphones or speaker disconnect while a station plays, Ondar pauses; press play to go on through the Mac's speakers. Plugging headphones into the jack while playing pauses the sound for about three seconds, then it continues in them. No sleep timer. The menu bar icon does not animate while playing. Some streams will not play: HE-AAC v2 and Opus streams, and some stations whose stream is simply down. When a stream fails, the app says so; if it does not, tell me.
 
 One known problem, seen on my Mac and not explained yet: right after you choose a country, typing in the search may do nothing, and the letters may go to the app you were using before. Close the popover and open it again. If this happens to you, tell me which app that was.
 
@@ -40,7 +40,7 @@ What leaves your Mac:
 
 - The radio streams you play. The station's server sees your IP address, as with any player.
 - Requests to the station directory, radio-browser.info: country and station lists, the whole station directory when you search (at most weekly; what you type stays on your Mac), and one "click" for each station you start, which the directory asks apps to send so it can count plays. Ondar finds a directory server through macOS's normal name lookup, as other apps do.
-- One update check each time Ondar starts, to cdn.crabnebula.app (CrabNebula hosts Ondar's releases). It sends the version you run and your Mac's platform (macOS, Apple silicon).
+- One update check each time Ondar starts, and once a day while it runs, to cdn.crabnebula.app (CrabNebula hosts Ondar's releases). It sends the version you run and your Mac's platform (macOS, Apple silicon).
 
 No analytics, no crash reports, no account.
 

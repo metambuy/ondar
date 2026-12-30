@@ -28,6 +28,12 @@ stores the `Station` and sends its `Play` under one lock, then emits `playback:s
 key takes the same path. The page mirrors `playback:station` and `get_station` (on mount, `null`
 before the first play) and never names the row it clicked.
 
+**A media key or a headset's button** (`now_playing::on_remote`, merge B): the shell decides only
+whether a Toggle or a Play with nothing under way (`Idle`, `Error`) replays the station playing;
+every other press goes to the engine as `Pause`, `Resume` or `TogglePlayPause`, and the engine
+resolves it on its own thread. A Pause counts in every state with a session, from every source; the
+transport's Pause is enabled in all of them.
+
 EQ changes are **not** ordered against `play`/`stop`: gains live on the engine handle and outlive
 any session.
 
@@ -35,6 +41,10 @@ any session.
 (Rust lays out, applies or refuses), `panel_layout_committed(generation)` (the D3 round trip: Rust
 completes a show or resize only when the page reports the generation; a 250 ms fallback, and
 `trigger=fallback` on a healthy page is a defect), `panel_view_back`, `get_panel_layout`.
+
+**Page errors** (`commands/page.rs`, `src/pageErrors.ts`): `page_error(message, source, line)` logs an
+uncaught error or unhandled rejection at WARN, one line cut to 500 characters, 20 per process. The
+page takes the text fields' content out first and sends a command's rejection by its code alone.
 
 **Stations** (`commands/stations.rs`), all `async` messages to the service's DB thread:
 `list_countries`, `list_stations`, `search(query, scope, limit)` (M5a part 2: the best rows

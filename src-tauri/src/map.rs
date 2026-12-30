@@ -84,6 +84,10 @@ pub struct MapReply {
     /// With `Frame`: the clamped view the frame was made at, and the frame.
     pub view: Option<View>,
     pub frame: Option<Frame>,
+    /// Whether `+` and `−` can still change the view (`Store::zoom_room`): the page greys out the
+    /// one that cannot. Both `false` with no frame.
+    pub can_zoom_in: bool,
+    pub can_zoom_out: bool,
 }
 
 /// What `map_hit` answers: the dot's stations (uuids, list order), their count and the dot's
@@ -238,6 +242,8 @@ impl Session {
                 band,
                 view: None,
                 frame: None,
+                can_zoom_in: false,
+                can_zoom_out: false,
             }))
         };
         let Some(store) = store else {
@@ -416,12 +422,15 @@ pub fn frame_reply(
     dots: &Gathered,
 ) -> MapReply {
     let frame = store.frame_dots(country, pane, view, dots);
+    let (can_zoom_in, can_zoom_out) = store.zoom_room(country, pane, view);
     MapReply {
         seq,
         status: MapStatus::Frame,
         band: Some(band),
         view: Some(view),
         frame,
+        can_zoom_in,
+        can_zoom_out,
     }
 }
 
@@ -770,6 +779,30 @@ mod session_tests {
             .pull_sync(Some(s), band(300.0), inputs([99.0, 99.0], 1, true))
             .unwrap();
         assert_eq!(r.view, Some(s.fit(us, &pane300).unwrap()), "fit wins");
+    }
+
+    /// The zoom buttons' limits (0.1.7). **What it pins**, at both band heights: France can only
+    /// go in at the fit, both ways one step in, and only out at the 1.5 km/pt floor; the Faroe
+    /// Islands, whose fit is the floor, neither way; a reply with no frame, neither. **Fails if**
+    /// a limit is off by a step, or if the two are swapped.
+    #[test]
+    fn a_frame_says_whether_the_view_can_go_further() {
+        let s = store();
+        for h in [178.0, 300.0] {
+            let mut ses = Session::default();
+            let mut room = |code: &str, zoom: i32| {
+                ses.select(Some(s), code);
+                let r = ses
+                    .pull_sync(Some(s), band(h), inputs([0.0, 0.0], zoom, false))
+                    .unwrap();
+                (r.can_zoom_in, r.can_zoom_out)
+            };
+            assert_eq!(room("FR", 0), (true, false), "at the fit, {h}");
+            assert_eq!(room("FR", 1), (true, true), "one step in, {h}");
+            assert_eq!(room("FR", 20), (false, true), "at the floor, {h}");
+            assert_eq!(room("FO", 0), (false, false), "no range, {h}");
+            assert_eq!(room("XX", 0), (false, false), "no map, {h}");
+        }
     }
 
     /// Pan deltas sum across pulls and apply once at the new scale, y down on the pane; at the

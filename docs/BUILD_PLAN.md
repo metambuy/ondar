@@ -469,7 +469,7 @@ feel more like a map; rivers too (D-map).
       check of the country list; the selected country's own name is not wanted there). Not 0.1.2.
 - [ ] The B5 fix.
 - [ ] Finer levels for frames finer than 1.5 km/pt (F7, 2026-11-04), the floor set from Natural
-      Earth 10m's measured vertex spacing; the zoom controls show their limits.
+      Earth 10m's measured vertex spacing; the zoom controls show their limits (done for 0.1.7, 2026-12-29).
 - [ ] **Review F3 of M5a part 1** (2026-12-13), decided here: dots whose centres lie closer than
       r1 + r2 at the 1.5 km/pt floor are cut at every zoom (their stations are in the list). The
       finer levels move the floor; decide then whether the cut stays or the floor keeps them.
@@ -592,6 +592,10 @@ state has a test.
   the logs). That neither explains nor fixes it: a failure in 1 launch of 5 would pass such a test about
   one time in three. If it is seen: note the frontmost app and whether it was the first show after the
   launch.
+- **0.1.7's review backlog** (2026-12-29, `_handover/v017-code-review-triage-2026-12-29.md`): leaving
+  AirPlay by hand can pause instead of playing on. The fix: the watcher's event carries whether the
+  previous device was in its own snapshot, and a `DeviceNotAvailable` just after a default change is
+  part of the switch. An extra pause, never silence; accepted as a known gap on 2026-11-11.
 - **M5a part 2's review backlog** (2026-12-28, `_handover/m5a2-code-review-2026-12-28.md`; F1, F2, F4, F5,
   F6 and F8 fixed before the merge):
   - F3: the directory is deduplicated across countries (`directory.rs`, `filter::rank` over all rows), so
@@ -627,7 +631,8 @@ never `Playing` in silence; built 2026-11-19 on `lost-device`, hardened by F4–
 reviews (2026-11-23/27), **released as 0.1.4 on 2026-11-27 and merged, tag `beta1a-done`**; ONDAR.md,
 "Release 0.1.4"); then **M5a**, part 1 done, **released as 0.1.5 on 2026-12-13 and merged, tag `m5a1-done`** (ONDAR.md, "Release 0.1.5"),
 then **M5a part 2** (the search across countries), **released as 0.1.6 on 2026-12-29 and merged,
-tag `m5a2-done`** (ONDAR.md, "Release 0.1.6"); then **B, the pause rules**: Ondar pausing
+tag `m5a2-done`** (ONDAR.md, "Release 0.1.6"); then **B, the pause rules** (built 2026-12-29 on `pause-rules`, for
+0.1.7; ONDAR.md, "Beta item 1 B"): Ondar pausing
 itself when the previous output device no longer exists, on every output type, a manual switch
 playing on (the Step 0 of 2026-11-09: the device list is current at the change, 14 of 14 losses), a
 pause from any source in any state with a session, and with it the M5e1 review's findings 1, 2, 4,
@@ -643,15 +648,23 @@ and third-party licence notices.
 **Out, after the beta:** M5c; the rest of M5e; the universal binary, DMG art and CI release
 workflow.
 
-**Open, each decided before the beta:** the licence (`src-tauri/Cargo.toml` says MIT and the repo
-root has no `LICENSE` file); where strangers report problems; the minimum macOS (`12.0` is declared
-and has not been tested on 12).
+**Decided 2026-12-29** (the three lines that were open here): the licence is **MIT**, published under
+Martín's own name (`LICENSE` at the root); strangers report problems through **GitHub Issues**; the
+minimum macOS stays **`12.0`**, and the README says it is tested on macOS 26 only.
+
+**The way to 1.0 (Martín, 2026-12-29):** the whole scope above, in two releases.
+
+| Release | Holds | Branch |
+|---|---|---|
+| **0.1.7** | merge B (the lost-device pause and the pause rules), the daily update check, zoom buttons that show their limits, page errors in the log, `LICENSE` | `pause-rules` |
+| **0.1.8, the public beta** | M5b (one row per station), the four states, the README for strangers, third-party notices | `m5b` |
+| **1.0** | 0.1.8 plus fixes from January's testers; no new feature | – |
 
 **Exit:** a stranger opens the public DMG with no Gatekeeper warning and plays a station; "BBC"
 reaches BBC stations in one action; a beta install receives the next version through the prompt;
 a Mac-ended Bluetooth disconnect pauses Ondar and a manual output
 switch does not; the second tester's feedback is read and `m6lite-done` tagged; one overnight run with sleep and no
-wedge, its log read; every Open line above decided.
+wedge, its log read.
 
 ---
 
@@ -761,9 +774,9 @@ through the prompt; a log file arrives.
 - [ ] Signing and notarisation in a CI release workflow (`APPLE_*` secrets)
 - [ ] Universal binary (aarch64 + x86_64)
 - [ ] README with screenshots, credits (Natural Earth, radio-browser.info), licence
-- [ ] A periodic update check (spike 5 of 0.1.2, 2026-11-03): the check runs once per launch, so a
-      running 0.1.x offers an update only after a relaunch
-- [ ] Page-error forwarding (0.1.1's 7b: `window.onerror` and `unhandledrejection` to one Rust
+- [x] A periodic update check (spike 5 of 0.1.2, 2026-11-03): once a day while running, for 0.1.7
+      (2026-12-29); until then a running 0.1.x offered an update only after a relaunch
+- [x] Page-error forwarding (done for 0.1.7, 2026-12-29) (0.1.1's 7b: `window.onerror` and `unhandledrejection` to one Rust
       command that logs at WARN): dropped from 0.1.1 on 2026-10-26 because the F1 reads showed the
       page alive; kept for testers in general
 

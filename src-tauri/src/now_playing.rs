@@ -27,8 +27,9 @@ struct Inner {
     /// Play replays it, and so does a key, A1). `None` until the first play: nothing is published
     /// before it, so a launch never takes the media keys from another app.
     station: Option<Station>,
-    /// The live ICY title, cleared on `State(Connecting)`: the engine's channel orders that
-    /// against the old session's last `Metadata` (a clear in `play` could be overtaken by it).
+    /// The live ICY title, cleared by a play, and again on `State(Connecting)`: the engine's
+    /// channel orders that against the old session's last `Metadata`, which can overtake the
+    /// play's own clear.
     icy_title: Option<String>,
     /// The engine's state as the forwarder last saw it.
     state: PlaybackState,
@@ -74,39 +75,25 @@ pub enum Action {
     Send(AudioCommand),
     /// Replay the current station through [`play`].
     PlayStation(Station),
-    /// Handled, nothing to do (`Success`): the key must not pass on to another app while Ondar
-    /// is connecting.
-    Ignore,
     /// No current station (`NoActionableNowPlayingItem`): the system may pass the key on.
     NothingToPlay,
 }
 
 /// A remote command against the engine's state and the current station (A1: the last a play
-/// named in this process, or none). `Idle` / `Error` replay the station; `Paused` resumes
-/// (Toggle as `TogglePlayPause`, resolved on the engine thread, decision 4); `Playing` pauses;
-/// the in-flight states (`Connecting`, `Buffering`, `Reconnecting`) ignore every command, as the
-/// transport does (Q3). A `Paused` whose session the paused close ended is the same `Paused`.
+/// named in this process, or none). The shell decides one thing, because the station is its own:
+/// with nothing under way (`Idle`, `Error`) a Toggle or a Play replays the station. Everything
+/// else goes to the engine as it is (merge B, D2): Play as `Resume`, Toggle as `TogglePlayPause`
+/// (decision 4), Pause as `Pause`, each resolved on the engine thread against its own state, where
+/// one that has nothing to do does nothing. `state` is a snapshot and may be stale (finding 4); a
+/// Pause never depends on it.
 pub fn on_remote(cmd: Remote, state: &PlaybackState, station: Option<&Station>) -> Action {
     match (state, cmd) {
         (PlaybackState::Idle | PlaybackState::Error { .. }, Remote::Toggle | Remote::Play) => {
             station.map_or(Action::NothingToPlay, |s| Action::PlayStation(s.clone()))
         }
-        (PlaybackState::Paused | PlaybackState::Playing, Remote::Toggle) => {
-            Action::Send(AudioCommand::TogglePlayPause)
-        }
-        (PlaybackState::Paused, Remote::Play) => Action::Send(AudioCommand::Resume),
-        (PlaybackState::Playing, Remote::Pause) => Action::Send(AudioCommand::Pause),
-        (
-            PlaybackState::Idle | PlaybackState::Error { .. } | PlaybackState::Paused,
-            Remote::Pause,
-        )
-        | (PlaybackState::Playing, Remote::Play)
-        | (
-            PlaybackState::Connecting
-            | PlaybackState::Buffering
-            | PlaybackState::Reconnecting { .. },
-            _,
-        ) => Action::Ignore,
+        (_, Remote::Toggle) => Action::Send(AudioCommand::TogglePlayPause),
+        (_, Remote::Play) => Action::Send(AudioCommand::Resume),
+        (_, Remote::Pause) => Action::Send(AudioCommand::Pause),
     }
 }
 
@@ -174,6 +161,9 @@ impl NowPlaying {
             bitrate_kbps: station.bitrate_kbps,
         });
         inner.station = Some(station);
+        // The old station's title goes with it (finding 8). `State(Connecting)` clears it again:
+        // a `Metadata` the old session had already sent can still arrive after this.
+        inner.icy_title = None;
         inner.info()
     }
 
@@ -257,80 +247,65 @@ mod tests {
         }
     }
 
-    /// M5e1 commit 5, `on_remote`: 3 commands × 7 states × {a current station, none}, 42
-    /// cases, each row naming both expected actions. **Fails if** any case maps to another
-    /// action: a key acting while connecting (the transport would not), Play passing on with a
-    /// station to replay (A1), a pause from `Paused`, Toggle sent as Pause/Resume instead of
-    /// `TogglePlayPause` (decision 4), or `NothingToPlay` while a session exists.
+    /// Merge B, B2 (M5e1 commit 5's table rewritten), `on_remote`: 3 commands × 7 states × {a
+    /// current station, none}, 42 cases. The shell decides one thing: a Toggle or a Play with
+    /// nothing under way (`Idle`, `Error`) replays the current station, or passes on with none.
+    /// Every other press goes to the engine as it is, which resolves it on its own thread.
+    /// **Fails if** a press in an in-flight state is swallowed here (the unfixed table's `Ignore`:
+    /// a headset's Pause lost while connecting), if a Pause replays a station or is dropped on a
+    /// stale `Idle` (the Play just sent not yet in the snapshot), if a Toggle is sent as `Pause` or
+    /// `Resume` (decision 4), or if `NothingToPlay` is answered while a session exists.
     #[test]
-    fn on_remote_every_command_in_every_state_with_and_without_a_station() {
-        use Action::{Ignore, NothingToPlay, PlayStation, Send};
-        use Remote::{Pause, Play, Toggle};
+    fn on_remote_sends_everything_but_a_replay_to_the_engine() {
         let s = station("cur");
-        let replay = || PlayStation(station("cur"));
-        let toggle = || Send(AudioCommand::TogglePlayPause);
-        // (command, state, with the station, with none)
-        let rows: Vec<(Remote, PlaybackState, Action, Action)> = vec![
-            (Toggle, PlaybackState::Idle, replay(), NothingToPlay),
-            (Play, PlaybackState::Idle, replay(), NothingToPlay),
-            (Pause, PlaybackState::Idle, Ignore, Ignore),
-            (Toggle, error(), replay(), NothingToPlay),
-            (Play, error(), replay(), NothingToPlay),
-            (Pause, error(), Ignore, Ignore),
-            (Toggle, PlaybackState::Paused, toggle(), toggle()),
-            (
-                Play,
-                PlaybackState::Paused,
-                Send(AudioCommand::Resume),
-                Send(AudioCommand::Resume),
-            ),
-            (Pause, PlaybackState::Paused, Ignore, Ignore),
-            (Toggle, PlaybackState::Playing, toggle(), toggle()),
-            (Play, PlaybackState::Playing, Ignore, Ignore),
-            (
-                Pause,
-                PlaybackState::Playing,
-                Send(AudioCommand::Pause),
-                Send(AudioCommand::Pause),
-            ),
-            (Toggle, PlaybackState::Connecting, Ignore, Ignore),
-            (Play, PlaybackState::Connecting, Ignore, Ignore),
-            (Pause, PlaybackState::Connecting, Ignore, Ignore),
-            (Toggle, PlaybackState::Buffering, Ignore, Ignore),
-            (Play, PlaybackState::Buffering, Ignore, Ignore),
-            (Pause, PlaybackState::Buffering, Ignore, Ignore),
-            (
-                Toggle,
-                PlaybackState::Reconnecting { attempt: 1 },
-                Ignore,
-                Ignore,
-            ),
-            (
-                Play,
-                PlaybackState::Reconnecting { attempt: 1 },
-                Ignore,
-                Ignore,
-            ),
-            (
-                Pause,
-                PlaybackState::Reconnecting { attempt: 1 },
-                Ignore,
-                Ignore,
-            ),
+        let states = [
+            PlaybackState::Idle,
+            error(),
+            PlaybackState::Connecting,
+            PlaybackState::Buffering,
+            PlaybackState::Playing,
+            PlaybackState::Paused,
+            PlaybackState::Reconnecting { attempt: 1 },
         ];
-        assert_eq!(rows.len() * 2, 42);
-        for (cmd, state, with, without) in rows {
-            assert_eq!(
-                on_remote(cmd, &state, Some(&s)),
-                with,
-                "{cmd:?} {state:?} with a station"
-            );
-            assert_eq!(
-                on_remote(cmd, &state, None),
-                without,
-                "{cmd:?} {state:?} with none"
-            );
+        for (i, state) in states.iter().enumerate() {
+            let at_rest = i < 2;
+            for (cmd, sent) in [
+                (Remote::Toggle, AudioCommand::TogglePlayPause),
+                (Remote::Play, AudioCommand::Resume),
+                (Remote::Pause, AudioCommand::Pause),
+            ] {
+                let (with, without) = if at_rest && cmd != Remote::Pause {
+                    (Action::PlayStation(station("cur")), Action::NothingToPlay)
+                } else {
+                    (Action::Send(sent.clone()), Action::Send(sent))
+                };
+                assert_eq!(
+                    on_remote(cmd, state, Some(&s)),
+                    with,
+                    "{cmd:?} {state:?} with a station"
+                );
+                assert_eq!(
+                    on_remote(cmd, state, None),
+                    without,
+                    "{cmd:?} {state:?} with none"
+                );
+            }
         }
+    }
+
+    /// Merge B, B2 (finding 8): a play clears the old station's title at once. **What it pins:**
+    /// with a title from station `a` held, `play(b)` returns an `Info` named `b` with no
+    /// subtitle, before any engine event. **Fails if** the title waits for `Connecting` (the
+    /// unfixed `play`: `b` shown with `a`'s song until the engine answers).
+    #[test]
+    fn a_play_clears_the_previous_stations_title() {
+        let now = NowPlaying::default();
+        let _ = now.play(|_| {}, station("a"));
+        let _ = now.on_event(&EngineEvent::Metadata(ondar_audio::IcyMetadata {
+            title: Some("A song".into()),
+        }));
+        let info = now.play(|_| {}, station("b")).unwrap();
+        assert_eq!((info.title.as_str(), info.subtitle), ("b", None));
     }
 
     /// M5e1 commit 5, `now_playing` per state (the D table), with a station and an ICY title.
