@@ -50,6 +50,7 @@ const mock = vi.hoisted(() => {
     listStations: (countryCode: string) => defer(`cc:${countryCode}`),
     listFavourites: () => defer("favourites"),
     listRecents: () => defer("recents"),
+    directoryEnsure: () => defer("ensure"),
     search: (query: string, scope: SearchScope, limit: number) =>
       defer(`search:${scope.kind === "all" ? "all" : `${scope.country_code} only`}:${query}:${limit}`),
     onStationsUpdated: (cb: (u: unknown) => void) => {
@@ -69,6 +70,7 @@ vi.mock("../api", () => ({
     listFavourites: mock.listFavourites,
     listRecents: mock.listRecents,
     search: mock.search,
+    directoryEnsure: mock.directoryEnsure,
   },
   audio: { play: mock.play, resume: mock.resume },
   onStationsUpdated: mock.onStationsUpdated,
@@ -116,7 +118,7 @@ const requests = (): Deferred[] => mock.requests as unknown as Deferred[];
 const whats = () => requests().map((r) => r.what);
 const resolve = (r: Deferred, l: unknown) => act(async () => r.resolve(l));
 const reject = (r: Deferred, e: unknown) => act(async () => r.reject(e));
-const offline = { code: "stations", message: "radio-browser unreachable after 3 attempt(s) in 3.01s" };
+const offline = { code: "stations_unreachable", message: "radio-browser unreachable after 3 attempt(s) in 3.01s" };
 const emit = (u: StationsUpdated) => act(async () => mock.stationsListeners.forEach((cb) => cb(u)));
 const emitRecents = () => act(async () => mock.recentsListeners.forEach((cb) => cb()));
 const emitDirectory = (s: DirectoryState) => act(async () => mock.directoryListeners.forEach((cb) => cb(s)));
@@ -126,6 +128,8 @@ let cleared = 0;
 const switched: string[] = [];
 // What the list last reported about its search field (M5a commit 7: no list to search).
 let listFailed: boolean | null = null;
+// How often the list sent the focus to the country select.
+let toCountry = 0;
 const countryNames: Record<string, string> = { PT: "Portugal", FR: "France", US: "United States" };
 const list = (
   source: ListSource,
@@ -154,6 +158,9 @@ const list = (
     onListFailed={(f) => {
       listFailed = f;
     }}
+    onFocusCountry={() => {
+      toCountry += 1;
+    }}
   />
 );
 
@@ -168,7 +175,18 @@ afterEach(() => {
   cleared = 0;
   switched.length = 0;
   listFailed = null;
+  toCountry = 0;
 });
+
+const UNREACHABLE = "Can't reach the station directory. Check your internet connection.";
+const notice = () => document.querySelector("[data-measure='list_notice'] p")?.textContent ?? null;
+const rowNames = () =>
+    screen
+      .queryAllByRole("button")
+      .filter((b) => b.getAttribute("aria-label")?.startsWith("Play "))
+      .map((b) => b.getAttribute("aria-label")!.slice("Play ".length));
+const focusedName = () => document.activeElement?.getAttribute("aria-label");
+const again = () => screen.queryByRole("button", { name: "Try again" });
 
 describe("StationList", () => {
   // 1. The wrong-source guard: a slow reply for the previous country landing after the fast one
@@ -191,26 +209,26 @@ describe("StationList", () => {
   it("re-requests the selected country when its refresh landed, and ignores another's", async () => {
     render(list(country("FR")));
     await resolve(requests()[0], listed("FR", ["FIP"], true));
-    expect(screen.getByText(/refreshing…/)).toBeTruthy();
+    expect(screen.getByText(/updating…/)).toBeTruthy();
     await emit({ country_code: "PT", outcome: "landed" });
     expect(requests()).toHaveLength(1);
     await emit({ country_code: "FR", outcome: "landed" });
     expect(whats()).toEqual(["cc:FR", "cc:FR"]);
     await resolve(requests()[1], listed("FR", ["FIP", "France Inter"]));
     expect(screen.getByText("France Inter")).toBeTruthy();
-    expect(screen.queryByText(/refreshing…/)).toBeNull();
+    expect(screen.queryByText(/updating…/)).toBeNull();
   });
 
-  // 3. `stations:updated` failed → `refreshing…` clears, the line says the refresh failed (M5a
-  //    commit 7: `· could not refresh`), and nothing is requested. Fails if the flag stays, if
+  // 3. `stations:updated` failed → `updating…` clears, the line says the refresh failed
+  //    (`, couldn't refresh`), and nothing is requested. Fails if the flag stays, if
   //    the failure is not said, or if a request follows.
   it("clears the refreshing flag on a failed refresh without asking again", async () => {
     render(list(country("FR")));
     await resolve(requests()[0], listed("FR", ["FIP"], true));
-    expect(screen.getByText(/cached 60 min ago · refreshing…/)).toBeTruthy();
+    expect(screen.getByText(/^1 stations in France · updating…$/)).toBeTruthy();
     await emit({ country_code: "FR", outcome: "failed" });
-    expect(screen.getByText(/cached 60 min ago · could not refresh$/)).toBeTruthy();
-    expect(screen.queryByText(/refreshing…/)).toBeNull();
+    expect(screen.getByText(/ · updated 60 min ago, couldn't refresh$/)).toBeTruthy();
+    expect(screen.queryByText(/updating…/)).toBeNull();
     expect(requests()).toHaveLength(1);
   });
 
@@ -344,18 +362,18 @@ describe("StationList", () => {
   it("clears the previous source's error when the source changes, and keeps it across a show", async () => {
     const view = render(list(country("PT")));
     await reject(requests()[0], offline);
-    expect(screen.getByText("stations: radio-browser unreachable after 3 attempt(s) in 3.01s")).toBeTruthy();
+    expect(screen.getByText(UNREACHABLE)).toBeTruthy();
     view.rerender(list(country("PT"), 1));
     expect(whats()).toEqual(["cc:PT", "cc:PT"]);
-    expect(screen.getByText(/radio-browser unreachable/)).toBeTruthy();
+    expect(screen.getByText(UNREACHABLE)).toBeTruthy();
     view.rerender(list(country("FR"), 1));
     expect(whats()).toEqual(["cc:PT", "cc:PT", "cc:FR"]);
-    expect(screen.queryByText(/radio-browser unreachable/)).toBeNull();
-    expect(screen.getByText("loading…")).toBeTruthy();
+    expect(screen.queryByText(UNREACHABLE)).toBeNull();
+    expect(notice()).toBe("Loading stations…");
     await resolve(requests()[2], listed("FR", ["FIP"]));
     expect(screen.getByText("FIP")).toBeTruthy();
     await reject(requests()[1], offline);
-    expect(screen.queryByText(/radio-browser unreachable/)).toBeNull();
+    expect(screen.queryByText(UNREACHABLE)).toBeNull();
   });
 
   // 12. A reply is not serialised outside the measurement harness: `JSON.stringify` of a 750-row
@@ -374,17 +392,11 @@ describe("StationList", () => {
   });
   // ---- M4c k+4: the dot filter (decision 3) ----
 
-  const rowNames = () =>
-    screen
-      .queryAllByRole("button")
-      .filter((b) => b.getAttribute("aria-label")?.startsWith("Play "))
-      .map((b) => b.getAttribute("aria-label")!.slice("Play ".length));
   const chip = () => screen.queryByRole("button", { name: "Show all stations" });
 
   // ---- M5a commit 3: the list is virtualised ----
 
   const rendered = () => Array.from(document.querySelectorAll<HTMLElement>("li[data-index]"));
-  const focusedName = () => document.activeElement?.getAttribute("aria-label");
   const key = (k: string) => {
     const el = document.activeElement;
     if (el !== null) fireEvent.keyDown(el, { key: k });
@@ -545,7 +557,7 @@ describe("StationList", () => {
     await resolve(requests()[2], listed("PT", ["A", "E"]));
     expect(rowNames()).toEqual([]);
     expect(chip()).not.toBeNull();
-    expect(screen.getByText("No stations for PT after filtering.")).toBeTruthy();
+    expect(screen.getByText("These stations are no longer listed.")).toBeTruthy();
   });
 
   // V5. The focused row is its station's, not its place's (review F5): a list that lands again with
@@ -661,7 +673,7 @@ describe("StationList", () => {
     expect(line()).toBe("1 match in Portugal");
   });
 
-  // S5. Offline with nothing cached the line is the error, and the list reports that the country has
+  // S5. Offline with nothing cached the list says so where the rows would be, and the list reports that the country has
   //     no list (`Panel` disables the field when there is no directory either); a list landing
   //     reports it. With a directory the search runs all the same. Fails if the field is never told,
   //     or if the search waits for the country's list.
@@ -669,7 +681,8 @@ describe("StationList", () => {
     const view = render(list(country("FR")));
     expect(listFailed).not.toBe(true);
     await reject(requests()[0], offline);
-    expect(line()).toMatch(/radio-browser unreachable/);
+    expect(notice()).toBe(UNREACHABLE);
+    expect(line()).toBeNull();
     expect(listFailed).toBe(true);
     view.rerender(searching("jazz", { gen: 1 }, "FR"));
     await resolve(requests()[1], found(jazz));
@@ -734,14 +747,15 @@ describe("StationList", () => {
   });
 
   // S9. A failed search is said, not shown as no match: no rows, no count line, and in the list
-  //     `Could not search: <the error>`. Fails if the rejection is rendered as an empty result
-  //     ("No stations match …"), if a count line stays ("0 matches"), or if the error is dropped.
+  //     `The search didn't work.`. Fails if the rejection is rendered as an empty result
+  //     ("No stations match …"), if a count line stays ("0 matches"), or if the error's
+  //     own text is shown.
   it("S9. a failed search says so, with no count line", async () => {
     render(searching("fi"));
     await resolve(requests()[0], listed("PT", ["A"]));
     await reject(requests()[1], { code: "cache", message: "database is locked" });
     expect(rowNames()).toEqual([]);
-    expect(screen.getByText("Could not search: cache: database is locked")).toBeTruthy();
+    expect(screen.getByText("The search didn't work.")).toBeTruthy();
     expect(screen.queryByText(/No stations match/)).toBeNull();
     expect(line()).toBeNull();
   });
@@ -807,7 +821,7 @@ describe("StationList", () => {
     const view = render(list(country("")));
     await resolve(requests()[0], listed("", ["Nowhere"]));
     expect(whats()).toEqual(["cc:"]);
-    expect(line()).toBe("1 stations with no country · cached 60 min ago");
+    expect(line()).toBe("1 stations with no country · updated 60 min ago");
     expect(flags()).toEqual([]);
     view.rerender(searching("now", { gen: 1, only: true }, ""));
     expect(whats()[1]).toBe("search: only:now:200");
@@ -817,29 +831,29 @@ describe("StationList", () => {
 
   // S14. "No country" is served from the directory, so it follows `directory:state` and not
   //      `stations:updated`, never sent for `""` (the review's F1, 2026-12-28): a refresh that ended
-  //      ready → asked again, the new rows and no `refreshing…`; one that failed → the flag cleared,
-  //      `could not refresh`, and nothing asked. A country's list and ★ ignore both. Fails if the
-  //      list stays on `refreshing…` with the old rows until the next show, if a failure asks
+  //      ready → asked again, the new rows and no `updating…`; one that failed → the flag cleared,
+  //      `couldn't refresh`, and nothing asked. A country's list and ★ ignore both. Fails if the
+  //      list stays on `updating…` with the old rows until the next show, if a failure asks
   //      again, or if every list re-asks on a directory event.
   it("S14. the no-country list follows the directory's refresh", async () => {
     const ready: DirectoryState = { state: "ready", gen: 2, age_secs: 0, rows: 2 };
     const failed: DirectoryState = { state: "failed", error: "offline", has_directory: true };
     const view = render(list(country("")));
     await resolve(requests()[0], listed("", ["Nowhere"], true));
-    expect(line()).toBe("1 stations with no country · cached 60 min ago · refreshing…");
+    expect(line()).toBe("1 stations with no country · updating…");
     await emitDirectory(failed);
-    expect(line()).toBe("1 stations with no country · cached 60 min ago · could not refresh");
+    expect(line()).toBe("1 stations with no country · updated 60 min ago, couldn't refresh");
     expect(whats()).toEqual(["cc:"]);
     await emitDirectory(ready);
     expect(whats()).toEqual(["cc:", "cc:"]);
     await resolve(requests()[1], listed("", ["Nowhere", "Elsewhere"]));
-    expect(line()).toBe("2 stations with no country · cached 60 min ago");
+    expect(line()).toBe("2 stations with no country · updated 60 min ago");
     expect(screen.getByText("Elsewhere")).toBeTruthy();
     view.rerender(list(country("FR")));
     await resolve(requests()[2], listed("FR", ["FIP"], true));
     await emitDirectory(ready);
     await emitDirectory(failed);
-    expect(line()).toBe("1 stations in France · cached 60 min ago · refreshing…");
+    expect(line()).toBe("1 stations in France · updating…");
     view.rerender(list(mine));
     const asked = whats().length;
     await emitDirectory(ready);
@@ -851,10 +865,152 @@ describe("StationList", () => {
   //      a bare `1234` or a breaking space, or if the failure is not said.
   it("S11. the list's own count line", async () => {
     render(list(country("US")));
-    expect(line()).toBe("loading…");
+    expect(line()).toBeNull();
     await resolve(requests()[0], listed("US", Array.from({ length: 1234 }, (_, i) => `S${i}`)));
-    expect(line()).toBe("1 234 stations in United States · cached 60 min ago");
+    expect(line()).toBe("1 234 stations in United States · updated 60 min ago");
     await emit({ country_code: "US", outcome: "failed" });
-    expect(line()).toBe("1 234 stations in United States · cached 60 min ago · could not refresh");
+    expect(line()).toBe("1 234 stations in United States · updated 60 min ago, couldn't refresh");
+  });
+
+  // S15. A list fetched just now says nothing about its age (0.1.8, A3). Fails if `fresh`, or an
+  //      `updated 0 s ago`, comes after the count.
+  it("S15. a list fetched just now shows the count alone", async () => {
+    render(list(country("FR")));
+    await resolve(requests()[0], { ...listed("FR", ["FIP"]), source: { kind: "fresh" }, age_secs: 0 });
+    expect(line()).toBe("1 stations in France");
+  });
+});
+
+// 0.1.8, part A2: what stands where the rows would be. One test per row of the brief's table.
+describe("StationList with no rows", () => {
+  const cannotOpen = "Ondar can't open its station data. Quit Ondar and open it again.";
+  const broken = "The station directory isn't working properly right now.";
+  const noDirectory = "These stations arrive with the full station directory, which isn't downloaded yet.";
+
+  // N1. Loading, with nothing stored: the sentence, no button, no line above it. Fails if the list
+  //     is blank while it waits, or offers a retry of a request that is out.
+  it("N1. loading", () => {
+    render(list(country("FR")));
+    expect(notice()).toBe("Loading stations…");
+    expect(again()).toBeNull();
+    expect(document.querySelector("[data-measure='stations_provenance']")).toBeNull();
+  });
+
+  // N2. Each failure's code has its sentence, and "Try again" only where asking again can help.
+  //     Fails if two codes share a sentence they should not, if the message or the code is shown, or
+  //     if a list that cannot be read offers a retry.
+  it.each([
+    ["stations_unreachable", "FR", UNREACHABLE, true],
+    ["stations", "FR", broken, true],
+    ["stations_data", "FR", cannotOpen, false],
+    ["no_directory", "", noDirectory, true],
+    ["a code added later", "FR", broken, true],
+  ])("N2. nothing stored: %s", async (code, cc, text, retry) => {
+    render(list(country(cc)));
+    await reject(requests()[0], { code, message: "SENTINEL" });
+    expect(notice()).toBe(text);
+    expect(again() !== null).toBe(retry);
+    expect(screen.getByRole("alert").textContent).toBe(text);
+  });
+
+  // N3. A country with no rows, and no favourites or recents: said, with no button and not as an
+  //     error. Fails if the code stands for the country's name, or if either reads as a failure.
+  it("N3. empty lists", async () => {
+    const view = render(list(country("FR")));
+    await resolve(requests()[0], listed("FR", []));
+    expect(notice()).toBe("No stations listed for France.");
+    view.rerender(list(mine));
+    await resolve(requests()[1], []);
+    await resolve(requests()[2], []);
+    expect(notice()).toBe("Nothing here yet. ☆ beside a playing station adds it to your favourites.");
+    expect(again()).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  // N4. "Try again" sends the same request once and is inactive until it answers: the sentence
+  //     stays, a second press sends nothing; a second failure makes it active again. Fails if a
+  //     press sends two requests, or if the button never comes back.
+  it("N4. Try again asks once until it is answered", async () => {
+    render(list(country("FR")));
+    await reject(requests()[0], offline);
+    fireEvent.click(again()!);
+    fireEvent.click(again()!);
+    expect(whats()).toEqual(["cc:FR", "cc:FR"]);
+    expect(notice()).toBe(UNREACHABLE);
+    expect(again()!.getAttribute("aria-disabled")).toBe("true");
+    await reject(requests()[1], offline);
+    expect(again()!.getAttribute("aria-disabled")).toBe("false");
+    fireEvent.click(again()!);
+    await resolve(requests()[2], listed("FR", ["FIP"]));
+    expect(notice()).toBeNull();
+    expect(rowNames()).toEqual(["FIP"]);
+  });
+
+  // N5. The button goes away with the focus on it: the first row takes the focus; with no row, the
+  //     country select. Without the focus on it nothing moves. Fails if the focus falls to the body,
+  //     or if an answer takes it from where the user has put it since.
+  it("N5. the focus goes to the first row, or to the country", async () => {
+    const view = render(list(country("FR")));
+    await reject(requests()[0], offline);
+    act(() => again()!.focus());
+    fireEvent.click(again()!);
+    expect(document.activeElement).toBe(again());
+    await resolve(requests()[1], listed("FR", ["FIP", "Nova"]));
+    expect(focusedName()).toBe("Play FIP");
+    expect(toCountry).toBe(0);
+    view.rerender(list(country("PT")));
+    await reject(requests()[2], offline);
+    act(() => again()!.focus());
+    fireEvent.click(again()!);
+    await resolve(requests()[3], listed("PT", []));
+    expect(toCountry).toBe(1);
+    view.rerender(list(country("US")));
+    await reject(requests()[4], offline);
+    fireEvent.click(again()!);
+    await resolve(requests()[5], listed("US", ["KEXP"]));
+    expect(document.activeElement).toBe(document.body);
+    expect(toCountry).toBe(1);
+  });
+
+  // N6. "No country" with no directory: a press asks for the directory (Rust decides whether that
+  //     fetches), and the list is asked again when it lands, not before; a fetch that failed, or one
+  //     Rust is holding back, makes the button active again. Fails if the press only asks for the
+  //     list, if the button stays inactive after a failure, or if the list never comes.
+  it("N6. no directory: asks for it, then for the list", async () => {
+    const noDir = { code: "no_directory", message: "no station directory yet" };
+    render(list(country("")));
+    await reject(requests()[0], noDir);
+    fireEvent.click(again()!);
+    expect(whats()).toEqual(["cc:", "ensure"]);
+    await resolve(requests()[1], { state: "failed", error: "offline", has_directory: false });
+    expect(again()!.getAttribute("aria-disabled")).toBe("false");
+    fireEvent.click(again()!);
+    await resolve(requests()[2], { state: "fetching", has_directory: false });
+    expect(again()!.getAttribute("aria-disabled")).toBe("true");
+    await emitDirectory({ state: "failed", error: "offline", has_directory: false });
+    expect(again()!.getAttribute("aria-disabled")).toBe("false");
+    fireEvent.click(again()!);
+    await resolve(requests()[3], { state: "fetching", has_directory: false });
+    expect(whats()).toEqual(["cc:", "ensure", "ensure", "ensure"]);
+    await emitDirectory({ state: "ready", gen: 1, age_secs: 0, rows: 1 });
+    expect(whats().slice(4)).toEqual(["cc:"]);
+    await resolve(requests()[4], listed("", ["Nowhere"]));
+    expect(rowNames()).toEqual(["Nowhere"]);
+  });
+
+  // N7. A failed search asks the same query again, once per press. Fails if the press sends another
+  //     query, two requests, or none, or if the button looks active while it waits.
+  it("N7. a failed search can be tried again", async () => {
+    render(list(country("PT"), 0, 0, null, null, "fi", { gen: 1 }));
+    await resolve(requests()[0], listed("PT", ["A"]));
+    await reject(requests()[1], { code: "stations_data", message: "SENTINEL" });
+    expect(notice()).toBe("The search didn't work.");
+    fireEvent.click(again()!);
+    fireEvent.click(again()!);
+    expect(whats().slice(1)).toEqual(["search:all:fi:200", "search:all:fi:200"]);
+    expect(again()!.getAttribute("aria-disabled")).toBe("true");
+    await resolve(requests()[2], { gen: 1, basis: "directory", total: 1, rows: [station("FIP", "FR")] });
+    expect(rowNames()).toEqual(["FIP"]);
+    expect(notice()).toBeNull();
   });
 });

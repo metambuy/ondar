@@ -37,6 +37,8 @@ use crate::error::OndarError;
 #[tauri::command]
 pub fn play(app: AppHandle, station: Station) -> Result<(), OndarError> {
     if station.url.trim().is_empty() {
+        // The page says only that the station could not be played (0.1.8, part A4).
+        log::warn!("play refused station_id={}: url is empty", station.uuid);
         return Err(OndarError::InvalidArgument("url is empty".into()));
     }
     // F1 instrument 7a (0.1.1): the page's command reached the shell. The engine logs its own
@@ -66,6 +68,7 @@ pub fn stop(state: State<'_, AppState>) {
 #[tauri::command]
 pub fn set_volume(state: State<'_, AppState>, volume: f32) -> Result<(), OndarError> {
     if !(0.0..=1.0).contains(&volume) {
+        log::warn!("set_volume refused: {volume}");
         return Err(OndarError::InvalidArgument(
             "volume must be within 0.0..=1.0".into(),
         ));

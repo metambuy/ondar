@@ -186,7 +186,7 @@ export const measure = {
 // and emits `update:available` only when it found a newer version; the page renders one line
 // from the payload and reports a click with `install`. `install` never resolves on success (the
 // app restarts) and rejects `{ code: "updater", message }` on failure; the page shows "Update
-// failed, see log" and keeps the button. The page never checks, compares versions or restarts.
+// failed" and keeps the button. The page never checks, compares versions or restarts.
 export const updater = {
   install: () => invoke<void>("update_install"),
 };

@@ -77,7 +77,7 @@ impl OpenError {
     pub(crate) fn did_not_start(device: &str, cause: impl Into<String>) -> Self {
         Self {
             message: format!(
-                "No sound on {device}: the output did not start. Reconnect it or pick another output, then press Play."
+                "No sound on {device}: the output did not start. Reconnect it or pick another output, then try again."
             ),
             cause: cause.into(),
         }
@@ -432,7 +432,7 @@ pub(crate) mod owner {
 
     /// The `Error { code: Device }` message when no output device exists at all (review R5).
     pub(crate) const NO_OUTPUT_MESSAGE: &str =
-        "No audio output found. Connect one, then press Play.";
+        "No audio output found. Connect one, then try again.";
 
     /// How long a released output's drop may take before the owner gives it up (F6a, OCR finding
     /// 6, 2026-11-23). The drop is three synchronous calls into the HAL with no timeout

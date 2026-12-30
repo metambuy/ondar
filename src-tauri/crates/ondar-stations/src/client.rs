@@ -1851,22 +1851,6 @@ mod tests {
         assert_eq!(accepted.load(std::sync::atomic::Ordering::SeqCst), 2);
     }
 
-    /// The WARN lines of this process's tests; each test finds its own by a path it alone uses.
-    struct Warnings(Mutex<Vec<String>>);
-    static WARNINGS: Warnings = Warnings(Mutex::new(Vec::new()));
-
-    impl log::Log for Warnings {
-        fn enabled(&self, m: &log::Metadata) -> bool {
-            m.level() == log::Level::Warn
-        }
-        fn log(&self, r: &log::Record) {
-            if self.enabled(r.metadata()) {
-                lock(&self.0).push(r.args().to_string());
-            }
-        }
-        fn flush(&self) {}
-    }
-
     /// The real transport with `https://` made `http://` and a total of its own.
     struct PlainHttp(ReqwestTransport, Duration);
 
@@ -1884,8 +1868,7 @@ mod tests {
     /// an attempt is not logged, or if its limit is missing or another attempt's.
     #[test]
     fn a_retry_logs_the_kind_and_the_cause_of_the_error_it_retries() {
-        log::set_logger(&WARNINGS).expect("the crate's only test logger");
-        log::set_max_level(log::LevelFilter::Warn);
+        crate::test_log::capture();
         // Accepts in the kernel's queue, and nobody answers; nothing listens on port 1.
         let listening = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let silent = listening.local_addr().unwrap().to_string();
@@ -1904,11 +1887,7 @@ mod tests {
                 FakeTiming::new(),
             );
             let err = block_on(c.fetch_with_retries(path, TOTAL_SMALL, RETRY_BUDGET)).unwrap_err();
-            let lines: Vec<String> = lock(&WARNINGS.0)
-                .iter()
-                .filter(|l| l.contains(path))
-                .cloned()
-                .collect();
+            let lines = crate::test_log::warnings_with(path);
             assert_eq!(lines.len(), 3, "one line an attempt: {lines:?}");
             for (n, (line, limit)) in lines.iter().zip(["3s", "8s", "15s"]).enumerate() {
                 let head = format!(

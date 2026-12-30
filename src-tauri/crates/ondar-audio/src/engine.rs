@@ -5462,7 +5462,7 @@ mod session_tests {
     /// Beta item 1, A5 (plan §6, the review's text): a second failure ends the session in
     /// `Error { code: Device }` naming the device, never `Playing`, and a Play afterwards opens
     /// again. **What it pins:** two failed opens → the Error with "No sound on bt: the output did
-    /// not start. Reconnect it or pick another output, then press Play.", the slot empty (a Play
+    /// not start. Reconnect it or pick another output, then try again.", the slot empty (a Play
     /// then makes a fourth open and plays). **Fails if** the retry is unbounded (a third open on
     /// `bt` before the Error), if the message does not name the device, or if the state after the
     /// failures is `Playing`.
@@ -5504,7 +5504,7 @@ mod session_tests {
         assert_eq!(
             message.borrow().as_deref(),
             Some(
-                "No sound on bt: the output did not start. Reconnect it or pick another output, then press Play."
+                "No sound on bt: the output did not start. Reconnect it or pick another output, then try again."
             )
         );
         assert_eq!(

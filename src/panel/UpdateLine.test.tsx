@@ -88,7 +88,7 @@ describe("the update line", () => {
     expect(mock.installs).toHaveLength(1);
   });
 
-  // 4. A rejection (`{ code: "updater" }`) shows "Update failed, see log" and re-enables the
+  // 4. A rejection (`{ code: "updater" }`) shows "Update failed" and re-enables the
   //    button for a retry. Fails if the failure is hidden behind the "available" text, or the
   //    button stays disabled.
   it("4. a rejection shows the failure and allows a retry", async () => {
@@ -99,7 +99,7 @@ describe("the update line", () => {
     await act(async () => {
       mock.rejects[0]({ code: "updater", message: "temp directory is not on the same mount point as the app" });
     });
-    expect(screen.getByText("Update failed, see log")).toBeTruthy();
+    expect(screen.getByText("Update failed")).toBeTruthy();
     expect(screen.getByRole<HTMLButtonElement>("button", { name: "Update to 0.1.1" }).disabled).toBe(false);
     fireEvent.click(screen.getByRole("button", { name: "Update to 0.1.1" }));
     expect(mock.installs).toHaveLength(2);
@@ -119,7 +119,7 @@ describe("the update line", () => {
     });
     act(() => mock.emit({ version: "0.1.2", notes: "" }));
     expect(screen.getByRole("button", { name: "Update to 0.1.2" })).toBeTruthy();
-    expect(screen.queryByText("Update failed, see log")).toBeNull();
+    expect(screen.queryByText("Update failed")).toBeNull();
   });
 
   // 6. F2 (0.1.2): the button's fill and label are their tokens, never literals; the fill is

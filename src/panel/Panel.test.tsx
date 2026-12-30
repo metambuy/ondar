@@ -39,7 +39,7 @@ const layout: PanelLayout = {
 };
 const collapsed = { ...layout };
 
-const offline = { code: "stations", message: "radio-browser unreachable after 3 attempt(s) in 3.01s" };
+const offline = { code: "stations_unreachable", message: "radio-browser unreachable after 3 attempt(s) in 3.01s" };
 
 // The dropdown test sets a countries reply; the offline tests leave it `null` (the list fails).
 let countriesReply: ListedCountries | null = null;
@@ -197,7 +197,8 @@ describe("Panel offline", () => {
     expect(select.disabled).toBe(false);
     expect(star.disabled).toBe(false);
     expect(star.getAttribute("aria-pressed")).toBe("false");
-    expect(screen.getAllByText(/radio-browser unreachable/).length).toBeGreaterThan(0);
+    expect(screen.getByText("Couldn't load the country list.")).toBeTruthy();
+    expect(screen.getByText(/^Can't reach the station directory/)).toBeTruthy();
     fireEvent.click(star);
     await settle();
     expect(star.getAttribute("aria-pressed")).toBe("true");

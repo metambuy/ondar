@@ -170,6 +170,22 @@
   overflow-y: auto;
 }
 
+/* What stands where the rows would be (0.1.8, part A2): one centred sentence, and "Try again" under
+   it where trying can help. No icon, no box. */
+.notice {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-2);
+  text-align: center;
+}
+
+/* "Try again" while its request is out: `aria-disabled`, so it keeps the focus (`Retry.tsx`). */
+.retry[aria-disabled="true"] {
+  color: var(--color-label-tertiary);
+}
+
 .listRows {
   margin: 0;
   padding: 0;

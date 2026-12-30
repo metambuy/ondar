@@ -1,6 +1,7 @@
 // Now Playing (M3b 1c, the product shape): the station's name, the live ICY title, and one line
-// of `flag · codec · bitrate` with the playback state where it is not simply "playing" — an
-// error as text a person can act on, clamped to three lines (the full text is in Rust's log).
+// of `flag · codec · bitrate` with the playback state where it is not simply "playing". An error
+// has the line to itself: one sentence (`words.ts`), clamped to three lines, never a code or a
+// Rust error string (0.1.8, part A1; those are in Rust's log).
 // Mirrors Rust's `playback:*` events; the station is the one Rust holds as playing
 // (`playback:station`, mirrored by `Panel`, M5e1), never a parallel model of what is audible:
 // Rust says whether anything is playing, this only names it.
@@ -17,8 +18,9 @@ import { audio, onMetadata, onState, onStreamInfo } from "../api";
 import type { PlaybackState, Station, StreamInfo } from "../api";
 import { flag } from "./flag";
 import styles from "./panel.module.css";
+import { playbackError } from "./words";
 
-function stateText(s: PlaybackState): string | null {
+function stateText(s: Exclude<PlaybackState, { kind: "error" }>): string | null {
   switch (s.kind) {
     case "idle":
       return "nothing playing";
@@ -29,15 +31,14 @@ function stateText(s: PlaybackState): string | null {
     case "paused":
       return "paused";
     case "reconnecting":
-      return `reconnecting (attempt ${s.attempt})`;
-    case "error":
-      return `error [${s.code}]: ${s.message}`;
+      return "reconnecting…";
     case "playing":
       return null;
   }
 }
 
 function metaText(station: Station | null, info: StreamInfo | null, state: PlaybackState): string {
+  if (state.kind === "error") return playbackError(state);
   const parts: string[] = [];
   if (station) {
     const f = flag(station.country_code);

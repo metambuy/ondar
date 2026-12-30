@@ -53,8 +53,10 @@ whole, at most 200, every match counted, with their `basis` and `gen`; never a f
 answers the state at once), `directory_state` (the mount read), `list_favourites`,
 `add_favourite`, `remove_favourite`, `list_recents`. Lists carry provenance (`source`, `fetched_at`, `age_secs`,
 `refreshing`); an expired list is served at once while Rust refreshes it, and only a missing one
-waits, bounded by the client's 200 s budget. Errors are `{ code: "stations", message }` (nothing
-cached, a truncated list, a cache failure, the directory unavailable) or `invalid_argument`. Rust
+waits, bounded by the client's 200 s budget. Errors are `{ code, message }`, and the code alone
+picks the page's sentence (`words.ts`): `stations_unreachable` (nothing cached and no server answered),
+`stations` (it answered, but not with a usable list), `stations_data` (our cache or service failed),
+`no_directory` (the no-country list with no directory), or `invalid_argument`. Rust
 records a play itself; the page never fetches or ranks, and filters only by a uuid set Rust answered
 (the dot filter, below).
 

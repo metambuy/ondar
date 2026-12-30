@@ -101,6 +101,7 @@ describe("StationList under ?measure=perf", () => {
         directoryGen={null}
         onSwitchCountry={() => {}}
         onListFailed={() => {}}
+        onFocusCountry={() => {}}
       />,
     );
     await act(async () => mock.requests[0].resolve(listed(["FIP", "Nova", "TSF Jazz"])));
@@ -125,6 +126,7 @@ describe("StationList under ?measure=perf", () => {
         directoryGen={null}
         onSwitchCountry={() => {}}
         onListFailed={() => {}}
+        onFocusCountry={() => {}}
       />,
     );
     await act(async () => mock.requests[0].resolve(listed(["FIP", "Nova", "TSF Jazz"])));

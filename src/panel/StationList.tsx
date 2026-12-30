@@ -45,13 +45,20 @@
 //   out the last result stays, and the lines name that result's query and scope, not the typed one.
 // - It is asked again when its data changed: a directory with another `gen` (a 304 keeps it, A3), or,
 //   with no directory, the country's list applied again.
-// - A failed search says `Could not search: <error>`, with no count line, never "No stations match".
+// - A failed search says `The search didn't work.`, with no count line, never "No stations match".
 // One narrowing at a time: `Panel` never sets the dot filter and the query together.
 //
 // **The count line** counts the kept rows and names the country: `2 808 stations in France ·
-// cached 2 h ago`; `· could not refresh` after a failed refresh; searching, `12 matches` (`in
+// updated 2 h ago`; `, couldn't refresh` after a failed refresh; searching, `12 matches` (`in
 // France` within it), or `200 of 49 827 · type more to narrow`, said again by a last line that is
 // not a row. A placeholder-cut station (no dot) is a row like any other and is counted.
+//
+// **With no rows** (0.1.8, part A2) one sentence stands where they would be (`words.ts`): loading,
+// what could not be had, or what is empty. Never an error's own text: that is in Rust's log. "Try
+// again", where trying can help, sends the same request once and is inactive until it answers;
+// with no directory it asks for the directory (`directory_ensure`, whose waits hold), and the list
+// follows when that lands. If the button goes away with the focus, the first row takes it, or with
+// no row the country select.
 //
 // **Scroll** (review F6): back to the top when the rows shown are another result's (query, scope,
 // basis, gen) or the dot filter's, so the best match is never above the window.
@@ -91,9 +98,11 @@ import type { MountMarks, SearchMarks } from "../measure";
 import { dotText } from "./dots";
 import { flag } from "./flag";
 import styles from "./panel.module.css";
-import { describeError, provenance } from "./provenance";
+import { freshness } from "./provenance";
+import Retry from "./Retry";
 import { sourceKey } from "./source";
 import type { ListSource } from "./source";
+import { errorCode, listError, LOADING_STATIONS, NO_FAVOURITES, noStations, SEARCH_FAILED } from "./words";
 
 /** A list as this component holds it: the rows, where they came from (a country's) or the ★
  * line, whether its last refresh failed, and (★ on) which rows are favourites — marked ★ in the
@@ -113,8 +122,8 @@ type Shown = {
  * directory's `gen` or the list applied), so a change of any asks again. */
 type Wanted = { query: string; scope: SearchScope; data: string };
 
-/** The search shown: what was asked, and Rust's answer or the error it failed with. */
-type Held = { query: string; scope: SearchScope } & ({ result: SearchResult } | { error: string });
+/** The search shown: what was asked, and Rust's answer or that it failed. */
+type Held = { query: string; scope: SearchScope } & ({ result: SearchResult } | { failed: true });
 
 /** The most rows a search is asked for (Rust's own cap, `MAX_SEARCH_ROWS`). */
 const SEARCH_ROWS = 200;
@@ -142,6 +151,8 @@ type Props = {
   onSwitchCountry: (countryCode: string) => void;
   /** Whether there is no list to search (an error and no rows): `Panel` disables the field. */
   onListFailed: (failed: boolean) => void;
+  /** Puts the focus on the country select: a "Try again" that held it is gone, with no row to go to. */
+  onFocusCountry: () => void;
   /** Bumped by `Panel` on every effective show; a change re-requests the list. */
   showGeneration: number;
   /** Bumped by `Panel` when it added or removed a favourite; the favourites re-request. */
@@ -223,6 +234,7 @@ function StationList({
   directoryGen,
   onSwitchCountry,
   onListFailed,
+  onFocusCountry,
   showGeneration,
   storeGeneration,
   playingUuid,
@@ -231,7 +243,12 @@ function StationList({
   measureRep = 0,
 }: Props) {
   const [list, setList] = useState<Shown | null>(null);
+  // The code of the last failure (`words.ts` has its sentence), and the source whose "Try again" is
+  // waiting for its answer; the search's own.
   const [error, setError] = useState<string | null>(null);
+  const [retrying, setRetrying] = useState<string | null>(null);
+  const [searchRetrying, setSearchRetrying] = useState(false);
+  const refocus = useRef(false);
   const [playback, setPlayback] = useState<PlaybackState["kind"]>("idle");
   const key = sourceKey(source);
   const sourceRef = useRef(source);
@@ -291,9 +308,12 @@ function StationList({
         listGen.current += 1;
         setList({ ...shown, gen: listGen.current });
         setError(null);
+        setRetrying(null);
       },
       (e) => {
-        if (k === sourceKey(sourceRef.current)) setError(describeError(e));
+        if (k !== sourceKey(sourceRef.current)) return;
+        setError(errorCode(e));
+        setRetrying(null);
       },
     );
   };
@@ -330,12 +350,15 @@ function StationList({
       const current = sourceRef.current;
       if (current.kind !== "country" || cc !== current.cc) return;
       if (landed) load(current);
-      else
+      else {
+        // With no list there is no request out for "No country", only the directory's.
+        if (cc === "") setRetrying(null);
         setList((l) =>
           l && l.key === sourceKey(current) && l.meta !== null
             ? { ...l, meta: { ...l.meta, refreshing: false }, failed: true }
             : l,
         );
+      }
     };
     const un1 = onStationsUpdated((u) => refreshed(u.country_code, u.outcome === "landed"));
     // "No country" is served from the directory: its refresh is the directory's (F1), and
@@ -379,6 +402,7 @@ function StationList({
     if (measureMode() === "perf") searchMarks.current = { t_key: keyMark(), t_request: performance.now() };
     const landed = (held: Held) => {
       inFlight.current = false;
+      setSearchRetrying(false);
       const now = wanted.current;
       if (now === null || now.query !== w.query || !sameScope(now.scope, w.scope)) return sendSearch();
       if (measureMode() === "perf") searchMarks.current.t_reply = performance.now();
@@ -388,7 +412,7 @@ function StationList({
     };
     stations.search(w.query, w.scope, SEARCH_ROWS).then(
       (result) => landed({ query: w.query, scope: w.scope, result }),
-      (e) => landed({ query: w.query, scope: w.scope, error: describeError(e) }),
+      () => landed({ query: w.query, scope: w.scope, failed: true }),
     );
   };
   const q = source.kind === "country" ? query.trim() : "";
@@ -577,10 +601,53 @@ function StationList({
         ? null
         : (more ?? `${grouped(result.total)} ${result.total === 1 ? "match" : "matches"}${where}`)
       : shown === null
-        ? (error ?? "loading…")
+        ? null
         : shown.meta === null
           ? shown.status
-          : `${grouped(total)} stations ${inCountry} · ${provenance(shown.meta)}${shown.failed ? " · could not refresh" : ""}`;
+          : [`${grouped(total)} stations ${inCountry}`, freshness(shown.meta, shown.failed)]
+              .filter((part) => part !== "")
+              .join(" · ");
+  // "Try again" for the list: the same request, once.
+  const retryList = () => {
+    setRetrying(key);
+    if (error !== "no_directory") {
+      load(source);
+      return;
+    }
+    const idle = () => setRetrying((k) => (k === key ? null : k));
+    stations.directoryEnsure().then((s) => {
+      // A fetch that is running ends with `directory:state`, which asks for the list.
+      if (s.state === "ready" && sourceKey(sourceRef.current) === key) load(source);
+      else if (s.state !== "fetching") idle();
+    }, idle);
+  };
+  const retrySearch = () => {
+    setSearchRetrying(true);
+    sendSearch();
+  };
+  // What stands where the rows would be, when there are none.
+  let notice: { text: string; alert: boolean; retry?: () => void; busy?: boolean } | null = null;
+  if (items.length > 0) notice = null;
+  else if (held !== null) {
+    notice =
+      result === null
+        ? { text: SEARCH_FAILED, alert: true, retry: retrySearch, busy: searchRetrying }
+        : { text: `No stations match "${held.query}"${where}`, alert: false };
+  } else if (shown === null) {
+    if (error === null) notice = { text: LOADING_STATIONS, alert: false };
+    else {
+      const { text, retry } = listError(error);
+      notice = { text, alert: true, retry: retry ? retryList : undefined, busy: retrying === key };
+    }
+  } else if (filterSet !== null) notice = { text: "These stations are no longer listed.", alert: false };
+  else notice = { text: source.kind === "mine" ? NO_FAVOURITES : noStations(countryName), alert: false };
+  useEffect(() => {
+    if (!refocus.current) return;
+    refocus.current = false;
+    const first = listRef.current?.querySelector<HTMLButtonElement>("li button");
+    if (first) first.focus();
+    else onFocusCountry();
+  });
   const cue =
     measureMode() === "perf" && measureParam("m") === "scroll-hand" ? " · SCROLL BY HAND from +10 s to +22 s" : "";
 
@@ -602,26 +669,26 @@ function StationList({
         </div>
       )}
       <div ref={listRef} className={styles.list} data-measure="list_viewport">
+        {notice !== null && (
+          <div className={styles.notice} data-measure="list_notice">
+            <p className={styles.muted} role={notice.alert ? "alert" : undefined}>
+              {notice.text}
+            </p>
+            {notice.retry && (
+              <Retry
+                busy={notice.busy ?? false}
+                onRetry={notice.retry}
+                onGone={() => {
+                  refocus.current = true;
+                }}
+              />
+            )}
+          </div>
+        )}
         <ul
           className={styles.listRows}
           ref={(el) => el?.style.setProperty("--list-total", String(items.length + (more === null ? 0 : 1)))}
         >
-          {held !== null && items.length === 0 ? (
-            <li className={styles.muted}>
-              {"error" in held
-                ? `Could not search: ${held.error}`
-                : `No stations match "${held.query}"${where}`}
-            </li>
-          ) : (
-            shown !== null &&
-            items.length === 0 && (
-              <li className={styles.muted}>
-                {source.kind !== "country"
-                  ? "No favourites or recents yet — ☆ in Now Playing adds the playing station."
-                  : `No stations for ${source.cc} after filtering.`}
-              </li>
-            )
-          )}
           {virtualizer.getVirtualItems().map((row) => {
             const s = items[row.index];
             return (

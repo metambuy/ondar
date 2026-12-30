@@ -60,6 +60,39 @@ describe("the flag in Now Playing", () => {
   });
 });
 
+// 0.1.8, part A1: an error is one sentence.
+describe("a playback error in Now Playing", () => {
+  const meta = () => document.querySelector("[data-measure='now_playing_meta']")!.textContent;
+  const say = (s: unknown) => act(async () => stateListeners.forEach((cb) => cb(s)));
+
+  // One sentence per code, alone on the line (no flag, codec or bitrate), as an alert; only
+  // `device` shows Rust's message, which is written for the user. Fails if a code's sentence changes,
+  // if the message shows for another code (the mutation: `http` passing it through), or if the
+  // station's codec stays on the line.
+  it.each([
+    ["network", "This station isn't answering. It may be off air, or your connection may be down."],
+    ["http", "This station isn't available right now."],
+    ["decode", "This station's stream is broken right now."],
+    ["unsupported_format", "Ondar can't play this station's audio format."],
+    ["invalid_url", "This station's address is wrong in the directory."],
+    ["device", "SENTINEL"],
+  ])("%s", async (code, sentence) => {
+    render(<NowPlaying station={fip} isFavourite={false} onToggleFavourite={() => {}} />);
+    await settle();
+    await say({ kind: "error", code, message: "SENTINEL" });
+    expect(meta()).toBe(sentence);
+    expect(screen.getByRole("alert").textContent).toBe(sentence);
+  });
+
+  // The attempt count is for the log. Fails on `reconnecting (attempt 3)`.
+  it("reconnecting shows no count", async () => {
+    render(<NowPlaying station={fip} isFavourite={false} onToggleFavourite={() => {}} />);
+    await settle();
+    await say({ kind: "reconnecting", attempt: 3 });
+    expect(meta()).toBe("🇫🇷 · aac · 192 kbps · reconnecting…");
+  });
+});
+
 describe("the star in Now Playing", () => {
   // Not a favourite: an outline, unpressed, "Add to favourites"; a favourite: filled, pressed,
   // "Remove from favourites". Fails with no star in Now Playing (before the commit), or if the

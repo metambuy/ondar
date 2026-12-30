@@ -1,4 +1,4 @@
-// The transport row's reading of playback state, and of a rejected `play` — vitest under jsdom,
+// The transport row's reading of playback state, and of a refused command — vitest under jsdom,
 // `pnpm test`. `../api` is mocked whole: nothing reaches Tauri; the state arrives through
 // `onState` as the `playback:state` event would. Each test's comment states what it pins and
 // what it would have to see to fail.
@@ -10,6 +10,7 @@ import Transport from "./Transport";
 const mock = vi.hoisted(() => {
   const stateListeners: ((s: PlaybackState) => void)[] = [];
   let playRejection: unknown = null;
+  let plays = 0;
   return {
     stateListeners,
     /** The next `play` calls reject with `e` (`null`: they resolve). */
@@ -17,7 +18,12 @@ const mock = vi.hoisted(() => {
       playRejection = e;
     },
     pause: vi.fn(() => Promise.resolve()),
-    play: () => (playRejection === null ? Promise.resolve() : Promise.reject(playRejection)),
+    plays: () => plays,
+    setVolume: vi.fn(() => Promise.resolve()),
+    play: () => {
+      plays += 1;
+      return playRejection === null ? Promise.resolve() : Promise.reject(playRejection);
+    },
     onState: (cb: (s: PlaybackState) => void) => {
       stateListeners.push(cb);
       return Promise.resolve(() => {});
@@ -31,7 +37,7 @@ vi.mock("../api", () => ({
     pause: mock.pause,
     resume: () => Promise.resolve(),
     stop: () => Promise.resolve(),
-    setVolume: () => Promise.resolve(),
+    setVolume: mock.setVolume,
     getPlaybackState: () => Promise.resolve({ kind: "idle" }),
   },
   onState: mock.onState,
@@ -92,16 +98,39 @@ describe("Transport", () => {
     expect(mock.pause).toHaveBeenCalledTimes(1);
   });
 
-  // `/code-review` finding 8: a rejected `play` — argument validation, the only thing a
-  // command's rejection means — renders as `code: message` through `describeError`, as the
-  // country control and the list render theirs. Fails on the raw `JSON.stringify` text (the
-  // code before it).
-  it("renders a rejected play as `code: message`, as the country control and the list do", async () => {
-    mock.rejectPlay({ code: "invalid_argument", message: "url is empty" });
+  // 0.1.8, part A4: a refused command is a sentence; what was refused is in Rust's log. Fails if the
+  // code or the message is shown, or if the volume's refusal reads as the play's.
+  it("a refused play or volume is one sentence", async () => {
+    const refusal = { code: "invalid_argument", message: "SENTINEL" };
+    mock.rejectPlay(refusal);
+    mock.setVolume.mockRejectedValueOnce(refusal);
     render(<Transport station={fip} />);
     await act(async () => {});
     fireEvent.click(button("Play"));
     await act(async () => {});
-    expect(screen.getByRole("alert").textContent).toBe("play: invalid_argument: url is empty");
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't play this station.");
+    fireEvent.change(screen.getByRole("slider"), { target: { value: "0.5" } });
+    await act(async () => {});
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't change the volume.");
+  });
+
+  // 0.1.8, part A1: after an error the button says "Try again" and is the same `play`; where the
+  // answer could not change it stays "Play". Fails if a code is on the wrong side, or if the button
+  // does not play.
+  it.each([
+    ["network", "Try again"],
+    ["http", "Try again"],
+    ["decode", "Try again"],
+    ["device", "Try again"],
+    ["unsupported_format", "Play"],
+    ["invalid_url", "Play"],
+  ] as const)("after %s the button reads %s", async (code, name) => {
+    render(<Transport station={fip} />);
+    await act(async () => {});
+    await emitState({ kind: "error", code, message: "x" });
+    const before = mock.plays();
+    fireEvent.click(button(name));
+    expect(mock.plays()).toBe(before + 1);
+    expect(screen.queryByRole("button", { name: name === "Play" ? "Try again" : "Play" })).toBeNull();
   });
 });

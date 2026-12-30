@@ -10,7 +10,7 @@ import { useEffect, useState } from "react";
 import { audio, onState } from "../api";
 import type { PlaybackState, Station } from "../api";
 import styles from "./panel.module.css";
-import { describeError } from "./provenance";
+import { PLAY_FAILED, TRY_AGAIN, VOLUME_FAILED, worthRetrying } from "./words";
 
 type Props = {
   /** The station playing, as Rust holds it (`Panel`'s `playing`); Play replays it. */
@@ -38,7 +38,9 @@ export default function Transport({ station }: Props) {
   // state (merge B, D2): Rust holds `paused` through the connect, the attach and a reconnect. A Play here would
   // be a new `play` call — a new session, a reset backoff and a second vote on its first
   // `Playing` (`/code-review` finding 3, 2026-09-23; Transport.test.tsx).
-  const report = (what: string) => (e: unknown) => setLastError(`${what}: ${describeError(e)}`);
+  //
+  // The refusal is a sentence (0.1.8, part A4); Rust logged its reason.
+  const report = (sentence: string) => () => setLastError(sentence);
   const active = state.kind !== "idle" && state.kind !== "error";
 
   return (
@@ -64,9 +66,11 @@ export default function Transport({ station }: Props) {
           <button
             type="button"
             disabled={station === null}
-            onClick={() => station && audio.play(station).catch(report("play"))}
+            onClick={() => station && audio.play(station).catch(report(PLAY_FAILED))}
           >
-            Play
+            {/* The same button and the same `play`, a new session: the word says what a press does
+                after an error, unless the answer could not change (part A1). */}
+            {state.kind === "error" && worthRetrying(state) ? TRY_AGAIN : "Play"}
           </button>
         )}
         <button type="button" onClick={() => audio.stop()} disabled={!active}>
@@ -84,7 +88,7 @@ export default function Transport({ station }: Props) {
             onChange={(e) => {
               const v = Number(e.target.value);
               setVolume(v);
-              audio.setVolume(v).catch(report("volume"));
+              audio.setVolume(v).catch(report(VOLUME_FAILED));
             }}
           />
         </label>

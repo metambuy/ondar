@@ -3,12 +3,13 @@
 // the system accent: "Update to 0.1.3" (until 0.1.2, grey text "Ondar 0.1.1 available · Update",
 // which did not stand out: F2). A click is a report (`updater.install`): Rust downloads, verifies,
 // swaps the bundle and restarts, so a success never answers; a rejection is shown as "Update
-// failed, see log" beside the button, which stays for a retry. Nothing here checks, compares or persists anything:
+// failed" beside the button, which stays for a retry. Nothing here checks, compares or persists anything:
 // the version shown is the event's, and the three phases are view state.
 import { useEffect, useRef, useState } from "react";
 import { onUpdateAvailable, updater } from "../api";
 import type { UpdateAvailable } from "../api";
 import styles from "./panel.module.css";
+import { UPDATE_FAILED } from "./words";
 
 type Phase = "available" | "installing" | "failed";
 
@@ -53,7 +54,7 @@ export default function UpdateLine() {
       >
         {phase === "installing" ? "Updating…" : `Update to ${update.version}`}
       </button>
-      {phase === "failed" && <span>Update failed, see log</span>}
+      {phase === "failed" && <span>{UPDATE_FAILED}</span>}
     </p>
   );
 }

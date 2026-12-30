@@ -95,10 +95,12 @@ pub enum ServiceError {
     Unavailable(String),
 }
 
-impl From<CacheError> for ServiceError {
-    fn from(e: CacheError) -> Self {
-        ServiceError::Cache(e.to_string())
-    }
+/// A call the cache refused, logged here, once, with the technical text: the page shows a sentence
+/// and never the text. There is no `From<CacheError>`, so no call can fail unlogged; the two
+/// fetches' ends build `ServiceError::Cache` themselves, beside the WARN they already write.
+fn refused(what: &str, e: &CacheError) -> ServiceError {
+    log::warn!("stations cache: {what} failed: {e}");
+    ServiceError::Cache(e.to_string())
 }
 
 type Reply<T> = oneshot::Sender<Result<T, ServiceError>>;
@@ -162,8 +164,12 @@ impl StationsHandle {
             }
         };
         let (tx, rx) = oneshot::channel();
-        sender.send(build(tx)).map_err(|_| ServiceError::Closed)?;
-        rx.await.unwrap_or(Err(ServiceError::Closed))
+        let closed = || {
+            log::warn!("stations call not answered: the service is not running");
+            ServiceError::Closed
+        };
+        sender.send(build(tx)).map_err(|_| closed())?;
+        rx.await.unwrap_or_else(|_| Err(closed()))
     }
     /// The countries list: from the cache while fresh, else fetched; an expired one is served
     /// at once and refreshed behind (`CountriesUpdated` says how it ended).
@@ -610,24 +616,32 @@ impl Service {
             Msg::ListStations(cc, reply) => self.list_stations(&cc, reply),
             Msg::CachedStations(cc, reply) => {
                 let stored = self.cache.stations(&cc).map(|o| o.map(|s| s.items));
-                let _ = reply.send(stored.map_err(ServiceError::from));
+                let _ =
+                    reply.send(stored.map_err(|e| refused(&format!("stored list cc={cc}"), &e)));
             }
             Msg::StationsDone(cc, result) => self.stations_done(cc, result),
             Msg::ListCountries(reply) => self.list_countries(reply),
             Msg::CountriesDone(result) => self.countries_done(result),
             Msg::ListFavourites(reply) => {
-                let _ = reply.send(store::list_favourites(&self.cache).map_err(ServiceError::from));
+                let _ = reply.send(
+                    store::list_favourites(&self.cache).map_err(|e| refused("favourites", &e)),
+                );
             }
             Msg::AddFavourite(station, reply) => {
-                let _ = reply
-                    .send(store::add_favourite(&self.cache, &station).map_err(ServiceError::from));
+                let _ = reply.send(
+                    store::add_favourite(&self.cache, &station)
+                        .map_err(|e| refused("add favourite", &e)),
+                );
             }
             Msg::RemoveFavourite(uuid, reply) => {
-                let _ = reply
-                    .send(store::remove_favourite(&self.cache, &uuid).map_err(ServiceError::from));
+                let _ = reply.send(
+                    store::remove_favourite(&self.cache, &uuid)
+                        .map_err(|e| refused("remove favourite", &e)),
+                );
             }
             Msg::ListRecents(reply) => {
-                let _ = reply.send(store::list_recents(&self.cache).map_err(ServiceError::from));
+                let _ = reply
+                    .send(store::list_recents(&self.cache).map_err(|e| refused("recents", &e)));
             }
             Msg::Started(station_id) => self.started(station_id),
             Msg::DirectoryEnsure(force, reply) => {
@@ -695,12 +709,14 @@ impl Service {
             return self.directory_state();
         }
         let Some(dir) = self.cache.directory_dir().map(Path::to_path_buf) else {
+            log::warn!("directory not fetched: no folder for it");
             self.directory_error = Some("no folder for the station directory".to_string());
             return self.directory_state();
         };
         let meta = match self.cache.directory_meta() {
             Ok(m) => m,
             Err(e) => {
+                log::warn!("directory not fetched: {e}");
                 self.directory_error = Some(e.to_string());
                 return self.directory_state();
             }
@@ -912,10 +928,11 @@ impl Service {
         if let Some(index) = &self.directory_index {
             return Ok(index.clone());
         }
-        let Some(meta) = self.cache.directory_meta()? else {
+        let failed = |e: CacheError| refused("search index", &e);
+        let Some(meta) = self.cache.directory_meta().map_err(failed)? else {
             return Err(ServiceError::NoDirectory);
         };
-        let rows = self.cache.directory_index_rows()?;
+        let rows = self.cache.directory_index_rows().map_err(failed)?;
         let index = Arc::new(DirectoryIndex::from_rows(
             meta.generation,
             rows.iter().map(|(n, c)| (n.as_str(), c.as_str())),
@@ -953,9 +970,10 @@ impl Service {
         };
         let best = &ranks[..ranks.len().min(limit)];
         let rows = match (basis, cc) {
-            (SearchBasis::Country, Some(cc)) => self.cache.stations_by_rank(cc, best)?,
-            _ => self.cache.directory_rows_by_rank(best)?,
-        };
+            (SearchBasis::Country, Some(cc)) => self.cache.stations_by_rank(cc, best),
+            _ => self.cache.directory_rows_by_rank(best),
+        }
+        .map_err(|e| refused("search rows", &e))?;
         Ok(SearchResult {
             generation,
             basis,
@@ -968,7 +986,10 @@ impl Service {
     /// a country with nothing stored gets none.
     fn ensure_folded(&mut self, cc: &str) -> Result<(), ServiceError> {
         if !self.folded.contains_key(cc)
-            && let Some(stored) = self.cache.stations(cc)?
+            && let Some(stored) = self
+                .cache
+                .stations(cc)
+                .map_err(|e| refused(&format!("search in cc={cc}"), &e))?
         {
             self.folded.insert(cc.to_string(), folded_of(&stored.items));
         }
@@ -990,10 +1011,11 @@ impl Service {
     /// `list_stations("")`: the directory's no-country rows, `Cached`, the directory's age.
     fn list_no_country(&mut self, reply: Reply<ListedStations>) {
         let answer = (|| {
-            let Some(meta) = self.cache.directory_meta()? else {
+            let failed = |e: CacheError| refused("no-country list", &e);
+            let Some(meta) = self.cache.directory_meta().map_err(failed)? else {
                 return Err(ServiceError::NoDirectory);
             };
-            let items = self.cache.directory_no_country()?;
+            let items = self.cache.directory_no_country().map_err(failed)?;
             let age = (self.cache.now() - meta.fetched_at).max(0);
             Ok(ListedStations {
                 country_code: String::new(),
@@ -1049,7 +1071,7 @@ impl Service {
         }
         match self.cache.stations(cc) {
             Err(e) => {
-                let _ = reply.send(Err(e.into()));
+                let _ = reply.send(Err(refused(&format!("list cc={cc}"), &e)));
             }
             Ok(Some(stored)) if !stored.expired => {
                 self.folded.insert(cc.to_string(), folded_of(&stored.items));
@@ -1119,7 +1141,7 @@ impl Service {
                             "stations fetched cc={cc} rows={source_rows} but the cache refused \
                              the list: {e} (nothing replaced)"
                         );
-                        Err(ServiceError::from(e))
+                        Err(ServiceError::Cache(e.to_string()))
                     }
                 }
             }
@@ -1148,7 +1170,7 @@ impl Service {
     fn list_countries(&mut self, reply: Reply<ListedCountries>) {
         match self.cache.countries() {
             Err(e) => {
-                let _ = reply.send(Err(e.into()));
+                let _ = reply.send(Err(refused("countries", &e)));
             }
             Ok(Some(stored)) if !stored.expired => {
                 let refreshing = self.pending_countries.is_some();
@@ -1202,7 +1224,7 @@ impl Service {
                              (nothing replaced)",
                             items.len()
                         );
-                        Err(ServiceError::from(e))
+                        Err(ServiceError::Cache(e.to_string()))
                     }
                 }
             }
@@ -1892,6 +1914,29 @@ mod tests {
             "the new file is a real database"
         );
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    /// The page shows a sentence for a cache failure, so the technical text must be in the log,
+    /// once per failure (0.1.8, part A): a list whose table is gone fails with `Cache` and leaves
+    /// one WARN naming the country and SQLite's words. Fails if the read's failure is not logged
+    /// (the code before this test), if it is logged twice, or if the WARN drops the cause.
+    #[test]
+    fn a_refused_read_is_logged_once_with_its_cause() {
+        crate::test_log::capture();
+        let (clock, _) = fake_clock(T0);
+        let cache = Cache::in_memory(clock).unwrap();
+        cache
+            .conn()
+            .execute_batch("DROP TABLE station_lists")
+            .unwrap();
+        let (h, _) = service_with(cache, FakeTransport::new(vec![ok(&rows(4))]));
+        block_on(async {
+            let err = within(500, h.list_stations("QX")).await.unwrap_err();
+            assert!(matches!(err, ServiceError::Cache(_)), "{err:?}");
+        });
+        let ours = crate::test_log::warnings_with("cc=QX");
+        assert_eq!(ours.len(), 1, "{ours:?}");
+        assert!(ours[0].contains("no such table"), "{ours:?}");
     }
 
     #[test]

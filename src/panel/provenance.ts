@@ -1,6 +1,7 @@
-// The provenance line a list carries (`source`, `age_secs`, `refreshing` — Rust's words for
-// where the rows came from), rendered as text. Shared by the country control and the station
-// list; the numbers are Rust's, the formatting is the only thing here.
+// How old a list is, in a listener's words (0.1.8, part A3; until then `cached 3 h ago ·
+// refreshing…`, our own vocabulary). Rust says where the rows came from (`source`, `age_secs`,
+// `refreshing`); the numbers are Rust's, the words are the only thing here. Shared by the country
+// control and the station list.
 export function age(secs: number): string {
   if (secs < 120) return `${secs} s ago`;
   if (secs < 7200) return `${Math.round(secs / 60)} min ago`;
@@ -8,14 +9,13 @@ export function age(secs: number): string {
   return `${Math.round(secs / 86400)} d ago`;
 }
 
-export function provenance(l: { source: { kind: string }; age_secs: number; refreshing: boolean }): string {
-  const source = l.source.kind === "fresh" ? "fresh" : `cached ${age(l.age_secs)}`;
-  return l.refreshing ? `${source} · refreshing…` : source;
-}
-
-export type OndarErrorLike = { code: string; message: string };
-
-export function describeError(e: unknown): string {
-  const err = e as OndarErrorLike;
-  return err && typeof err === "object" && "code" in err ? `${err.code}: ${err.message}` : String(e);
+/** The words after a list's count, or `""` for one that was fetched just now. `failed`: its last
+ * refresh did not land. */
+export function freshness(
+  l: { source: { kind: string }; age_secs: number; refreshing: boolean },
+  failed: boolean,
+): string {
+  if (l.refreshing) return "updating…";
+  if (failed) return `updated ${age(l.age_secs)}, couldn't refresh`;
+  return l.source.kind === "fresh" ? "" : `updated ${age(l.age_secs)}`;
 }

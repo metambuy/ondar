@@ -53,7 +53,10 @@ pub mod placeholder;
 pub mod service;
 pub mod store;
 mod sync;
+#[cfg(test)]
+mod test_log;
 
+pub use client::ClientError;
 pub use model::{
     CacheSource, Codec, Country, DirectoryState, ListedCountries, ListedStations, SearchBasis,
     SearchResult, SearchScope, Station,

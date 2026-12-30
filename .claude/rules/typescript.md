@@ -38,9 +38,15 @@ paths:
   One in flight, the latest wins; a reply is applied only if it answers the query and scope wanted
   now. The result held stays until a newer lands, and every line names **its** query and scope,
   never the typed ones. Asked again when its data changed (another directory `gen`, never a 304; with
-  no directory, the country's list applied again). A failed search shows `Could not search: <error>`,
+  no directory, the country's list applied again). A failed search shows `The search didn't work.`,
   no rows and no count line. The list returns to its top when the result's identity (query, scope,
   basis, gen) or the dot filter changes (F6); the focused row is held by uuid (F5).
+- **No failure shows its technical text** (0.1.8): never a code, a Rust error string, an attempt count or
+  a file name on the page. Every such sentence is in `src/panel/words.ts`, keyed by the code Rust sends;
+  the one message shown as it comes is a playback error's with the code `device`, which Rust writes for
+  the user. `words.test.tsx` renders every failure with a sentinel in its message. "Try again"
+  (`Retry.tsx`) sends one request per press and is `aria-disabled`, not `disabled`, while it is out
+  (WebKit takes the focus from a disabled button); if it goes away with the focus, the owner moves it.
 - **The switching click** (M5a part 2): a search's row of another country plays and then selects that
   country (`Panel`'s `selectCountry`, the select's own path); the search stays open and is not asked
   again. A row of no country only plays, and ★'s rows never switch. "No country" (`""`) is a choice

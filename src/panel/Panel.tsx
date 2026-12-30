@@ -86,6 +86,10 @@ export default function Panel() {
   const searchOpenRef = useRef(false);
   const [query, setQuery] = useState("");
   const searchField = useRef<HTMLInputElement>(null);
+  const countrySelect = useRef<HTMLSelectElement>(null);
+  // Where the focus goes when it has nowhere left in the list: the select, or the search field
+  // that stands in its place.
+  const focusCountry = useCallback(() => (searchField.current ?? countrySelect.current)?.focus(), []);
   const [listFailed, setListFailed] = useState(false);
   // M5a part 2: the directory as Rust last reported it, the `gen` of the last one ready (a fetch
   // running or failed names none), and whether the search is limited to the selected country. The
@@ -438,6 +442,7 @@ export default function Panel() {
           searchOpen={searchOpen}
           query={query}
           searchField={searchField}
+          countrySelect={countrySelect}
           searchDisabled={listFailed && !hasDirectory(directory)}
           directory={directory}
           countryOnly={countryOnly}
@@ -457,6 +462,7 @@ export default function Panel() {
             directoryGen={directoryGen}
             onSwitchCountry={selectCountry}
             onListFailed={setListFailed}
+            onFocusCountry={focusCountry}
             showGeneration={showGeneration}
             storeGeneration={storeGeneration}
             playingUuid={playing?.uuid ?? null}

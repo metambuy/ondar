@@ -4,8 +4,10 @@
 // (`source.ts`; acceptance item 2, finding C — the stores left the select's menu, where they sat
 // out of view). The toggle moved from before the select to after it in 0.1.1, layout only: a
 // hypothesis to check with testers (BUILD_PLAN M5a), not a diagnosed fix. Renders what Rust answers and reports a choice; the selection itself lives in
-// `Panel.tsx`, since the station list and, at M4, the map share it. The provenance line after
-// the control is Rust's `source`/`age_secs`/`refreshing` for the countries list.
+// `Panel.tsx`, since the station list and, at M4, the map share it. The words after
+// the control say how old the countries list is (`provenance.ts`; nothing for one fetched just now).
+// A failed refresh, and a list that could not be had at all, take a line of their own under the
+// row: a sentence beside the select squeezes it. The second has a "Try again" (0.1.8, part A).
 //
 // Requests: on mount, on every popover show (`showGeneration`; an expired list is refreshed by
 // the service only when asked for again — M3a acceptance item 6, carried) and after a refresh
@@ -32,7 +34,9 @@ import type { Country, CountryGroup, DirectoryState, ListedCountries } from "../
 import { directoryLine, hasDirectory } from "./directory";
 import { flag } from "./flag";
 import styles from "./panel.module.css";
-import { describeError, provenance } from "./provenance";
+import { freshness } from "./provenance";
+import Retry from "./Retry";
+import { COUNTRIES_FAILED } from "./words";
 
 type Props = {
   /** The selected country: the select's value whether or not ★ is on. */
@@ -52,6 +56,8 @@ type Props = {
   query: string;
   /** The search field, which `Panel` focuses for a letter typed elsewhere. */
   searchField: RefObject<HTMLInputElement>;
+  /** The country select, which takes the focus when a "Try again" that held it goes away. */
+  countrySelect: RefObject<HTMLSelectElement>;
   /** Nothing to search (no list for the country, offline): the field opens disabled. */
   searchDisabled: boolean;
   /** Where the directory stands, or `null` before Rust has said. `Panel`'s. */
@@ -95,6 +101,7 @@ export default function CountryControl({
   searchOpen,
   query,
   searchField,
+  countrySelect,
   searchDisabled,
   directory,
   countryOnly,
@@ -104,7 +111,11 @@ export default function CountryControl({
   onCloseSearch,
 }: Props) {
   const [countries, setCountries] = useState<ListedCountries | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState(false);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  // "Try again": each press asks once more, and `busy` until that request answers.
+  const [attempt, setAttempt] = useState(0);
+  const [busy, setBusy] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -113,23 +124,30 @@ export default function CountryControl({
         (c) => {
           if (cancelled) return;
           setCountries(c);
-          setError(null);
+          setError(false);
+          setRefreshFailed(false);
+          setBusy(false);
           onCountries(c.items);
         },
-        (e) => {
-          if (!cancelled) setError(describeError(e));
+        () => {
+          if (cancelled) return;
+          setError(true);
+          setBusy(false);
         },
       );
     load();
     const unlisten = onCountriesUpdated((u) => {
       if (u.outcome === "landed") load();
-      else setCountries((c) => (c ? { ...c, refreshing: false } : c));
+      else {
+        setCountries((c) => (c ? { ...c, refreshing: false } : c));
+        setRefreshFailed(true);
+      }
     });
     return () => {
       cancelled = true;
       unlisten.then((un) => un());
     };
-  }, [showGeneration, onCountries]);
+  }, [showGeneration, attempt, onCountries]);
 
   // While the countries are loading, or when they could not be had, the select shows the
   // selection alone (its code, no count — `PT (0)` read as an empty country at acceptance
@@ -143,11 +161,11 @@ export default function CountryControl({
     </option>
   );
   const name = items.find((c) => c.code === country)?.name ?? country;
-  // An error has no countries to describe, and can be a sentence long: it takes a line of its
-  // own under the row, wrapped and clamped to three lines, so the select keeps its width (on
-  // the row, `nowrap`, it pushed the control off the panel — item 9). The row keeps the short
-  // provenance or `loading…`.
-  const failed = countries === null && error !== null;
+  // A sentence takes a line of its own under the row, so the select keeps its width (on the row,
+  // `nowrap`, it pushed the control off the panel — item 9). The row keeps the short words.
+  const failed = countries === null && error;
+  const stale = countries !== null && refreshFailed && !countries.refreshing;
+  const words = countries === null ? "loading…" : freshness(countries, stale);
   if (searchOpen) {
     const across = hasDirectory(directory);
     const line = directoryLine(directory, name);
@@ -198,6 +216,7 @@ export default function CountryControl({
         <label className={`${styles.field} ${styles.grow}`}>
           Country
           <select
+            ref={countrySelect}
             data-measure="country_select"
             value={country}
             onChange={(e) => onSelect(e.target.value)}
@@ -225,16 +244,31 @@ export default function CountryControl({
         <button type="button" aria-label="Search stations" title="Search stations" onClick={onOpenSearch}>
           <MagnifierIcon />
         </button>
-        {!failed && (
+        {!failed && !stale && words !== "" && (
           <span className={`${styles.muted} ${styles.nowrap}`} data-measure="countries_provenance">
-            {countries ? provenance(countries) : "loading…"}
+            {words}
           </span>
         )}
       </div>
-      {failed && (
-        <p className={`${styles.muted} ${styles.clamp}`} role="alert" data-measure="countries_error">
-          {error}
+      {stale && (
+        <p className={`${styles.muted} ${styles.nowrapClamp}`} data-measure="countries_provenance">
+          {words}
         </p>
+      )}
+      {failed && (
+        <div className={styles.row} data-measure="countries_error">
+          <p className={`${styles.muted} ${styles.grow}`} role="alert">
+            {COUNTRIES_FAILED}
+          </p>
+          <Retry
+            busy={busy}
+            onRetry={() => {
+              setBusy(true);
+              setAttempt((n) => n + 1);
+            }}
+            onGone={() => countrySelect.current?.focus()}
+          />
+        </div>
       )}
     </div>
   );

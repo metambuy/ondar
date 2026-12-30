@@ -2,7 +2,7 @@
 // the list is what Rust would send, already sorted and grouped; the page must keep that order,
 // put the main list first with no heading, and head the other two groups.
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Country, DirectoryState, ListedCountries } from "../api";
 import CountryControl from "./CountryControl";
@@ -27,12 +27,30 @@ const reply: ListedCountries = {
   refreshing: false,
 };
 
+// What the next requests answer: `reply`, or a rejection; and what a refresh's end says.
+const failure = { code: "stations_unreachable", message: "SENTINEL" };
+let failing = false;
+let asked = 0;
+const updatedListeners: ((u: { outcome: string }) => void)[] = [];
 vi.mock("../api", () => ({
-  stations: { listCountries: () => Promise.resolve(reply) },
-  onCountriesUpdated: () => Promise.resolve(() => {}),
+  stations: {
+    listCountries: () => {
+      asked += 1;
+      return failing ? Promise.reject(failure) : Promise.resolve({ ...reply });
+    },
+  },
+  onCountriesUpdated: (cb: (u: { outcome: string }) => void) => {
+    updatedListeners.push(cb);
+    return Promise.resolve(() => {});
+  },
 }));
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  failing = false;
+  asked = 0;
+  updatedListeners.length = 0;
+});
 
 // The control with the search's state held as `Panel` holds it (M5a commit 7): open, the query,
 // and whether there is a list to search. `queries` records every `onQuery`.
@@ -43,6 +61,7 @@ function Harness({ onSelect, searchDisabled = false, directory = ready }: Harnes
   const [only, setOnly] = useState(false);
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState("");
+  const select = useRef<HTMLSelectElement>(null);
   return (
     <CountryControl
       country="PT"
@@ -54,6 +73,7 @@ function Harness({ onSelect, searchDisabled = false, directory = ready }: Harnes
       searchOpen={open}
       query={query}
       searchField={{ current: null }}
+      countrySelect={select}
       searchDisabled={searchDisabled}
       directory={directory}
       countryOnly={only}
@@ -218,5 +238,51 @@ describe("the search behind the magnifier", () => {
     expect(screen.getByRole("searchbox", { name: "Search in Portugal" })).toBeTruthy();
     act(() => fireEvent.click(toggle));
     expect(toggle.getAttribute("aria-pressed")).toBe("false");
+  });
+});
+
+// 0.1.8, part A3: how old the countries list is, and that it could not be had.
+describe("the words of the country row", () => {
+  const words = () => document.querySelector("[data-measure='countries_provenance']")?.textContent ?? null;
+  const row = () => document.querySelector("[data-measure='country_row']")!;
+
+  // Nothing for a list fetched just now; its age for a stored one; `updating…` alone while it
+  // refreshes; and a failed refresh said on a line of its own, since beside the select it would
+  // squeeze it. Fails on our own vocabulary (`fresh`, `cached`), or if the long line is in the row.
+  it("says how old the list is", async () => {
+    await renderControl();
+    expect(words()).toBeNull();
+    cleanup();
+    Object.assign(reply, { source: { kind: "cached" }, age_secs: 10_800 });
+    await renderControl();
+    expect(words()).toBe("updated 3 h ago");
+    cleanup();
+    updatedListeners.length = 0;
+    reply.refreshing = true;
+    await renderControl();
+    expect(words()).toBe("updating…");
+    await act(async () => updatedListeners.forEach((cb) => cb({ outcome: "failed" })));
+    expect(words()).toBe("updated 3 h ago, couldn't refresh");
+    expect(row().querySelector("[data-measure='countries_provenance']")).toBeNull();
+    Object.assign(reply, { source: { kind: "fresh" }, age_secs: 0, refreshing: false });
+  });
+
+  // No list at all: the sentence and "Try again", which asks once per press; when the list comes the
+  // focus goes from the button to the select. Fails if the code or the message is shown, if a press
+  // asks for nothing or twice, or if the focus falls to the body.
+  it("a list that could not be had can be tried again", async () => {
+    failing = true;
+    render(<Harness onSelect={() => {}} />);
+    await act(async () => {});
+    expect(screen.getByRole("alert").textContent).toBe("Couldn't load the country list.");
+    const again = screen.getByRole("button", { name: "Try again" });
+    act(() => again.focus());
+    failing = false;
+    fireEvent.click(again);
+    fireEvent.click(again);
+    await act(async () => {});
+    expect(asked).toBe(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("combobox"));
   });
 });
