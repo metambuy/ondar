@@ -1,0 +1,47 @@
+name: Report a problem
+description: Something in Ondar did not work, or confused you.
+body:
+  - type: textarea
+    id: did
+    attributes:
+      label: What did you do?
+      description: Name the station or the country if it matters.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: happened
+    attributes:
+      label: What happened?
+      description: A screenshot helps. You can drop one here.
+    validations:
+      required: true
+  - type: input
+    id: ondar
+    attributes:
+      label: Ondar's version
+      description: Right-click the icon in the menu bar and choose About Ondar.
+      placeholder: 0.1.8
+    validations:
+      required: true
+  - type: input
+    id: macos
+    attributes:
+      label: macOS version
+      description: Apple menu, About This Mac.
+      placeholder: "26.1"
+    validations:
+      required: true
+  - type: textarea
+    id: log
+    attributes:
+      label: Log (optional)
+      description: >-
+        The log lists the stations you played. Read it before you attach it: issues are public.
+        It is in ~/Library/Logs/eu.ondar.radio/, one file per day (in Finder, press Cmd+Shift+G and
+        paste that path).
