@@ -397,14 +397,16 @@ chosen, fail-over to the next — not data cleaning. It changes the list's data 
   stations sharing a name), max streams per group. Buy before build (name, version, covers, misses,
   why not): radio-browser fields that could carry a dedupe hint (`homepage`, `favicon`,
   `languagecodes`); favourites' storage (a stream uuid today).
-- [ ] Group; best stream = highest bitrate, codec tie-break; fail-over to the next stream on
-      error, on the reconnect path (a first-class feature already).
-- [ ] Favourites keep storing a stream uuid, displayed by station; migration test.
+- [x] Group; best stream = highest bitrate, codec tie-break (2026-12-30; ONDAR.md, "0.1.8, part C").
+- [ ] Fail-over to the next stream on error, on the reconnect path (a first-class feature already).
+- [x] Favourites keep storing a stream uuid, displayed by station; no migration, a test that 0.1.7's
+      favourites read back unchanged (2026-12-30).
 - [x] `missing_docs` flip: `ondar-stations`. Done at M5a commit 9 (2026-12-12), ahead of this phase.
 
-**Exit:** France Info appears once and plays aac 192k; a test double that kills that URL falls to
-mp3 128k with no user action; existing favourites survive (test); no group mixes homepages in the
-five-country sample, or the rule says what happens when one does.
+**Exit** (changed 2026-12-30): 40 random groups of the directory hold no two stations joined; a dead
+stream is followed by its sibling with no user action (test double); existing favourites survive
+(test). "France Info appears once" went: the rule joins only what is certain, and France Info's streams
+carry different homepages, so some stay apart. A homepage's *domain* is in the key, so no group mixes them.
 
 ### M5d — dropped (Martín, 2026-12-13)
 
