@@ -51,10 +51,10 @@ failing checks. History: ONDAR.md's milestone sections and `git log --first-pare
 
 ```
 ~/Developer/Onda/
-├── CLAUDE.md · ONDAR.md · README.md · docs/BUILD_PLAN.md
+├── CLAUDE.md · ONDAR.md · README.md (for users) · docs/BUILD_PLAN.md · docs/DEVELOPMENT.md
 ├── .claude/rules/          area rules: audio, ipc, macos-panel, map, rust, stations, typescript
 ├── scripts/                stall-server.py, check-tokens.sh, fetch-natural-earth.sh, fetch-cldr.sh,
-│                           fixture-slice.py
+│                           fixture-slice.py, licences.py (writes resources/licences.txt)
 ├── panel.html              the one page; its transparent root is load-bearing
 ├── src/                    renderer only
 │   ├── api.ts              THE Rust boundary
@@ -71,7 +71,8 @@ failing checks. History: ONDAR.md's milestone sections and `git log --first-pare
     │                       (the lock that propagates poison; updater.rs and log_rate_limit.rs
     │                       lock directly and recover it, on purpose), updater.rs, log_sink.rs,
     │                       log_rate_limit.rs, measure.rs (debug builds only)
-    ├── resources/map/      world.ondarmap, committed; rebuilt only for a rule change
+    ├── resources/          map/world.ondarmap, committed; rebuilt only for a rule change.
+    │                       licences.txt, GENERATED and committed; never edit by hand
     ├── Info.plist · tauri.conf.json · tauri.dev.conf.json · capabilities/
     └── crates/
         ├── ondar-audio/     the engine; no Tauri dependency
@@ -89,7 +90,8 @@ pnpm tauri:dev        # the dev loop (identifier `<id>.dev`); bare `pnpm tauri d
 pnpm tauri build      # release bundle (macOS host)
 pnpm typecheck        # tsc --noEmit
 pnpm test             # vitest + jsdom, src/**/*.test.tsx
-pnpm lint             # eslint, then scripts/check-tokens.sh
+pnpm lint             # eslint, scripts/check-tokens.sh, then licences.py --check (older than a lock file fails)
+python3 scripts/licences.py   # after a dependency change; needs `cargo install cargo-about --locked --version 0.9.3 --features cli`
 pnpm gen:bindings     # = cd src-tauri && cargo test --workspace; commit src/bindings/*.ts
 
 cd src-tauri

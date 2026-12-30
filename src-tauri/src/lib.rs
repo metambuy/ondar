@@ -398,6 +398,8 @@ pub fn run() {
             commands::stations::list_recents,
             commands::updater::update_install,
             commands::page::page_error,
+            commands::about::report_problem,
+            commands::about::open_licences,
             #[cfg(debug_assertions)]
             measure::measure_report,
         ])

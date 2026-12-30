@@ -1,3 +1,4 @@
+pub mod about;
 pub mod audio;
 pub mod map;
 pub mod page;

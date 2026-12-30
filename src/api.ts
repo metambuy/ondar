@@ -138,6 +138,9 @@ export const app = {
     const [name, version] = await Promise.all([getName(), getVersion()]);
     return { name, version };
   },
+  // Each opens one fixed thing outside the app; what it is, is Rust's (`commands/about.rs`).
+  reportProblem: () => invoke<void>("report_problem"),
+  openLicences: () => invoke<void>("open_licences"),
 };
 
 export const onState = (cb: (s: PlaybackState) => void): Promise<UnlistenFn> =>

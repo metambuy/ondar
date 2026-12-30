@@ -43,6 +43,7 @@ many_single_char_names = "allow"
 name = "ondar"
 version = "0.1.7"
 description = "Ondar — macOS menu bar radio player"
+repository = "https://github.com/metambuy/ondar"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -111,11 +112,12 @@ tracing-appender = "0.2.5"
 objc2-media-player = { version = "0.3.2", default-features = false, features = ["std", "block2", "objc2-app-kit", "objc2-core-foundation", "MPRemoteCommand", "MPRemoteCommandCenter", "MPRemoteCommandEvent", "MPNowPlayingInfoCenter", "MPMediaItem"] }
 # Already in the tree at these versions (tauri, wry, cpal); named directly with only the
 # features `media.rs` uses: the `MainThreadMarker`, the handlers' blocks, the info dictionary,
-# the app icon and its size.
+# the app icon and its size; and `NSWorkspace` with a URL, which opens the issues page and the
+# licences (`commands/about.rs`): Tauri's opener plugin would add a crate and a page-side API.
 objc2 = "0.6.4"
 block2 = "0.6.2"
-objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDictionary", "NSString", "NSValue", "NSObject"] }
-objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSImage"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSDictionary", "NSString", "NSURL", "NSValue", "NSObject"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSResponder", "NSImage", "NSWorkspace"] }
 objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFCGTypes"] }
 
 [profile.release]
