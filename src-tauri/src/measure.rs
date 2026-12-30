@@ -477,6 +477,7 @@ mod tests {
         )
         .unwrap();
         let rows = ondar_stations::normalise::stations(&slice).unwrap();
+        let listed_rows = ondar_stations::streams::group(&rows).len();
         let mut cache = Cache::in_memory(system_clock()).unwrap();
         let now = system_clock()();
         cache.put_stations("US", &rows, rows.len(), now).unwrap();
@@ -509,7 +510,7 @@ mod tests {
         }
         let listed: Vec<_> = seen.iter().filter(|p| p.call == "list").collect();
         assert!(
-            listed.iter().all(|p| p.rows == Ok(rows.len())),
+            listed.iter().all(|p| p.rows == Ok(listed_rows)),
             "{listed:?}"
         );
         let max = seen.iter().map(|p| p.latency).max().unwrap();

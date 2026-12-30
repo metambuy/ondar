@@ -74,7 +74,7 @@ pub enum Remote {
 pub enum Action {
     Send(AudioCommand),
     /// Replay the current station through [`play`].
-    PlayStation(Station),
+    PlayStation(Box<Station>),
     /// No current station (`NoActionableNowPlayingItem`): the system may pass the key on.
     NothingToPlay,
 }
@@ -89,7 +89,9 @@ pub enum Action {
 pub fn on_remote(cmd: Remote, state: &PlaybackState, station: Option<&Station>) -> Action {
     match (state, cmd) {
         (PlaybackState::Idle | PlaybackState::Error { .. }, Remote::Toggle | Remote::Play) => {
-            station.map_or(Action::NothingToPlay, |s| Action::PlayStation(s.clone()))
+            station.map_or(Action::NothingToPlay, |s| {
+                Action::PlayStation(Box::new(s.clone()))
+            })
         }
         (_, Remote::Toggle) => Action::Send(AudioCommand::TogglePlayPause),
         (_, Remote::Play) => Action::Send(AudioCommand::Resume),
@@ -236,6 +238,7 @@ mod tests {
             click_trend: 0,
             geo: None,
             state: String::new(),
+            streams: Vec::new(),
             last_check_ok: true,
         }
     }
@@ -275,7 +278,10 @@ mod tests {
                 (Remote::Pause, AudioCommand::Pause),
             ] {
                 let (with, without) = if at_rest && cmd != Remote::Pause {
-                    (Action::PlayStation(station("cur")), Action::NothingToPlay)
+                    (
+                        Action::PlayStation(Box::new(station("cur"))),
+                        Action::NothingToPlay,
+                    )
                 } else {
                     (Action::Send(sent.clone()), Action::Send(sent))
                 };

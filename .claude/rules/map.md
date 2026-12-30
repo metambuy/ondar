@@ -70,7 +70,8 @@ The decisions and figures: ONDAR.md, "M4: the drawn map", the M4a and M4b sectio
   2026-12-11, `ondar_stations::placeholder::map_geo`, read by the shell's `points_of`): a point
   (an identical `geo`) holding 3 or more stations whose largest broadcaster holds fewer than 9 in
   10 gives its stations no dot; two stations are one broadcaster when their homepages' or their
-  stream urls' registrable domains (`psl`) match. They count in `stations_total` only, never in
+  stream urls' registrable domains (`psl`) match. Then `points_of` makes **one point per station**
+  (0.1.8), under its list row's uuid, where the first of its streams with a position is. They count in `stations_total` only, never in
   `stations_located` or `dots_outside`, and stay in the list and the search.
 - **Stations on the map (M4c, `ondar_map::gather`):** Q4's gathering at 10 km (densest first,
   ties to the lowest uuid, the dot at the members' unit-vector centroid, `place` their majority

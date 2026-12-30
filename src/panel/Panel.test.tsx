@@ -62,6 +62,8 @@ const stateListeners: ((s: unknown) => void)[] = [];
 // the latter was asked, and the page's `directory:state` listener.
 const searches: string[] = [];
 let searchRows: Station[] = [];
+// The streams the star took off.
+const removed: string[][] = [];
 // What a row's click played.
 const plays: string[] = [];
 let directoryReply: DirectoryState = { state: "none" };
@@ -124,7 +126,10 @@ vi.mock("../api", () => {
       listFavourites: () => Promise.resolve([orbital]),
       listRecents: () => Promise.resolve([]),
       addFavourite: () => Promise.resolve(),
-      removeFavourite: () => Promise.resolve(true),
+      removeFavourites: (uuids: string[]) => {
+        removed.push(uuids);
+        return Promise.resolve(true);
+      },
       search: (query: string, scope: { kind: string; country_code?: string }) => {
         searches.push(`${scope.kind === "all" ? "all" : scope.country_code}:${query}`);
         return Promise.resolve({ gen: 1, basis: "directory", total: searchRows.length, rows: searchRows });
@@ -730,6 +735,19 @@ describe("Panel mirrors Rust's station", () => {
     expect(stars).toHaveLength(1);
     expect(screen.getByRole("region", { name: "Now Playing" }).contains(stars[0])).toBe(true);
     expect(screen.getByRole("region", { name: "Transport" }).contains(stars[0])).toBe(false);
+  });
+
+  // 0.1.8, one row per station: another stream of a favourite plays, and the star is lit; pressing it
+  // removes the stream that is stored, not the one playing. Fails if the star asks only for the
+  // stream playing (dark: Martín's old favourites would look lost), or removes that one (nothing).
+  it("(vi) the star is the station's, whichever of its streams plays", async () => {
+    stationReply = { ...orbital, uuid: "better", streams: ["other", orbital.uuid] };
+    await withPT();
+    expect(favourite().getAttribute("aria-pressed")).toBe("true");
+    removed.length = 0;
+    fireEvent.click(favourite());
+    await settle();
+    expect(removed).toEqual([[orbital.uuid]]);
   });
 
   // (iii) The getter on mount names it: an event emitted before the listener existed is lost,

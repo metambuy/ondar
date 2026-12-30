@@ -14,6 +14,7 @@ import MapPane from "./MapPane";
 import NowPlaying from "./NowPlaying";
 import styles from "./panel.module.css";
 import type { ListSource } from "./source";
+import { streamsOf } from "./station";
 import StationList from "./StationList";
 import Transport from "./Transport";
 import UpdateLine from "./UpdateLine";
@@ -246,10 +247,13 @@ export default function Panel() {
     };
   }, [showGeneration, storeGeneration]);
 
+  // The station playing is a favourite if any of its streams is (0.1.8); the star takes those off.
+  const playingStreams = useMemo(() => (playing === null ? [] : streamsOf(playing)), [playing]);
+  const starred = playingStreams.filter((uuid) => favourites.has(uuid));
   const toggleFavourite = () => {
     if (playing === null) return;
     const done = () => setStoreGeneration((g) => g + 1);
-    if (favourites.has(playing.uuid)) void stations.removeFavourite(playing.uuid).then(done, done);
+    if (starred.length > 0) void stations.removeFavourites(starred).then(done, done);
     else void stations.addFavourite(playing).then(done, done);
   };
 
@@ -425,7 +429,7 @@ export default function Panel() {
       <div className={styles.body} hidden={view === "about"}>
         <NowPlaying
           station={playing}
-          isFavourite={playing !== null && favourites.has(playing.uuid)}
+          isFavourite={starred.length > 0}
           onToggleFavourite={toggleFavourite}
         />
         <Transport station={playing} />
@@ -510,7 +514,7 @@ export default function Panel() {
           band={layout.band}
           country={country}
           countryName={names.get(country) ?? country}
-          playingUuid={playing?.uuid ?? null}
+          playing={playingStreams}
           onHit={(hit) => {
             setMine(false);
             closeSearch();

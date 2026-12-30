@@ -213,6 +213,7 @@ fn station(r: RawStation) -> Station {
             _ => None,
         },
         state: r.state.trim().to_string(),
+        streams: Vec::new(),
         last_check_ok: r.lastcheckok == 1,
     }
 }

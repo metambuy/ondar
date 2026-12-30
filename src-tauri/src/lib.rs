@@ -394,7 +394,7 @@ pub fn run() {
             commands::stations::directory_state,
             commands::stations::list_favourites,
             commands::stations::add_favourite,
-            commands::stations::remove_favourite,
+            commands::stations::remove_favourites,
             commands::stations::list_recents,
             commands::updater::update_install,
             commands::page::page_error,

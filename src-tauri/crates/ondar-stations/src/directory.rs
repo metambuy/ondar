@@ -11,8 +11,9 @@ use crate::cache::CacheError;
 use crate::client::{DirectoryRows, Received};
 use crate::directory_file::DirectoryMeta;
 use crate::filter;
-use crate::model::Station;
+use crate::model::{Codec, Station};
 use crate::normalise;
+use crate::streams::{self, Quality, Rows, Stream};
 
 /// Writes a directory file from ranked rows: [`crate::directory_file::build`] in production; the
 /// tests hold it open with a gate to show the DB thread answers while it runs.
@@ -47,8 +48,8 @@ pub enum PrepareError {
     Build(#[from] CacheError),
 }
 
-/// The folded index of a directory file (P7): one entry per row in rank order, so an entry's
-/// position is its row's `rank`; the folded name (`filter::fold`, the one fold) and the stored
+/// The folded index of a directory file (P7): one entry per stream in rank order, so an entry's
+/// position is its stream's `rank`; the folded name (`filter::fold`, the one fold) and the stored
 /// country code (`[0, 0]` for `""`, the no-country code).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct DirectoryIndex {
@@ -56,6 +57,40 @@ pub struct DirectoryIndex {
     pub generation: i64,
     /// (folded name, country code bytes) by rank.
     pub entries: Vec<(String, [u8; 2])>,
+    /// The directory's stations, each as its streams' ranks (0.1.8, [`crate::streams`]).
+    pub rows: Rows,
+}
+
+/// What the index reads of a stored stream, from its `station_json`: the directory file of 0.1.6 has
+/// all of it, so one row per station needs no new download.
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct IndexStream {
+    name: String,
+    country_code: String,
+    homepage: String,
+    #[serde(default)]
+    state: String,
+    codec: Codec,
+    bitrate_kbps: Option<u32>,
+    video: bool,
+}
+
+impl Stream for IndexStream {
+    fn country(&self) -> &str {
+        &self.country_code
+    }
+    fn name(&self) -> &str {
+        &self.name
+    }
+    fn homepage(&self) -> &str {
+        &self.homepage
+    }
+    fn state(&self) -> &str {
+        &self.state
+    }
+    fn quality(&self) -> Quality {
+        streams::quality(self.video, self.bitrate_kbps, self.codec)
+    }
 }
 
 /// A stored country code as two bytes; `""` (and anything not two bytes) is `[0, 0]`.
@@ -67,40 +102,46 @@ pub fn cc_bytes(cc: &str) -> [u8; 2] {
 }
 
 impl DirectoryIndex {
-    /// The index of rows given as (name, country code) in rank order.
-    pub fn from_rows<'a>(
-        generation: i64,
-        rows: impl IntoIterator<Item = (&'a str, &'a str)>,
-    ) -> DirectoryIndex {
+    /// The index of the directory's streams, given in rank order under their stored codes.
+    pub fn of<S: Stream>(generation: i64, streams: &[S]) -> DirectoryIndex {
         DirectoryIndex {
             generation,
-            entries: rows
-                .into_iter()
-                .map(|(name, cc)| (filter::fold(name), cc_bytes(cc)))
+            entries: streams
+                .iter()
+                .map(|s| (filter::fold(s.name()), cc_bytes(s.country())))
                 .collect(),
+            rows: streams::group(streams),
         }
     }
 
-    /// The ranks whose folded name holds `needle` (already folded), in rank order; with a `cc`
-    /// (`""`: the no-country code), only that country's.
+    /// The rows with a stream whose folded name holds `needle` (already folded), in order; with a
+    /// `cc` (`""`: the no-country code), only that country's.
     pub fn matches<'a>(
         &'a self,
         needle: &'a str,
         cc: Option<&str>,
     ) -> impl Iterator<Item = usize> + 'a {
         let cc = cc.map(cc_bytes);
-        self.entries
+        self.rows
             .iter()
             .enumerate()
-            .filter(move |(_, (folded, code))| {
-                cc.is_none_or(|cc| cc == *code) && folded.contains(needle)
+            .filter(move |(_, row)| {
+                row.clone()
+                    .filter_map(|rank| self.entries.get(rank))
+                    .any(|(folded, code)| {
+                        cc.is_none_or(|cc| cc == *code) && folded.contains(needle)
+                    })
             })
-            .map(|(rank, _)| rank)
+            .map(|(row, _)| row)
     }
 
-    /// How many rows carry the no-country code.
+    /// How many rows carry the no-country code (a row's streams share theirs).
     pub fn no_country_count(&self) -> usize {
-        self.entries.iter().filter(|(_, cc)| *cc == [0, 0]).count()
+        self.rows
+            .iter()
+            .filter_map(|mut row| self.entries.get(row.next()?))
+            .filter(|(_, cc)| *cc == [0, 0])
+            .count()
     }
 }
 
@@ -179,12 +220,7 @@ pub fn prepare(fetched: DirectoryRows, p: &Prepare) -> Result<Built, PrepareErro
         source_rows: i64::try_from(source_rows).unwrap_or(i64::MAX),
         kept_rows: i64::try_from(ranked.len()).unwrap_or(i64::MAX),
     };
-    let index = DirectoryIndex::from_rows(
-        p.generation,
-        ranked
-            .iter()
-            .map(|s| (s.name.as_str(), s.country_code.as_str())),
-    );
+    let index = DirectoryIndex::of(p.generation, &ranked);
     let rank = t_rank.elapsed();
     let t_write = Instant::now();
     (p.builder)(&p.dir, &ranked, &meta)?;
@@ -202,18 +238,52 @@ pub fn prepare(fetched: DirectoryRows, p: &Prepare) -> Result<Built, PrepareErro
 mod tests {
     use super::*;
 
-    /// P7: an entry's position is its rank; `matches` answers ranks in order for a folded
+    fn stream(name: &str, cc: &str, homepage: &str) -> IndexStream {
+        IndexStream {
+            name: name.into(),
+            country_code: cc.into(),
+            homepage: homepage.into(),
+            state: String::new(),
+            codec: Codec::Mp3,
+            bitrate_kbps: None,
+            video: false,
+        }
+    }
+
+    /// A search answers stations: two streams of one are one match, found through either's name
+    /// ("franceinfo" is only the second's), at the place of its best-ranked stream. Fails if
+    /// `matches` answers streams (two), or reads only the row's first name (none).
+    #[test]
+    fn a_station_matches_once_through_any_of_its_streams() {
+        let home = "https://franceinfo.fr";
+        let idx = DirectoryIndex::of(
+            1,
+            &[
+                stream("Radio A", "FR", ""),
+                stream("France Info", "FR", home),
+                stream("Radio B", "FR", ""),
+                stream("FranceInfo", "FR", home),
+            ],
+        );
+        let find = |q: &str| idx.matches(q, Some("FR")).collect::<Vec<_>>();
+        assert_eq!(idx.rows.get(1).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(find("franceinfo"), [1]);
+        assert_eq!(find("france"), [1]);
+        assert_eq!(find("radio"), [0, 2]);
+    }
+
+    /// P7: with one stream per station, a row's number is its stream's rank; `matches` answers in order for a folded
     /// needle (`Rádio` found by `radio`); `""` and a malformed code are `[0, 0]`. Fails if the
     /// index folds differently from `filter::fold` or reorders rows.
     #[test]
     fn the_index_is_in_rank_order_and_folds_once() {
-        let idx = DirectoryIndex::from_rows(
+        let idx = DirectoryIndex::of(
             3,
-            [
-                ("Jazz FM", "GB"),
-                ("Rádio Jazz", ""),
-                ("Rock", "FR"),
-                ("JAZZ!", "U"),
+            &[
+                stream("Jazz FM", "GB", ""),
+                stream("Rádio Jazz", "", ""),
+                stream("Rock", "FR", ""),
+                stream("JAZZ!", "U", ""),
             ],
         );
         let needle = filter::fold("jazz");

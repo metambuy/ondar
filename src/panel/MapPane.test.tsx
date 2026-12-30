@@ -106,14 +106,14 @@ afterEach(cleanup);
 const noop = () => {};
 
 async function mounted(
-  props: { playingUuid?: string | null; onHit?: (h: MapHit) => void; countryName?: string } = {},
+  props: { playing?: string[]; onHit?: (h: MapHit) => void; countryName?: string } = {},
 ) {
   const r = render(
     <MapPane
       band={band}
       country="FR"
       countryName={props.countryName ?? "France"}
-      playingUuid={props.playingUuid ?? null}
+      playing={props.playing ?? []}
       onHit={props.onHit ?? noop}
     />,
   );
@@ -429,7 +429,7 @@ describe("MapPane", () => {
   //     uuid, and on no other; none with nothing playing or the station not on the map. Fails if
   //     the halo is on every dot, on the wrong one, or at another radius.
   it("14. the playing dot's halo at r + 3, on that dot only", async () => {
-    const { container, rerender } = await mounted({ playingUuid: "e" });
+    const { container, rerender } = await mounted({ playing: ["e"] });
     act(() => pulls[0].resolve(withDots(1, three)));
     await settle();
     let h = halos(container);
@@ -439,11 +439,11 @@ describe("MapPane", () => {
       "90",
       String(three[1].r + 3),
     ]);
-    rerender(<MapPane band={band} country="FR" countryName="France" playingUuid="zz" onHit={noop} />);
+    rerender(<MapPane band={band} country="FR" countryName="France" playing={["zz", "yy"]} onHit={noop} />);
     expect(halos(container).length).toBe(0);
-    rerender(<MapPane band={band} country="FR" countryName="France" playingUuid={null} onHit={noop} />);
+    rerender(<MapPane band={band} country="FR" countryName="France" playing={[]} onHit={noop} />);
     expect(halos(container).length).toBe(0);
-    rerender(<MapPane band={band} country="FR" countryName="France" playingUuid="a" onHit={noop} />);
+    rerender(<MapPane band={band} country="FR" countryName="France" playing={["zz", "a"]} onHit={noop} />);
     h = halos(container);
     expect(h.length).toBe(1);
     expect(h[0].getAttribute("cx")).toBe("40");
@@ -525,7 +525,7 @@ describe("MapPane", () => {
   // 18. Decision 6: dots are not keyboard-reachable — no circle carries `tabIndex`, the layer is
   //     `aria-hidden`, the SVG stays `role="img"`. Fails if a dot is made focusable or exposed.
   it("18. dots carry no tabIndex; the layer is aria-hidden; the svg stays an img", async () => {
-    const { container } = await mounted({ playingUuid: "a" });
+    const { container } = await mounted({ playing: ["a"] });
     act(() => pulls[0].resolve(withDots(1, three)));
     await settle();
     expect(container.querySelectorAll("svg circle").length).toBe(4);
@@ -670,7 +670,7 @@ describe("MapPane", () => {
     deferHits = true;
     fireEvent.pointerDown(svg, { button: 0, buttons: 1, clientX: 40, clientY: 50, pointerId: 1 });
     fireEvent.pointerUp(svg, { clientX: 40, clientY: 50, pointerId: 1 });
-    rerender(<MapPane band={band} country="ES" countryName="Spain" playingUuid={null} onHit={onHit} />);
+    rerender(<MapPane band={band} country="ES" countryName="Spain" playing={[]} onHit={onHit} />);
     await settle();
     act(() => heldHit!({ uuids: ["a", "b", "c"], n: 3, place: "Lisboa" }));
     await settle();

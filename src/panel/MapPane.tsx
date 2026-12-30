@@ -89,8 +89,9 @@ type Props = {
   country: string;
   /** Its name, from the countries list (`Panel`): the SVG's label and MT's line. */
   countryName: string;
-  /** The station Now Playing names: the dot holding it gets the halo. */
-  playingUuid: string | null;
+  /** The streams of the station Now Playing names: the dot holding one gets the halo. A dot holds
+   * rows, and what plays may be another stream of the row (a favourite's). */
+  playing: string[];
   /** A click landed on a dot: its stations, for `Panel`'s list filter. A miss calls nothing. */
   onHit: (hit: MapHit) => void;
 };
@@ -179,7 +180,7 @@ function makeLoop(
   };
 }
 
-export default function MapPane({ band, country, countryName, playingUuid, onHit }: Props) {
+export default function MapPane({ band, country, countryName, playing, onHit }: Props) {
   const [reply, setReply] = useState<MapReply | null>(null);
   // The dot under the pointer, by index in the frame it was entered on: a newer frame drops it
   // (the dot may have moved or gone). View state.
@@ -538,7 +539,7 @@ export default function MapPane({ band, country, countryName, playingUuid, onHit
                     onPointerEnter={() => setHover({ seq: reply?.seq ?? -1, i })}
                     onPointerLeave={() => setHover(null)}
                   />
-                  {playingUuid !== null && d.uuids.includes(playingUuid) && (
+                  {playing.some((uuid) => d.uuids.includes(uuid)) && (
                     <circle className={styles.halo} cx={d.x} cy={d.y} r={d.r + HALO_GAP_PT} />
                   )}
                 </g>

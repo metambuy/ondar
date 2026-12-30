@@ -304,6 +304,15 @@ impl Cache {
         Ok(out)
     }
 
+    /// The rank of the stream `uuid` in `cc`'s stored list, if it is there.
+    pub fn station_rank(&self, cc: &str, uuid: &str) -> Result<Option<usize>, CacheError> {
+        Ok(self
+            .conn
+            .prepare_cached("SELECT rank FROM main.stations WHERE cc = ?1 AND uuid = ?2")?
+            .query_row([cc, uuid], |r| r.get(0))
+            .optional()?)
+    }
+
     /// Replace one country's list (already ranked and capped) in one transaction.
     pub fn put_stations(
         &mut self,
@@ -435,16 +444,13 @@ impl Cache {
             .collect::<Result<Vec<_>, _>>()?)
     }
 
-    /// The attached directory's (name, country code) by rank, for building its index on this
-    /// thread when the background load has not answered yet.
-    pub fn directory_index_rows(&self) -> Result<Vec<(String, String)>, CacheError> {
-        let mut stmt = self
+    /// The rank of the directory's stream `uuid`, if it has it.
+    pub fn directory_rank(&self, uuid: &str) -> Result<Option<usize>, CacheError> {
+        Ok(self
             .conn
-            .prepare_cached("SELECT name, cc FROM directory.stations ORDER BY rank")?;
-        let rows = stmt
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(rows)
+            .prepare_cached("SELECT rank FROM directory.stations WHERE uuid = ?1 LIMIT 1")?
+            .query_row([uuid], |r| r.get(0))
+            .optional()?)
     }
 
     /// Whether a directory file is attached now.
@@ -615,6 +621,7 @@ pub(crate) mod tests {
             click_trend: 0,
             geo: None,
             state: String::new(),
+            streams: Vec::new(),
             last_check_ok: true,
         }
     }

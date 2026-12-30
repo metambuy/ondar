@@ -173,7 +173,8 @@ export const stations = {
   directoryState: () => invoke<DirectoryState>("directory_state"),
   listFavourites: () => invoke<Station[]>("list_favourites"),
   addFavourite: (station: Station) => invoke<void>("add_favourite", { station }),
-  removeFavourite: (uuid: string) => invoke<boolean>("remove_favourite", { uuid }),
+  // One station's streams, whichever of them are favourites.
+  removeFavourites: (uuids: string[]) => invoke<boolean>("remove_favourites", { uuids }),
   listRecents: () => invoke<Station[]>("list_recents"),
 };
 

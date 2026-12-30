@@ -65,11 +65,11 @@ pub async fn add_favourite(state: State<'_, AppState>, station: Station) -> Resu
 }
 
 #[tauri::command]
-pub async fn remove_favourite(
+pub async fn remove_favourites(
     state: State<'_, AppState>,
-    uuid: String,
+    uuids: Vec<String>,
 ) -> Result<bool, OndarError> {
-    Ok(state.stations.remove_favourite(&uuid).await?)
+    Ok(state.stations.remove_favourites(uuids).await?)
 }
 
 #[tauri::command]

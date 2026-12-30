@@ -47,7 +47,7 @@ vi.mock("../api", () => {
       directoryState: () => Promise.resolve({ state: "ready", gen: 1, age_secs: 0, rows: 1 }),
       directoryEnsure: () => Promise.resolve({ state: "failed", error: TEXT, has_directory: true }),
       addFavourite: fail,
-      removeFavourite: fail,
+      removeFavourites: fail,
     },
     updater: { install: fail },
     app: { info: () => Promise.resolve({ name: "Ondar", version: "0" }) },

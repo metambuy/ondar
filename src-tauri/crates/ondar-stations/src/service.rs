@@ -40,6 +40,7 @@ use crate::model::{
     RefreshOutcome, SearchBasis, SearchResult, SearchScope, Station,
 };
 use crate::store;
+use crate::streams::{self, Rows};
 
 /// What the shell forwards as Tauri events.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -112,7 +113,7 @@ enum Msg {
     CachedStations(String, Reply<Option<Vec<Station>>>),
     ListFavourites(Reply<Vec<Station>>),
     AddFavourite(Box<Station>, Reply<()>),
-    RemoveFavourite(String, Reply<bool>),
+    RemoveFavourites(Vec<String>, Reply<bool>),
     ListRecents(Reply<Vec<Station>>),
     /// The engine's session reached its first `Playing` (M3b commit 5): record the recent and
     /// send the click. No reply — nothing waits on a vote.
@@ -125,8 +126,8 @@ enum Msg {
     DirectoryGet(Reply<DirectoryState>),
     /// The fetch task's end: the built file to swap in (with its index), a 304 or a failure.
     DirectoryBuilt(Box<DirectoryOutcome>),
-    /// The index of the directory found at launch, built off this thread.
-    DirectoryIndexed(Arc<DirectoryIndex>),
+    /// The attached directory's index, built off this thread, or why it could not be read.
+    DirectoryIndexed(Result<Arc<DirectoryIndex>, CacheError>),
     /// The search (M5a part 2, P2): the query as typed, the country (validated; `None`: all), the
     /// most rows to answer.
     Search(String, Option<String>, usize, Reply<SearchResult>),
@@ -214,8 +215,8 @@ impl StationsHandle {
     pub async fn directory_state(&self) -> Result<DirectoryState, ServiceError> {
         self.ask(Msg::DirectoryGet).await
     }
-    /// The search (M5a part 2, P2): the rows whose folded name holds the folded `query`, every
-    /// one counted and the first `limit` of them (1 to [`MAX_SEARCH_ROWS`]) answered whole, in
+    /// The search (M5a part 2, P2): the stations with a stream whose folded name holds the folded
+    /// `query`, every one counted and the first `limit` of them (1 to [`MAX_SEARCH_ROWS`]) answered whole, in
     /// rank order. Over the directory when there is one, narrowed to the scope's country before
     /// the cut; without one, a country's stored list is searched instead, and `All` and `""` are
     /// `NoDirectory`. Never a fetch. A blank query is `InvalidQuery`.
@@ -253,10 +254,9 @@ impl StationsHandle {
     pub async fn add_favourite(&self, station: Station) -> Result<(), ServiceError> {
         self.ask(|r| Msg::AddFavourite(Box::new(station), r)).await
     }
-    /// Remove a favourite; whether there was one.
-    pub async fn remove_favourite(&self, uuid: &str) -> Result<bool, ServiceError> {
-        self.ask(|r| Msg::RemoveFavourite(uuid.to_string(), r))
-            .await
+    /// Remove these favourites (one station's streams); whether there was one.
+    pub async fn remove_favourites(&self, uuids: Vec<String>) -> Result<bool, ServiceError> {
+        self.ask(|r| Msg::RemoveFavourites(uuids, r)).await
     }
     /// The recently played stations, the latest first.
     pub async fn list_recents(&self) -> Result<Vec<Station>, ServiceError> {
@@ -496,15 +496,19 @@ struct Service {
     pending_countries: Option<Vec<Reply<ListedCountries>>>,
     /// The measurement harness is active: record recents, send no click (F1).
     clicks_suppressed: bool,
-    /// The folded names of the last list answered or landed per country, in rank order (M5a),
-    /// searched while there is no directory: built at `list_stations` and on a landing (0.9 ms
-    /// at the US), read from the cache only for a country not yet listed here.
-    folded: HashMap<String, Vec<String>>,
+    /// The lists answered or landed in this process, as the service reads them again: built at
+    /// a country's first `list_stations` and at each landing (9 ms at the US), or from the cache for
+    /// a country not yet listed here. Always the stored list's.
+    held: HashMap<String, HeldList>,
     /// How many times each country's list has landed in this process: the search's `gen` while
     /// there is no directory.
     landings: HashMap<String, i64>,
     /// The attached directory's folded index (P7), replaced in the swap's own handler call (A1).
     directory_index: Option<Arc<DirectoryIndex>>,
+    /// The index is being built off this thread.
+    index_loading: bool,
+    /// The searches that came before it, answered when it is in.
+    waiting_searches: Vec<Search>,
     /// When the directory fetch in flight started; `None`: none in flight.
     directory_pending: Option<Instant>,
     /// The last directory fetch's failure, cleared by the next landing or 304.
@@ -549,9 +553,11 @@ impl Service {
             clicks_suppressed,
             pending_stations: HashMap::new(),
             pending_countries: None,
-            folded: HashMap::new(),
+            held: HashMap::new(),
             landings: HashMap::new(),
             directory_index: None,
+            index_loading: false,
+            waiting_searches: Vec::new(),
             directory_pending: None,
             directory_error: None,
             directory_wait_until: None,
@@ -565,9 +571,34 @@ impl Service {
 /// The most rows a search answers (M5a part 2, decision 1): B3 failed with every match sent.
 pub const MAX_SEARCH_ROWS: usize = 200;
 
-/// The folded index of a list: `filter::fold(name)` in the list's order, which is its rank.
-fn folded_of(items: &[Station]) -> Vec<String> {
-    items.iter().map(|s| filter::fold(&s.name)).collect()
+/// A country's stored list as the service reads it again (M5a, 0.1.8): each stream's folded name,
+/// by rank, searched while there is no directory; and which streams are one station.
+struct HeldList {
+    folded: Vec<String>,
+    rows: Rows,
+}
+
+impl HeldList {
+    fn of(items: &[Station]) -> HeldList {
+        HeldList {
+            folded: items.iter().map(|s| filter::fold(&s.name)).collect(),
+            rows: streams::group(items),
+        }
+    }
+}
+
+/// A search as it was asked, and who waits for it.
+struct Search {
+    query: String,
+    cc: Option<String>,
+    limit: usize,
+    reply: Reply<SearchResult>,
+}
+
+/// The first `limit` of the rows `found`, each as its streams' ranks.
+fn ranks_of(rows: &Rows, found: &[usize], limit: usize) -> Vec<Vec<usize>> {
+    let best = found.iter().take(limit);
+    best.map(|&row| rows.get(row).collect()).collect()
 }
 
 fn listed_stations(
@@ -623,9 +654,9 @@ impl Service {
             Msg::ListCountries(reply) => self.list_countries(reply),
             Msg::CountriesDone(result) => self.countries_done(result),
             Msg::ListFavourites(reply) => {
-                let _ = reply.send(
-                    store::list_favourites(&self.cache).map_err(|e| refused("favourites", &e)),
-                );
+                let stored = store::list_favourites(&self.cache);
+                let _ =
+                    reply.send(self.name_streams(stored.map_err(|e| refused("favourites", &e))));
             }
             Msg::AddFavourite(station, reply) => {
                 let _ = reply.send(
@@ -633,15 +664,15 @@ impl Service {
                         .map_err(|e| refused("add favourite", &e)),
                 );
             }
-            Msg::RemoveFavourite(uuid, reply) => {
+            Msg::RemoveFavourites(uuids, reply) => {
                 let _ = reply.send(
-                    store::remove_favourite(&self.cache, &uuid)
+                    store::remove_favourites(&self.cache, &uuids)
                         .map_err(|e| refused("remove favourite", &e)),
                 );
             }
             Msg::ListRecents(reply) => {
-                let _ = reply
-                    .send(store::list_recents(&self.cache).map_err(|e| refused("recents", &e)));
+                let stored = store::list_recents(&self.cache);
+                let _ = reply.send(self.name_streams(stored.map_err(|e| refused("recents", &e))));
             }
             Msg::Started(station_id) => self.started(station_id),
             Msg::DirectoryEnsure(force, reply) => {
@@ -653,9 +684,12 @@ impl Service {
             }
             Msg::DirectoryBuilt(outcome) => self.directory_built(*outcome),
             Msg::DirectoryIndexed(index) => self.directory_indexed(index),
-            Msg::Search(query, cc, limit, reply) => {
-                let _ = reply.send(self.search(&query, cc.as_deref(), limit));
-            }
+            Msg::Search(query, cc, limit, reply) => self.search_or_wait(Search {
+                query,
+                cc,
+                limit,
+                reply,
+            }),
             Msg::SetSwapHold(hold) => self.swap_hold = hold,
         }
     }
@@ -878,8 +912,12 @@ impl Service {
         }
     }
 
-    /// At launch: build the attached directory's index off this thread.
-    fn load_directory_index(&self) {
+    /// Build the attached directory's index off this thread, unless one is being built: at launch,
+    /// and again for a search that finds none.
+    fn load_directory_index(&mut self) {
+        if self.index_loading {
+            return;
+        }
         let Some(dir) = self.cache.directory_dir() else {
             return;
         };
@@ -888,29 +926,39 @@ impl Service {
         }
         let live = directory_file::live_path(dir);
         let tx = self.tx.clone();
+        self.index_loading = true;
         self.runtime.spawn_blocking(move || {
             let t = Instant::now();
-            match directory_file::read_index_rows(&live) {
-                Ok((generation, rows)) => {
-                    let index = DirectoryIndex::from_rows(
-                        generation,
-                        rows.iter().map(|(n, c)| (n.as_str(), c.as_str())),
-                    );
-                    log::info!(
-                        "directory index loaded gen={generation} rows={} ms={:.1}",
-                        index.entries.len(),
-                        t.elapsed().as_secs_f64() * 1e3
-                    );
-                    let _ = tx.send(Msg::DirectoryIndexed(Arc::new(index)));
-                }
-                Err(e) => log::warn!("directory index not loaded: {e}"),
-            }
+            let read = directory_file::read_index_streams(&live);
+            let index = read.map(|(generation, streams)| {
+                let index = DirectoryIndex::of(generation, &streams);
+                log::info!(
+                    "directory index loaded gen={generation} streams={} rows={} ms={:.1}",
+                    index.entries.len(),
+                    index.rows.len(),
+                    t.elapsed().as_secs_f64() * 1e3
+                );
+                Arc::new(index)
+            });
+            let _ = tx.send(Msg::DirectoryIndexed(index));
         });
     }
 
-    /// The launch load's index, kept only if it is still the attached file's and none is
-    /// installed (a swap since then installed its own).
-    fn directory_indexed(&mut self, index: Arc<DirectoryIndex>) {
+    /// The index built off this thread, kept only if it is still the attached file's and none is
+    /// installed (a swap since then installed its own); then the searches that waited for it.
+    fn directory_indexed(&mut self, index: Result<Arc<DirectoryIndex>, CacheError>) {
+        self.index_loading = false;
+        let waiting = std::mem::take(&mut self.waiting_searches);
+        let index = match index {
+            Ok(index) => index,
+            Err(e) => {
+                let error = refused("search index", &e);
+                for search in waiting {
+                    let _ = search.reply.send(Err(error.clone()));
+                }
+                return;
+            }
+        };
         let current = self
             .cache
             .directory_meta()
@@ -920,25 +968,31 @@ impl Service {
         if self.directory_index.is_none() && current == Some(index.generation) {
             self.directory_index = Some(index);
         }
+        for search in waiting {
+            self.search_or_wait(search);
+        }
     }
 
-    /// The installed index, else one built here from the attached file (a search before the
-    /// launch load answered), else `NoDirectory`.
-    fn directory_index_now(&mut self) -> Result<Arc<DirectoryIndex>, ServiceError> {
-        if let Some(index) = &self.directory_index {
-            return Ok(index.clone());
+    /// Answers a search, or keeps it until the directory's index is in: with a directory attached
+    /// and no index yet, one is being built or is started here, never on this thread (0.1.8: it
+    /// reads every stored stream whole).
+    fn search_or_wait(&mut self, search: Search) {
+        if self.directory_index.is_none() {
+            match self.cache.directory_meta() {
+                Err(e) => {
+                    let _ = search.reply.send(Err(refused("search index", &e)));
+                    return;
+                }
+                Ok(Some(_)) => {
+                    self.waiting_searches.push(search);
+                    self.load_directory_index();
+                    return;
+                }
+                Ok(None) => {}
+            }
         }
-        let failed = |e: CacheError| refused("search index", &e);
-        let Some(meta) = self.cache.directory_meta().map_err(failed)? else {
-            return Err(ServiceError::NoDirectory);
-        };
-        let rows = self.cache.directory_index_rows().map_err(failed)?;
-        let index = Arc::new(DirectoryIndex::from_rows(
-            meta.generation,
-            rows.iter().map(|(n, c)| (n.as_str(), c.as_str())),
-        ));
-        self.directory_index = Some(index.clone());
-        Ok(index)
+        let answer = self.search(&search.query, search.cc.as_deref(), search.limit);
+        let _ = search.reply.send(answer);
     }
 
     fn search(
@@ -948,52 +1002,138 @@ impl Service {
         limit: usize,
     ) -> Result<SearchResult, ServiceError> {
         let needle = filter::fold(query);
-        let (generation, basis, ranks) = match (self.directory_index_now(), cc) {
-            (Ok(index), cc) => {
-                let ranks: Vec<usize> = index.matches(&needle, cc).collect();
-                (index.generation, SearchBasis::Directory, ranks)
+        // Each row found, as its streams' ranks.
+        let (generation, basis, total, best) = match (&self.directory_index, cc) {
+            (Some(index), cc) => {
+                let found: Vec<usize> = index.matches(&needle, cc).collect();
+                let best = ranks_of(&index.rows, &found, limit);
+                (index.generation, SearchBasis::Directory, found.len(), best)
             }
-            (Err(ServiceError::NoDirectory), Some(cc)) if !cc.is_empty() => {
-                self.ensure_folded(cc)?;
-                let ranks: Vec<usize> = self.folded.get(cc).map_or_else(Vec::new, |index| {
-                    index
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, folded)| folded.contains(&needle))
-                        .map(|(rank, _)| rank)
-                        .collect()
+            (None, Some(cc)) if !cc.is_empty() => {
+                self.ensure_held(cc)?;
+                let (total, best) = self.held.get(cc).map_or_else(Default::default, |list| {
+                    let matches =
+                        |i: usize| list.folded.get(i).is_some_and(|f| f.contains(&needle));
+                    let found: Vec<usize> = (0..list.rows.len())
+                        .filter(|&row| list.rows.get(row).any(matches))
+                        .collect();
+                    (found.len(), ranks_of(&list.rows, &found, limit))
                 });
                 let landings = self.landings.get(cc).copied().unwrap_or(0);
-                (landings, SearchBasis::Country, ranks)
+                (landings, SearchBasis::Country, total, best)
             }
-            (Err(e), _) => return Err(e),
+            (None, _) => return Err(ServiceError::NoDirectory),
         };
-        let best = &ranks[..ranks.len().min(limit)];
-        let rows = match (basis, cc) {
-            (SearchBasis::Country, Some(cc)) => self.cache.stations_by_rank(cc, best),
-            _ => self.cache.directory_rows_by_rank(best),
+        let mut rows = Vec::with_capacity(best.len());
+        for ranks in best {
+            let streams = match (basis, cc) {
+                (SearchBasis::Country, Some(cc)) => self.cache.stations_by_rank(cc, &ranks),
+                _ => self.cache.directory_rows_by_rank(&ranks),
+            }
+            .map_err(|e| refused("search rows", &e))?;
+            rows.extend(streams::row_of(streams));
         }
-        .map_err(|e| refused("search rows", &e))?;
         Ok(SearchResult {
             generation,
             basis,
-            total: u32::try_from(ranks.len()).unwrap_or(u32::MAX),
+            total: u32::try_from(total).unwrap_or(u32::MAX),
             rows,
         })
     }
 
-    /// `cc`'s folded index, built from its stored list when this process has not listed it yet;
+    /// Favourites or recents, each with the names of its station's other streams, so the page knows
+    /// the station whichever of them plays. The stored record itself is untouched.
+    fn name_streams(
+        &mut self,
+        stored: Result<Vec<Station>, ServiceError>,
+    ) -> Result<Vec<Station>, ServiceError> {
+        let mut stations = stored?;
+        for s in &mut stations {
+            s.streams = self.other_streams(&s.country_code, &s.uuid);
+        }
+        Ok(stations)
+    }
+
+    /// The other streams of the station that has `uuid`, the best first: as its country's list has
+    /// them if this process has listed it, else as the directory does, else from the stored list.
+    /// None when no list has it; a failed read is one WARN and none, never a list refused.
+    fn other_streams(&mut self, cc: &str, uuid: &str) -> Vec<String> {
+        let found = self
+            .streams_in_list(cc, uuid)
+            .and_then(|found| match found {
+                None => match self.streams_in_directory(uuid)? {
+                    None if !cc.is_empty() && !self.held.contains_key(cc) => {
+                        self.ensure_held(cc)?;
+                        self.streams_in_list(cc, uuid)
+                    }
+                    other => Ok(other),
+                },
+                found => Ok(found),
+            });
+        // The WARN is `refused`'s, where the read failed.
+        let mut uuids = found.ok().flatten().unwrap_or_default();
+        uuids.retain(|u| u != uuid);
+        uuids
+    }
+
+    /// The streams of `uuid`'s station in `cc`'s list, if this process holds it and it has it.
+    fn streams_in_list(&self, cc: &str, uuid: &str) -> Result<Option<Vec<String>>, ServiceError> {
+        let failed = |e: CacheError| refused("a station's streams", &e);
+        let Some(list) = self.held.get(cc) else {
+            return Ok(None);
+        };
+        let rank = self.cache.station_rank(cc, uuid).map_err(failed)?;
+        let Some(row) = rank.and_then(|rank| list.rows.of(rank)) else {
+            return Ok(None);
+        };
+        let ranks: Vec<usize> = list.rows.get(row).collect();
+        let streams = self.cache.stations_by_rank(cc, &ranks).map_err(failed)?;
+        Ok(Some(streams.into_iter().map(|s| s.uuid).collect()))
+    }
+
+    /// The same in the directory, once its index is in.
+    fn streams_in_directory(&self, uuid: &str) -> Result<Option<Vec<String>>, ServiceError> {
+        let failed = |e: CacheError| refused("a station's streams", &e);
+        let Some(index) = &self.directory_index else {
+            return Ok(None);
+        };
+        let rank = self.cache.directory_rank(uuid).map_err(failed)?;
+        let Some(row) = rank.and_then(|rank| index.rows.of(rank)) else {
+            return Ok(None);
+        };
+        let ranks: Vec<usize> = index.rows.get(row).collect();
+        let streams = self.cache.directory_rows_by_rank(&ranks).map_err(failed)?;
+        Ok(Some(streams.into_iter().map(|s| s.uuid).collect()))
+    }
+
+    /// Holds `cc`'s stored list, read from the cache when this process has not listed it yet;
     /// a country with nothing stored gets none.
-    fn ensure_folded(&mut self, cc: &str) -> Result<(), ServiceError> {
-        if !self.folded.contains_key(cc)
+    fn ensure_held(&mut self, cc: &str) -> Result<(), ServiceError> {
+        if !self.held.contains_key(cc)
             && let Some(stored) = self
                 .cache
                 .stations(cc)
                 .map_err(|e| refused(&format!("search in cc={cc}"), &e))?
         {
-            self.folded.insert(cc.to_string(), folded_of(&stored.items));
+            self.held
+                .insert(cc.to_string(), HeldList::of(&stored.items));
         }
         Ok(())
+    }
+
+    /// `stored` as it is answered, one row per station. What is held for `cc` is its stored list's:
+    /// computed here once, then at each landing.
+    fn one_row_per_station(
+        &mut self,
+        cc: &str,
+        mut stored: Stored<Vec<Station>>,
+    ) -> Stored<Vec<Station>> {
+        let list = self
+            .held
+            .entry(cc.to_string())
+            .or_insert_with(|| HeldList::of(&stored.items));
+        stored.items = streams::stations(stored.items, &list.rows);
+        stored
     }
 
     /// The no-country entry's count for the countries list, or `None` with no directory.
@@ -1003,7 +1143,10 @@ impl Service {
         }
         let n = match &self.directory_index {
             Some(index) => index.no_country_count(),
-            None => self.cache.directory_no_country().map_or(0, |v| v.len()),
+            None => self
+                .cache
+                .directory_no_country()
+                .map_or(0, |v| streams::group(&v).len()),
         };
         Some(u32::try_from(n).unwrap_or(u32::MAX))
     }
@@ -1016,6 +1159,8 @@ impl Service {
                 return Err(ServiceError::NoDirectory);
             };
             let items = self.cache.directory_no_country().map_err(failed)?;
+            let rows = streams::group(&items);
+            let items = streams::stations(items, &rows);
             let age = (self.cache.now() - meta.fetched_at).max(0);
             Ok(ListedStations {
                 country_code: String::new(),
@@ -1074,8 +1219,8 @@ impl Service {
                 let _ = reply.send(Err(refused(&format!("list cc={cc}"), &e)));
             }
             Ok(Some(stored)) if !stored.expired => {
-                self.folded.insert(cc.to_string(), folded_of(&stored.items));
                 let refreshing = self.pending_stations.contains_key(cc);
+                let stored = self.one_row_per_station(cc, stored);
                 let _ = reply.send(Ok(listed_stations(
                     cc,
                     stored,
@@ -1085,7 +1230,7 @@ impl Service {
             }
             Ok(Some(stored)) => {
                 // Expired: serve it now, refresh behind it (F5).
-                self.folded.insert(cc.to_string(), folded_of(&stored.items));
+                let stored = self.one_row_per_station(cc, stored);
                 let _ = reply.send(Ok(listed_stations(cc, stored, CacheSource::Cached, true)));
                 self.ensure_stations_fetch(cc, None);
             }
@@ -1127,14 +1272,16 @@ impl Service {
                     .put_stations(&cc, &ranked, source_rows, fetched_at)
                 {
                     Ok(()) => {
-                        self.folded.insert(cc.clone(), folded_of(&ranked));
+                        let write = t_write.elapsed();
+                        self.held.insert(cc.clone(), HeldList::of(&ranked));
                         *self.landings.entry(cc.clone()).or_default() += 1;
                         log::info!(
                             "stations fetched cc={cc} source=fresh rows={source_rows} kept={} write_ms={:.1}",
                             ranked.len(),
-                            t_write.elapsed().as_secs_f64() * 1e3
+                            write.as_secs_f64() * 1e3
                         );
-                        Ok(Stored::just_fetched(ranked, fetched_at))
+                        let stored = Stored::just_fetched(ranked, fetched_at);
+                        Ok(self.one_row_per_station(&cc, stored))
                     }
                     Err(e) => {
                         log::warn!(
@@ -2568,15 +2715,22 @@ mod tests {
             .map(|c| c.code)
             .collect();
         let ranked = filter::rank(crate::normalise::stations(DIRECTORY).unwrap());
+        let coded: Vec<Station> = ranked
+            .iter()
+            .map(|s| Station {
+                country_code: crate::normalise::no_country(&s.country_code, Some(&known)),
+                ..s.clone()
+            })
+            .collect();
+        let rows = streams::group(&coded);
         let matching = |cc: Option<&str>| -> Vec<String> {
-            ranked
-                .iter()
-                .filter(|s| filter::fold(&s.name).contains("radio"))
-                .filter(|s| {
-                    let code = crate::normalise::no_country(&s.country_code, Some(&known));
-                    cc.is_none_or(|cc| cc == code)
+            rows.iter()
+                .map(|row| row.map(|i| &coded[i]).collect::<Vec<_>>())
+                .filter(|row| {
+                    let named = |s: &&Station| filter::fold(&s.name).contains("radio");
+                    row.iter().any(named) && cc.is_none_or(|cc| cc == row[0].country_code)
                 })
-                .map(|s| s.uuid.clone())
+                .map(|row| row[0].uuid.clone())
                 .collect()
         };
         let uuids = |r: &SearchResult| r.rows.iter().map(|s| s.uuid.clone()).collect::<Vec<_>>();
@@ -2745,9 +2899,14 @@ mod tests {
             .collect()
     }
 
-    fn search_names(svc: &mut Service, query: &str) -> Vec<String> {
+    fn search_names(svc: &mut Service, messages: &mpsc::Receiver<Msg>, query: &str) -> Vec<String> {
         let (r, mut rx) = oneshot::channel();
         svc.handle(Msg::Search(query.into(), None, 200, r));
+        // With no index yet it waits for one: the built index is the service's next message.
+        if svc.index_loading {
+            let built = messages.recv_timeout(Duration::from_secs(5)).unwrap();
+            svc.handle(built);
+        }
         rx.try_recv()
             .expect("answered in the handler call")
             .expect("searched")
@@ -2755,6 +2914,193 @@ mod tests {
             .into_iter()
             .map(|s| s.name)
             .collect()
+    }
+
+    /// Two streams of France Info (one homepage), a station between them, and France Inter, as a
+    /// ranked list: three stations.
+    fn france() -> Vec<Station> {
+        let mut list = named(&["France Info", "FIP", "FranceInfo", "France Inter"], "f");
+        for i in [0, 2] {
+            list[i].homepage = "https://www.franceinfo.fr/".into();
+        }
+        list[2].bitrate_kbps = Some(192);
+        list
+    }
+
+    fn row_names(rows: &[Station]) -> Vec<(&str, &[String])> {
+        rows.iter()
+            .map(|s| (s.uuid.as_str(), s.streams.as_slice()))
+            .collect()
+    }
+
+    /// One row per station, in the list and in the search over it, from the cache and from a
+    /// landing: the better stream (`f2`, 192) in the place of the better-ranked one (`f0`), naming
+    /// it. `total` counts stations. Fails if either answers streams, if the search reads only the best
+    /// stream's name, if the two disagree, if a
+    /// landing's list is answered as it came, or if the stored list lost a stream (the click and the
+    /// next version read it).
+    #[test]
+    fn a_list_and_its_search_answer_one_row_per_station() {
+        let (clock, now) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        cache.put_stations("FR", &france(), 4, T0).unwrap();
+        let landed = ok(include_bytes!("../fixtures/stations-PT-geo.json"));
+        let (h, _) = service_with(cache, FakeTransport::new(vec![landed]));
+        let f0 = ["f0".to_string()];
+        block_on(async {
+            for _ in 0..2 {
+                let list = within(1000, h.list_stations("FR")).await.unwrap().items;
+                assert_eq!(
+                    row_names(&list),
+                    [("f2", &f0[..]), ("f1", &[]), ("f3", &[])]
+                );
+            }
+            let found = within(1000, h.search("france", &within_country("FR"), 1))
+                .await
+                .unwrap();
+            assert_eq!(found.total, 2, "stations, not streams");
+            assert_eq!(row_names(&found.rows), [("f2", &f0[..])]);
+            // Only `f0`, the row's other stream, is written with the space.
+            let other = within(1000, h.search("france info", &within_country("FR"), 9))
+                .await
+                .unwrap();
+            assert_eq!(row_names(&other.rows), [("f2", &f0[..])]);
+            let stored = h.cached_stations("FR").await.unwrap().unwrap();
+            assert_eq!(stored, france_unnamed());
+            *now.lock().unwrap() = T0;
+            let pt = within(1000, h.list_stations("PT")).await.unwrap();
+            assert_eq!(pt.source, CacheSource::Fresh);
+            let antena: Vec<_> = pt.items.iter().filter(|s| !s.streams.is_empty()).collect();
+            assert_eq!(antena.len(), 1);
+            assert_eq!(antena[0].name, "Antena 1 (Portugal)");
+        });
+    }
+
+    /// `france()` as it must still be stored: every stream, none naming another.
+    fn france_unnamed() -> Vec<Station> {
+        let list = france();
+        assert!(list.iter().all(|s| s.streams.is_empty()));
+        list
+    }
+
+    /// 0.1.7's favourites, byte for byte as it wrote them, read back as they are, each naming its
+    /// station's other streams; a recent too. A favourite is written without those names. Removing
+    /// a station's streams removes both favourites of it, and no other. Fails if the new field is
+    /// required (0.1.7's row would not parse), if a favourite is swapped for its row's best stream,
+    /// if the names are stored, or if only the first uuid is removed.
+    #[test]
+    fn favourites_of_0_1_7_keep_their_stream_and_know_their_station() {
+        const OLD: &str = r#"{"uuid":"f0","name":"France Info","url":"http://f0/","homepage":"https://www.franceinfo.fr/","favicon":"","country_code":"FR","codec":"mp3","codec_raw":"MP3","bitrate_kbps":128,"hls":false,"video":false,"votes":100,"click_count":0,"click_trend":0,"geo":null,"state":"","last_check_ok":true}"#;
+        let (clock, _) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        cache.put_stations("FR", &france(), 4, T0).unwrap();
+        let add = "INSERT INTO favourites (uuid, added_at, station_json) VALUES ('f0', 1, ?1)";
+        cache.conn().execute(add, [OLD]).unwrap();
+        store::record_played(&cache, &france()[2]).unwrap();
+        let (h, _) = service_with(cache, FakeTransport::new(vec![status(500)]));
+        let (f0, f2) = (["f0".to_string()], ["f2".to_string()]);
+        block_on(async {
+            let old = h.list_favourites().await.unwrap();
+            assert_eq!(row_names(&old), [("f0", &f2[..])]);
+            let unnamed = Station {
+                streams: Vec::new(),
+                ..old[0].clone()
+            };
+            assert_eq!(serde_json::to_string(&unnamed).unwrap(), OLD);
+            let recents = h.list_recents().await.unwrap();
+            assert_eq!(row_names(&recents), [("f2", &f0[..])]);
+            // The recent, as the page holds it, starred; and an unrelated one.
+            h.add_favourite(recents[0].clone()).await.unwrap();
+            h.add_favourite(france()[1].clone()).await.unwrap();
+            assert_eq!(h.list_favourites().await.unwrap().len(), 3);
+            let both = vec!["f2".to_string(), "f0".to_string()];
+            assert!(h.remove_favourites(both).await.unwrap());
+            let left = h.list_favourites().await.unwrap();
+            assert_eq!(row_names(&left), [("f1", &[][..])]);
+        });
+    }
+
+    /// The names of a station's other streams are found again at each read, never written with a
+    /// favourite: a stored copy would outlive the list it came from. Fails if `add_favourite` stores
+    /// the record as the page sent it.
+    #[test]
+    fn a_favourite_is_stored_without_its_other_streams() {
+        let (clock, _) = fake_clock(T0);
+        let cache = Cache::in_memory(clock).unwrap();
+        let mut s = st("a", 1);
+        s.streams = vec!["b".into()];
+        store::add_favourite(&cache, &s).unwrap();
+        assert_eq!(
+            row_names(&store::list_favourites(&cache).unwrap()),
+            [("a", &[][..])]
+        );
+    }
+
+    /// A directory with `france()` attached, in a service with no thread and no index yet.
+    fn unindexed(tag: &str) -> (Service, mpsc::Receiver<Msg>, PathBuf) {
+        let dir = temp_dir(tag);
+        let (clock, _) = fake_clock(T0);
+        let mut cache = Cache::in_memory(clock).unwrap();
+        cache.open_directory(&dir);
+        let meta = DirectoryMeta {
+            generation: 1,
+            fetched_at: T0,
+            etag: None,
+            source_rows: 4,
+            kept_rows: 4,
+        };
+        directory_file::build(&dir, &france(), &meta).unwrap();
+        cache.swap_directory().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let transport = FakeTransport::new(vec![status(500)]);
+        let client = Arc::new(client(transport, FakeHosts::new(&["h"]), FakeTiming::new()));
+        let svc = Service::new(cache, client, events().0, tx, false, file_builder(), FLOOR);
+        (svc, rx, dir)
+    }
+
+    /// A search before the directory's index is in waits for it, and is answered by the index's
+    /// arrival, one row per station; two searches start one build. Fails if the search builds the
+    /// index on the DB thread (it would be answered in its own call), answers `NoDirectory`
+    /// meanwhile, or is never answered.
+    #[test]
+    fn a_search_before_the_index_waits_for_it() {
+        let (mut svc, messages, _dir) = unindexed("waits");
+        let ask = |svc: &mut Service| {
+            let (r, rx) = oneshot::channel();
+            svc.handle(Msg::Search("franceinfo".into(), None, 200, r));
+            rx
+        };
+        let (mut a, mut b) = (ask(&mut svc), ask(&mut svc));
+        assert!(a.try_recv().is_err() && b.try_recv().is_err(), "both wait");
+        svc.handle(messages.recv_timeout(Duration::from_secs(5)).unwrap());
+        for rx in [&mut a, &mut b] {
+            let found = rx.try_recv().unwrap().unwrap();
+            assert_eq!(found.total, 1);
+            assert_eq!(row_names(&found.rows), [("f2", &["f0".to_string()][..])]);
+        }
+        assert!(messages.try_recv().is_err(), "one build");
+        // With the index in, a favourite's station is found in the directory, its country unlisted.
+        assert_eq!(svc.other_streams("FR", "f0"), ["f2"]);
+        assert_eq!(svc.no_country_count(), Some(0));
+    }
+
+    /// An index that cannot be read answers the searches that waited, and the next search tries
+    /// again. Fails if they are dropped (the page would show its last result for ever) or if one
+    /// failure leaves `index_loading` set.
+    #[test]
+    fn an_index_that_fails_answers_the_searches_that_waited() {
+        let (mut svc, messages, dir) = unindexed("fails");
+        // Deleted under the service, whose own connection still reads it.
+        std::fs::remove_file(directory_file::live_path(&dir)).unwrap();
+        for _ in 0..2 {
+            let (r, mut rx) = oneshot::channel();
+            svc.handle(Msg::Search("info".into(), None, 200, r));
+            svc.handle(messages.recv_timeout(Duration::from_secs(5)).unwrap());
+            assert!(matches!(
+                rx.try_recv().unwrap(),
+                Err(ServiceError::Cache(_))
+            ));
+        }
     }
 
     /// A1, driven message by message on a `Service` with no thread. The old directory ranks
@@ -2792,7 +3138,7 @@ mod tests {
         };
         directory_file::build(&dir, &old, &meta1).unwrap();
         cache.swap_directory().unwrap();
-        let (tx, _rx) = mpsc::channel();
+        let (tx, messages) = mpsc::channel();
         let transport = FakeTransport::new(vec![status(500)]);
         let client = Arc::new(client(transport, FakeHosts::new(&["h"]), FakeTiming::new()));
         let (sink, log) = events();
@@ -2801,7 +3147,7 @@ mod tests {
             names.len() == 3 && names.iter().all(|n| filter::fold(n).contains("jazz"))
         };
 
-        let first = search_names(&mut svc, "jazz");
+        let first = search_names(&mut svc, &messages, "jazz");
         assert!(jazz(&first), "{first:?}");
 
         let new = named(
@@ -2836,7 +3182,7 @@ mod tests {
             },
         )
         .unwrap();
-        let between = search_names(&mut svc, "jazz");
+        let between = search_names(&mut svc, &messages, "jazz");
         assert!(
             jazz(&between),
             "after the build, before the swap: {between:?}"
@@ -2845,7 +3191,7 @@ mod tests {
         svc.handle(Msg::DirectoryBuilt(Box::new(DirectoryOutcome::Built(
             Box::new(built),
         ))));
-        let after = search_names(&mut svc, "jazz");
+        let after = search_names(&mut svc, &messages, "jazz");
         assert!(jazz(&after), "right after the swap: {after:?}");
         assert_eq!(
             after,

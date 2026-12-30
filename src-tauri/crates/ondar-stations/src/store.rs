@@ -27,22 +27,30 @@ pub fn list_favourites(cache: &Cache) -> Result<Vec<Station>, CacheError> {
         .collect::<Result<Vec<_>, _>>()?)
 }
 
-/// Add (or refresh the snapshot of) a favourite. Idempotent on uuid.
+/// Add (or refresh the snapshot of) a favourite: the stream itself, without the names of its
+/// station's others, which are found again at each read. Idempotent on uuid.
 pub fn add_favourite(cache: &Cache, station: &Station) -> Result<(), CacheError> {
+    let station = Station {
+        streams: Vec::new(),
+        ..station.clone()
+    };
     cache.conn().execute(
         "INSERT INTO favourites (uuid, added_at, station_json) VALUES (?1, ?2, ?3)
          ON CONFLICT(uuid) DO UPDATE SET station_json = excluded.station_json",
-        params![station.uuid, cache.now(), serde_json::to_string(station)?],
+        params![station.uuid, cache.now(), serde_json::to_string(&station)?],
     )?;
     Ok(())
 }
 
-/// Remove a favourite by uuid; whether one was there.
-pub fn remove_favourite(cache: &Cache, uuid: &str) -> Result<bool, CacheError> {
-    Ok(cache
-        .conn()
-        .execute("DELETE FROM favourites WHERE uuid = ?1", [uuid])?
-        > 0)
+/// Remove favourites by uuid, all or none (one station's streams, 0.1.8); whether one was there.
+pub fn remove_favourites(cache: &Cache, uuids: &[String]) -> Result<bool, CacheError> {
+    let tx = cache.conn().unchecked_transaction()?;
+    let mut removed = 0;
+    for uuid in uuids {
+        removed += tx.execute("DELETE FROM favourites WHERE uuid = ?1", [uuid])?;
+    }
+    tx.commit()?;
+    Ok(removed > 0)
 }
 
 /// Whether a station is a favourite.
@@ -159,7 +167,7 @@ mod tests {
     }
 
     /// Idempotent add: a re-add keeps the favourite's place (most recently added first);
-    /// `remove_favourite` reports whether it removed anything.
+    /// `remove_favourites` reports whether it removed anything.
     #[test]
     fn add_is_idempotent_and_remove_reports_whether_it_removed() {
         let (clock, now) = fake_clock(T0);
@@ -178,8 +186,8 @@ mod tests {
             ["b", "a"],
             "most recently added first; a re-add keeps its place"
         );
-        assert!(remove_favourite(&cache, "a").unwrap());
-        assert!(!remove_favourite(&cache, "a").unwrap());
+        assert!(remove_favourites(&cache, &["a".into()]).unwrap());
+        assert!(!remove_favourites(&cache, &["a".into()]).unwrap());
         assert!(!is_favourite(&cache, "a").unwrap());
         assert_eq!(list_favourites(&cache).unwrap().len(), 1);
     }

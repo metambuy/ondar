@@ -51,7 +51,9 @@ page takes the text fields' content out first and sends a command's rejection by
 whole, at most 200, every match counted, with their `basis` and `gen`; never a fetch),
 `directory_ensure` (the search field opened: fetch the directory if it is missing or a week old;
 answers the state at once), `directory_state` (the mount read), `list_favourites`,
-`add_favourite`, `remove_favourite`, `list_recents`. Lists carry provenance (`source`, `fetched_at`, `age_secs`,
+`add_favourite`, `remove_favourites(uuids)` (one station's streams), `list_recents`. A `Station` is the
+stream a row shows and plays; `streams` names its station's others (absent when none), so the page knows
+the station whichever of them plays (`panel/station.ts`). Lists carry provenance (`source`, `fetched_at`, `age_secs`,
 `refreshing`); an expired list is served at once while Rust refreshes it, and only a missing one
 waits, bounded by the client's 200 s budget. Errors are `{ code, message }`, and the code alone
 picks the page's sentence (`words.ts`): `stations_unreachable` (nothing cached and no server answered),

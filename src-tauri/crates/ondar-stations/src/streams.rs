@@ -18,7 +18,7 @@
 //! below, and ONDAR.md, "0.1.8, part C".
 //!
 //! Nothing stored changes: the lists and the directory keep every stream, and rows are computed
-//! from them.
+//! from them where they are answered (the country list, the search, the map's points).
 
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
@@ -101,7 +101,7 @@ impl Rows {
     }
 
     /// Row `row`'s streams, the best first; empty past the last row.
-    pub fn get(&self, row: usize) -> impl ExactSizeIterator<Item = usize> + '_ {
+    pub fn get(&self, row: usize) -> impl ExactSizeIterator<Item = usize> + Clone + '_ {
         let at = |i: usize| self.ends.get(i).map_or(0, |&e| e as usize);
         let start = row.checked_sub(1).map_or(0, at);
         self.streams
@@ -112,8 +112,16 @@ impl Rows {
     }
 
     /// Every row, in order.
-    pub fn iter(&self) -> impl Iterator<Item = impl ExactSizeIterator<Item = usize> + '_> + '_ {
+    pub fn iter(
+        &self,
+    ) -> impl Iterator<Item = impl ExactSizeIterator<Item = usize> + Clone + '_> + '_ {
         (0..self.len()).map(|row| self.get(row))
+    }
+
+    /// The row that holds the stream at `stream`, or `None` past the list's end.
+    pub fn of(&self, stream: usize) -> Option<usize> {
+        let at = self.streams.iter().position(|&s| s as usize == stream)?;
+        Some(self.ends.partition_point(|&end| end as usize <= at))
     }
 
     fn push(&mut self, row: &[usize]) {
@@ -195,6 +203,22 @@ pub fn group<S: Stream>(list: &[S]) -> Rows {
         out.push(&row);
     }
     out
+}
+
+/// A row as it is answered: its best stream's record, naming the others. `None` for no streams.
+pub fn row_of(streams: impl IntoIterator<Item = Station>) -> Option<Station> {
+    let mut streams = streams.into_iter();
+    let mut best = streams.next()?;
+    best.streams = streams.map(|s| s.uuid).collect();
+    Some(best)
+}
+
+/// The list as it is answered: `list`'s `rows`, one record each ([`row_of`]).
+pub fn stations(list: Vec<Station>, rows: &Rows) -> Vec<Station> {
+    let mut list: Vec<Option<Station>> = list.into_iter().map(Some).collect();
+    rows.iter()
+        .filter_map(|row| row_of(row.filter_map(|i| list.get_mut(i).and_then(Option::take))))
+        .collect()
 }
 
 /// The state's veto: one row unless the streams name two or more different states; then one row per

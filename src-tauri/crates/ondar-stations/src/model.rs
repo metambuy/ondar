@@ -155,6 +155,12 @@ pub struct Station {
     /// cache v3 (a favourite, a recent) has none and reads back as `""` by the serde default.
     #[serde(default)]
     pub state: String,
+    /// The uuids of the station's other streams, the best first (0.1.8, one row per station): this
+    /// record is the stream a row shows and plays. Absent when it has no other. Filled in where a
+    /// list, a search, the favourites or the recents are answered ([`crate::streams`]); never stored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<String>>", optional)]
+    pub streams: Vec<String>,
     /// `lastcheckok == 1`. With `hidebroken=true` on the request this is always true; kept so a
     /// list from any other source can be filtered the same way.
     pub last_check_ok: bool,
@@ -231,7 +237,7 @@ pub struct SearchResult {
     pub generation: i64,
     /// What was searched.
     pub basis: SearchBasis,
-    /// Every match, `rows` being the first of them.
+    /// Every station that matched, `rows` being the first of them (stations, not streams).
     pub total: u32,
     /// The best matches in rank order, at most the limit asked for.
     pub rows: Vec<Station>,
@@ -243,7 +249,7 @@ pub struct SearchResult {
 pub struct ListedStations {
     /// The country the list is for, upper case: the page's wrong-source guard keys on it.
     pub country_code: String,
-    /// The ranked rows, the whole list (no cap since M5a).
+    /// The ranked rows, the whole list (no cap since M5a), one per station ([`crate::streams`]).
     pub items: Vec<Station>,
     /// Unix seconds when the network answered.
     #[ts(type = "number")]

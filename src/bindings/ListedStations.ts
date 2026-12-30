@@ -11,7 +11,7 @@ export type ListedStations = {
  */
 country_code: string, 
 /**
- * The ranked rows, the whole list (no cap since M5a).
+ * The ranked rows, the whole list (no cap since M5a), one per station ([`crate::streams`]).
  */
 items: Array<Station>, 
 /**

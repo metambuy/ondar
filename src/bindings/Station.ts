@@ -76,6 +76,12 @@ geo: [number, number] | null,
  */
 state: string, 
 /**
+ * The uuids of the station's other streams, the best first (0.1.8, one row per station): this
+ * record is the stream a row shows and plays. Absent when it has no other. Filled in where a
+ * list, a search, the favourites or the recents are answered ([`crate::streams`]); never stored.
+ */
+streams?: Array<string>, 
+/**
  * `lastcheckok == 1`. With `hidebroken=true` on the request this is always true; kept so a
  * list from any other source can be filtered the same way.
  */

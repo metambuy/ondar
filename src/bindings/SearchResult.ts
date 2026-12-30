@@ -16,7 +16,7 @@ gen: number,
  */
 basis: SearchBasis, 
 /**
- * Every match, `rows` being the first of them.
+ * Every station that matched, `rows` being the first of them (stations, not streams).
  */
 total: number, 
 /**

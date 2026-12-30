@@ -1,5 +1,6 @@
 // The station list (M3b 1b): the rows Rust serves for the selected source — one country's
-// ranked list, or with ★ on the favourites then the recents not among them (`source.ts`) — one
+// ranked list, one row per station, or with ★ on the favourites then the recents whose station is
+// not among them (`source.ts`) — one
 // line each (decision
 // 2, R1: name, then codec and bitrate; a long name is clamped with an ellipsis), scrolling
 // inside the collapsed pane. A click plays the station through the existing `play`. Renders
@@ -101,6 +102,7 @@ import styles from "./panel.module.css";
 import { freshness } from "./provenance";
 import Retry from "./Retry";
 import { sourceKey } from "./source";
+import { streamsOf } from "./station";
 import type { ListSource } from "./source";
 import { errorCode, listError, LOADING_STATIONS, NO_FAVOURITES, noStations, SEARCH_FAILED } from "./words";
 
@@ -157,8 +159,8 @@ type Props = {
   showGeneration: number;
   /** Bumped by `Panel` when it added or removed a favourite; the favourites re-request. */
   storeGeneration: number;
-  /** The station playing, as Rust holds it (`Panel`'s `playing`), so its row does not replay
-   *  it. A click on another row is a `play`; Rust's `playback:station` names it (M5e1). */
+  /** The stream playing, as Rust holds it (`Panel`'s `playing`), so its station's row does not
+   *  replay it, whichever of the row's streams it is. A click on another row is a `play`; Rust's `playback:station` names it (M5e1). */
   playingUuid: string | null;
   /** The map dot's stations the list is narrowed to (`Panel`'s, from `map_hit`), or none. */
   filter: MapHit | null;
@@ -289,7 +291,7 @@ function StationList({
             const starred = new Set(favourites.map((f) => f.uuid));
             return {
               key: k,
-              items: [...favourites, ...recents.filter((r) => !starred.has(r.uuid))],
+              items: [...favourites, ...recents.filter((r) => !streamsOf(r).some((uuid) => starred.has(uuid)))],
               meta: null,
               status: `${favourites.length} favourites · ${recents.length} recents`,
               failed: false,
@@ -715,7 +717,7 @@ function StationList({
                   }}
                   onClick={() => {
                     const audible = playback !== "idle" && playback !== "error";
-                    if (s.uuid === playingUuid && audible) {
+                    if (playingUuid !== null && streamsOf(s).includes(playingUuid) && audible) {
                       if (playback === "paused") void audio.resume();
                       return;
                     }

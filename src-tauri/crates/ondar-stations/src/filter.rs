@@ -113,6 +113,7 @@ mod tests {
             click_trend: trend,
             geo: None,
             state: String::new(),
+            streams: Vec::new(),
             last_check_ok: true,
         }
     }

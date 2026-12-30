@@ -45,16 +45,27 @@ paths:
   sort votes → known bitrate first → clicktrend; **no cap** (M5a, 2026-12-02: the list is stored
   and listed whole; it was 750 from M3 to 0.1.4). The page never fetches, ranks, or filters by a rule of its own: its one narrowing (a dot's uuids)
   is a set Rust computed, and a search's rows are Rust's.
+- **One row per station** (0.1.8, `streams.rs`): streams of one country with the same name (letters and
+  digits only), the same homepage registrable domain, that domain used by at most 100 names there, and
+  no two different states. The row is the best stream (known bitrate, then AAC, MP3, the rest; video
+  last) in the place of the best-ranked one, with the others' uuids in `streams`. **Computed where a list
+  is answered, never stored**: the lists and the directory file keep every stream, so no migration and
+  no new download. The list, the search and the map's points group the same stored list by this one
+  function, so their counts agree. A new reader of a stored list decides which it wants: rows (what the
+  user sees) or streams (`cached_stations`, `station_by_uuid`, the placeholder rule).
+- **Favourites and recents keep the stream they stored** and play it; `streams` is filled in when they
+  are read, and stripped when a favourite is written.
 - **The search is Rust's, and there is one** (M5a part 2, P2): `search(query, scope, limit)` answers
-  the best `limit` rows (1 to 200, `MAX_SEARCH_ROWS`) whole, in rank order, with every match counted:
-  the folded names holding the folded query (`filter::fold`, the one fold). The scope (all, a
+  the best `limit` rows (1 to 200, `MAX_SEARCH_ROWS`) whole, in their places' order, with every match
+  counted (stations): those with a stream whose folded name holds the folded query (`filter::fold`, the one fold). The scope (all, a
   country, `""` for no country) narrows **before** the cut. Its `basis` is the directory, or, while
-  there is none, the country's stored list, whose folded names the service keeps per country (read
-  from the cache only for one not yet listed). `gen` says which data was searched: the directory's
+  there is none, the country's stored list, whose folded names and rows the service keeps per country (read
+  from the cache only for one not yet listed). A search before the directory's index is in **waits for
+  it**: the index is always built off the DB thread (it reads every stored stream). `gen` says which data was searched: the directory's
   own, or the country's landings in this process. Never a fetch: radio-browser's own search is not
   used.
 - **The placeholder rule is the map's alone** (M5a, `placeholder::map_geo`): the stored list,
   `list_stations` and `search` keep every station with its `geo`; only the map's points
-  drop a placeholder point's. `psl` is pinned exact; a list refresh is a version bump, its own
+  drop a placeholder point's. It counts streams, so it runs before they are joined into rows. `psl` is pinned exact; a list refresh is a version bump, its own
   commit.
 - With the measurement harness active the click is suppressed and the recent still recorded.

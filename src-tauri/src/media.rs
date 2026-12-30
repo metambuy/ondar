@@ -114,7 +114,7 @@ fn on_press(app: &AppHandle, cmd: Remote) -> MPRemoteCommandHandlerStatus {
             MPRemoteCommandHandlerStatus::Success
         }
         Action::PlayStation(station) => {
-            crate::now_playing::play(app, station);
+            crate::now_playing::play(app, *station);
             MPRemoteCommandHandlerStatus::Success
         }
         Action::NothingToPlay => MPRemoteCommandHandlerStatus::NoActionableNowPlayingItem,

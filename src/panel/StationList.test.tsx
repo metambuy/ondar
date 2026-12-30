@@ -262,6 +262,21 @@ describe("StationList", () => {
     expect(screen.getByText("★ Jazz FM")).toBeTruthy();
   });
 
+  // 5b. 0.1.8, one row per station: a recent that is another stream of a favourite's station is
+  //     that favourite, not a second row. Fails if ★ compares only the streams stored.
+  it("hides a recent whose station is a favourite through another stream", async () => {
+    render(list(mine));
+    const old = station("FIP", "FR");
+    await resolve(requests()[0], [old]);
+    await resolve(requests()[1], [
+      { ...station("FIP HD", "FR"), streams: [old.uuid] },
+      { ...station("TSF", "PT"), streams: ["another"] },
+    ]);
+    expect(screen.getByText("★ FIP")).toBeTruthy();
+    expect(screen.queryByText("FIP HD")).toBeNull();
+    expect(screen.getByText("TSF")).toBeTruthy();
+  });
+
   // F1. Rows carry their flag only in a list that can mix countries (Martín's answer 2): ★'s do,
   //     the placeholder for a station with no country; a single country's, the no-country list's
   //     included, do not. Fails if every list's rows are flagged (the named mutation), or none.
@@ -353,6 +368,19 @@ describe("StationList", () => {
     fireEvent.click(screen.getByRole("button", { name: "Play FIP" }));
     expect(mock.plays).toEqual([]);
     expect(mock.resumed()).toBe(resumed);
+  });
+
+  // 10b. 0.1.8: another stream of the row's station plays (a favourite's), so its click replays
+  //      nothing; one of another station does. Fails if the row compares only the stream it shows.
+  it("does not replay a station playing through another of its streams", async () => {
+    render(list(country("FR"), 0, 0, "old"));
+    const fip = { ...station("FIP", "FR"), streams: ["older", "old"] };
+    await resolve(requests()[0], { ...listed("FR", []), items: [fip, station("TSF", "FR")] });
+    await emitState("playing");
+    fireEvent.click(screen.getByRole("button", { name: "Play FIP" }));
+    expect(mock.plays).toEqual([]);
+    fireEvent.click(screen.getByRole("button", { name: "Play TSF" }));
+    expect(mock.plays).toHaveLength(1);
   });
 
   // 11. The previous source's error does not outlive a source change: PT's failure is not shown

@@ -434,18 +434,34 @@ pub fn frame_reply(
     }
 }
 
-/// The shell's one conversion from the directory to the map: a station's uuid, its `geo`
-/// (lat, lon) as the map takes it (`placeholder::map_geo`: `None` on a placeholder point, M5a)
-/// and its `state`, in list order.
-pub fn points_of(list: &[Station]) -> Vec<Point> {
-    list.iter()
-        .zip(ondar_stations::placeholder::map_geo(list))
-        .map(|(s, geo)| Point {
-            id: s.uuid.clone(),
-            geo,
-            place: s.state.clone(),
+/// The shell's one conversion from the directory to the map: one point per station, in the order
+/// and under the uuid of its row in the list (`streams::group`, the same rule on the same stored
+/// list), so a dot's uuids are rows and the counts agree. It is where the first of its streams, the
+/// best first, with a position is: `geo` as the map takes it (`placeholder::map_geo`: `None` on a
+/// placeholder point, M5a, a rule over every stream, so read before they are joined). `place` is
+/// that stream's `state`, never another's: the point and its name come from one record. Beside the points, how many streams lost their
+/// position to a placeholder point.
+pub fn points_of(list: &[Station]) -> (Vec<Point>, usize) {
+    let geo = ondar_stations::placeholder::map_geo(list);
+    let located = list.iter().filter(|s| s.geo.is_some()).count();
+    let placeholder = located - geo.iter().flatten().count();
+    let points = ondar_stations::streams::group(list)
+        .iter()
+        .filter_map(|row| {
+            let best = list.get(row.clone().next()?)?;
+            let at = row
+                .clone()
+                .find(|&i| geo.get(i).is_some_and(Option::is_some));
+            Some(Point {
+                id: best.uuid.clone(),
+                geo: at.and_then(|i| geo.get(i).copied().flatten()),
+                place: at
+                    .and_then(|i| list.get(i))
+                    .map_or_else(String::new, |s| s.state.clone()),
+            })
         })
-        .collect()
+        .collect();
+    (points, placeholder)
 }
 
 /// One gather's run: why it ran (its log line), when it started (the select or the landing),
@@ -509,9 +525,7 @@ where
     let t_read = Instant::now();
     let country = ticket.country;
     let gathered = tauri::async_runtime::spawn_blocking(move || {
-        let points = points_of(&list);
-        let with_geo = list.iter().filter(|s| s.geo.is_some()).count();
-        let placeholder = with_geo - points.iter().filter(|p| p.geo.is_some()).count();
+        let (points, placeholder) = points_of(&list);
         map.0.get().and_then(|s| s.as_ref()).map(|s| {
             let locator = s.locator(country);
             let (g, rest) = locator.gather_first(&points, first);
@@ -1069,7 +1083,7 @@ mod dots_tests {
     /// the first pass installs twice and emits twice; between the two, a pull frames the first
     /// pass's dots (at most 10) and a click on the first of them hits it; after the second, a
     /// pull frames every located dot (28 at the fit... minus the thinning's cut: the stats say
-    /// 65 located) with `stations_located` 65. Fails if the second pass does not install (one
+    /// 64 located) with `stations_located` 64. Fails if the second pass does not install (one
     /// emit; the old `install` refused the same ticket twice), if the first pass installs
     /// nothing a pull can frame, or if the second pass loses the first's dots.
     #[test]
@@ -1111,10 +1125,10 @@ mod dots_tests {
         let (dots1, located1, hit1) = seen[0];
         let (dots2, located2, hit2) = seen[1];
         assert!((1..=10).contains(&dots1), "{dots1}");
-        assert!(located1 < 65 && located1 > 0, "{located1}");
+        assert!(located1 < 64 && located1 > 0, "{located1}");
         assert!(hit1, "a first-pass dot answers a click between the passes");
         assert!(dots2 > dots1, "{dots2} > {dots1}");
-        assert_eq!(located2, 65);
+        assert_eq!(located2, 64);
         assert!(hit2);
         assert_eq!(pull(ses, MapInputs::default()), None);
     }
@@ -1128,7 +1142,7 @@ mod dots_tests {
 
     /// The select frames at once with no dots (the stations are not read on that path); a
     /// refresh landing for the selected country, through `ticket_for` and the gather, installs
-    /// PT's slice (68 stations: 65 located, 3 outside), emits once, and the next pull frames them
+    /// PT's slice (67 stations of 68 streams: 64 located, 3 outside), emits once, and the next pull frames them
     /// at the zoomed view it had, the one after that frames nothing; a re-select drops them.
     /// Fails if `dots_gen` is left out of `framed` (the pull after the install frames nothing),
     /// if `points_of` swaps lat and lon (0 located), if the install does not emit, or if `select`
@@ -1151,7 +1165,7 @@ mod dots_tests {
         let st = f.stats;
         assert_eq!(
             (st.stations_total, st.stations_located, st.dots_outside),
-            (68, 65, 3)
+            (67, 64, 3)
         );
         assert_ne!(f.dots, [] as [ondar_map::frame::Dot; 0]);
         assert_eq!(pull(&ses, MapInputs::default()), None);
@@ -1160,11 +1174,54 @@ mod dots_tests {
         assert_eq!((again.dots.len(), again.stats.stations_total), (0, 0));
     }
 
-    /// The placeholder rule reaches the gather through `points_of`: PT's slice (68 stations, 65
-    /// located) plus three broadcasters on one point in Lisbon frames 71 stations, still 65
+    /// One point per station (0.1.8). Two streams of one: the row's best has no position, so the
+    /// other's point and region stand, under the best's uuid, which is the list's row. Three
+    /// broadcasters on one point are a placeholder even though two of the three streams there are one
+    /// row's: the rule counts streams, before they are joined. Fails if only the best stream's `geo`
+    /// is read, if the uuid is the located stream's (the dot filter would find no row), if the region
+    /// is another stream's, or if `map_geo` runs after the join (two on the point: kept).
+    #[test]
+    fn a_station_is_one_point_wherever_one_of_its_streams_is() {
+        let slice = include_bytes!("../crates/ondar-stations/fixtures/stations-PT-60.json");
+        let any = ondar_stations::normalise::stations(slice)
+            .unwrap()
+            .remove(0);
+        let stream = |uuid: &str, home: &str, kbps: u32, geo, state: &str| Station {
+            uuid: uuid.into(),
+            name: home.into(),
+            homepage: format!("https://{home}"),
+            url: format!("https://{home}/{uuid}"),
+            bitrate_kbps: Some(kbps),
+            geo,
+            state: state.into(),
+            ..any.clone()
+        };
+        let (here, pile) = (Some((41.1, -8.6)), Some((38.7, -9.1)));
+        let list = [
+            stream("low", "a.pt", 64, here, "Porto"),
+            stream("high", "a.pt", 192, None, ""),
+            stream("p1", "b.pt", 128, pile, "Lisboa"),
+            stream("p2", "b.pt", 64, pile, ""),
+            stream("p3", "c.pt", 128, pile, ""),
+        ];
+        let (points, placeholder) = points_of(&list);
+        let got: Vec<_> = points
+            .iter()
+            .map(|p| (p.id.as_str(), p.geo, p.place.as_str()))
+            .collect();
+        assert_eq!(
+            got,
+            [("high", here, "Porto"), ("p1", None, ""), ("p3", None, "")]
+        );
+        assert_eq!(placeholder, 3);
+    }
+
+    /// The placeholder rule reaches the gather through `points_of`: PT's slice (68 streams, 67
+    /// stations with Antena 1's two as one, 64 located) plus three broadcasters on one point in Lisbon
+    /// frames 70 stations, still 64
     /// located and 3 outside: the three count in `stations_total` only, as stations without
     /// `geo` do, never in `stations_located` or `dots_outside`. Fails if `points_of` passes `geo`
-    /// through (68 located).
+    /// through (67 located).
     #[test]
     fn placeholder_points_reach_the_gather_unlocated() {
         let ses = MapSessionState::default();
@@ -1188,7 +1245,7 @@ mod dots_tests {
             .stats;
         assert_eq!(
             (st.stations_total, st.stations_located, st.dots_outside),
-            (71, 65, 3)
+            (70, 64, 3)
         );
     }
 
@@ -1215,8 +1272,8 @@ mod dots_tests {
 
     /// Amendment 5: PT's gather is held on a gate after its ticket was issued; US is selected;
     /// the gate opens and PT's result reaches `install`: nothing is installed and nothing emitted
-    /// (the pull after it frames nothing), then US's own gather installs US's slice (169
-    /// stations). Fails if `install` drops the re-check of the selection (PT's 68 land on US,
+    /// (the pull after it frames nothing), then US's own gather installs US's slice (168
+    /// stations of 169 streams). Fails if `install` drops the re-check of the selection (PT's 67 land on US,
     /// a second emit).
     #[test]
     fn a_select_between_the_landed_and_the_apply_installs_nothing() {
@@ -1254,7 +1311,7 @@ mod dots_tests {
         assert!(gather(ses, t_us, Some(slice("US")), emits));
         let f = pull(ses, MapInputs::default()).unwrap();
         assert_eq!(f.view, us.view);
-        assert_eq!(f.frame.unwrap().stats.stations_total, 169);
+        assert_eq!(f.frame.unwrap().stats.stations_total, 168);
         assert_eq!(emits.load(Ordering::SeqCst), 1);
     }
 
